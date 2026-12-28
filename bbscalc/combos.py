@@ -1,4 +1,4 @@
-"""The tab Hive combos: a small card for every combo, and a field to search in them.
+"""Hive combos, in the tab Collectables: a small card for every combo, and a field to search in them.
 
 All combos are in combos.json: their name, what they do and which bees make them. The combos of your own hive that
 aren't in that list come from what the macro read.
@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
@@ -63,6 +63,7 @@ class _Grid(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.entries: list[Entry] = []
+        self.words = ""  # what it says when there are no cards
         self._places: list[QRectF] = []
         self._drawn: dict[tuple, QPixmap] = {}
 
@@ -94,6 +95,9 @@ class _Grid(QWidget):
 
     def paintEvent(self, event) -> None:
         p, ratio = QPainter(self), self.devicePixelRatioF()
+        if not self.entries:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            write(p, self.words, self.width() / 2, self.height() / 2, 21, theme.SOFT, room=self.width() - 20)
         for entry, place in zip(self.entries, self._places):
             if place.intersects(QRectF(event.rect())):
                 size = (round(place.width() * ratio), round(place.height() * ratio))
@@ -143,8 +147,6 @@ class _Grid(QWidget):
 
 
 class Combos(QWidget):
-    told = Signal()  # the words above it have to change
-
     def __init__(self) -> None:
         super().__init__()
         self.known = all_known()
@@ -173,18 +175,8 @@ class Combos(QWidget):
         names = {entry.name for entry in self._yours}
         return sorted(self._yours, key=lambda e: e.name) + sorted((e for e in self.known if e.name not in names), key=lambda e: e.name)
 
-    @property
-    def about(self) -> str:
-        words, found, count, yours = self.search.entry.text().strip(), len(self.grid.entries), len(self.everything), len(self._yours)
-        many = lambda number: f"{number} combo{'' if number == 1 else 's'}"
-        if words:
-            return f"{found} of {many(count)}." if found else f"Nothing found for \u201c{words}\u201d."
-        if not count:
-            return "Press Grab hive to read the combos of your hive."
-        return f"{many(count)}, {yours or 'none'} of them in your hive." if count > yours else f"{many(yours)} in your hive."
-
     def _refresh(self, _=None) -> None:
         words = self.search.entry.text().lower().split()
+        self.grid.words = f"Nothing found for \u201c{' '.join(words)}\u201d." if words else "Press Grab hive to read the combos of your hive."
         self.grid.put([entry for entry in self.everything if entry.fits(words)])
         self._scroll.verticalScrollBar().setValue(0)
-        self.told.emit()

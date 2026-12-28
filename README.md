@@ -2,7 +2,7 @@
 
 Shows your hive of Bee Swarm Simulator. **Grab hive** plays a macro in the game that reads every bee,
 with its numbers, beequip and hive combo. You can also fill in a hive yourself: click a slot, or the
-tab Edit on the card of a bee. The tab Honey keeps track of how much honey you make.
+tab Edit on the card of a bee. Character > Honey keeps track of how much honey you make.
 
 [Download the newest version](https://github.com/bartm6/BSScalc/releases/latest/download/BBScalc.zip),
 open the zip and start BBScalc.exe. After that it finds new versions by itself.
@@ -44,16 +44,16 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 
 | File | What it is |
 | --- | --- |
-| bbscalc/window.py | The window: the tabs, the numbers at the top and Grab hive |
+| bbscalc/window.py | The window: the tabs, the messages and Grab hive |
 | bbscalc/theme.py | The colours and fonts, measured on the menus of the game |
-| bbscalc/widgets.py | Frames, buttons, tabs, counters and the red message, like in the game |
+| bbscalc/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
 | bbscalc/hive.py | Draws the hive and its combos |
 | bbscalc/side.py | What is next to the hive: a card, or a list to choose from |
 | bbscalc/cards.py | The card of a bee and of a beequip |
 | bbscalc/pickers.py | The lists of bees, mutations and beequips |
-| bbscalc/combos.py | The tab Hive combos |
+| bbscalc/combos.py | Collectables > Hive combos |
 | bbscalc/combos.json | All hive combos: name, what they do and which bees make them |
-| bbscalc/honey_tab.py | The tab Honey |
+| bbscalc/honey_tab.py | Character > Honey |
 | bbscalc/honey.py | Reads your honey and keeps the readings |
 | bbscalc/overlay.py | What you see on top of the game while the macro runs |
 | bbscalc/facts.py | What the program knows about bees, mutations and beequips |
@@ -69,8 +69,8 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 | scripts/release/ | The commands deploy and return, and the activity log |
 | tests/ | What gets checked before a version is published |
 
-What it remembers is in `%LOCALAPPDATA%\BBScalc`: your hive, your honey, the settings, log.txt and photos
-of what went wrong. None of that is in this repository.
+What it remembers is in `%LOCALAPPDATA%\BBScalc`: your hive, your honey, log.txt and photos of what went
+wrong. None of that is in this repository.
 
 
 ## Hive combos

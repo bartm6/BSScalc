@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from bbscalc import files, update
+from bbscalc import files, theme, update
 from bbscalc.facts import BEEQUIPS, BEES
 
 LEFT = Qt.MouseButton.LeftButton
@@ -40,11 +40,23 @@ def test_the_first_time(window):
     names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
     assert names == {"Grab hive", "Reset"}
     assert window.windowTitle() == "BBScalc" and not window.reset.isEnabled() and not window.notice.isVisible()
-    assert window.tabs.names == ["Hive", "Hive combos", "Honey"]
-    for number, title in enumerate(("Your hive", "Hive combos", "Honey")):
+
+
+def test_the_tabs(window):
+    assert window.tabs.names == ["Hive", "Collectables", "Character", "Upgrades"]
+    assert window.collectables.tabs.names == ["Hive combos", "Stickers", "Beequips"]
+    assert window.character.tabs.names == ["Equipment", "Honey"]
+    for number in range(4):
         window.tabs.go(number)
         window.grab()
-        assert window.heading.text() == title and window.pages.currentIndex() == number
+        assert window.pages.currentIndex() == number and window.reset.isVisible() == (number == 0)
+    for number, section in ((1, window.collectables), (2, window.character)):
+        window.tabs.go(number)
+        for part in range(len(section.tabs.names)):
+            section.tabs.go(part)
+            window.grab()
+            assert section.pages.currentIndex() == part
+            assert [one.isVisible() for one in section._beside if one] == [i == part for i, one in enumerate(section._beside) if one]
 
 
 def test_the_version_is_in_the_corner(window):
@@ -58,14 +70,14 @@ def test_errors_are_in_the_red_block(window):
     window._game.open = False
     press(window.go)
     assert window.notice.lines == ("Roblox isn't open", "Start Bee Swarm Simulator first.")
-    assert window.heading.text() == "Your hive" and not window._playing
+    assert window.notice.colour == theme.RED and not window._playing
     QApplication.processEvents()
     assert 0 < window.reset.x() - window.notice.geometry().right() < 16
     window._game.open = True
     press(window.go)
     assert window._playing and not window.notice.isVisible()
     window._on_finished("failed", "Couldn't find a free hive.", "Press Grab hive to try again.")
-    assert window.notice.isVisible() and window.go.text() == "Grab hive"
+    assert window.notice.isVisible() and window.notice.colour == theme.RED and window.go.text() == "Grab hive"
 
 
 def test_fill_in_a_bee_yourself(window):
@@ -114,13 +126,54 @@ def test_a_hive_with_locked_slots(window, make_window):
         for row in range(10 - high):
             window._on_row({"Row": row + 1, "Column": column + 1, "Locked": "yes"})
     window._on_row(dict(PUPPY))
-    window._on_finished("done", "1 bees read.", "1 of them has a beequip.")
+    window._on_finished("done", "Finished grabbing hive", "")
     assert len(window.hive.locked) == 50 - sum(slots) and set(window.hive.cells) == {(1, 8)}
-    assert window.heading.text() == "1 bees read" and window.bees.all["Bees"].value == "1"
+    assert window.notice.lines == ("Finished grabbing hive",) and window.notice.colour == theme.BLUE
     window.grab()
     window.close()
     again = make_window()
     assert len(again.hive.locked) == 50 - sum(slots) and again.hive.cells[1, 8]["Bee"] == "Puppy"
+
+
+def test_no_bee_opens_by_itself(window, make_window):
+    window._go()
+    window._on_row(dict(PUPPY))
+    window._on_finished("done", "Finished grabbing hive", "")
+    assert not window.side.bee.isVisible() and window.hive.selected is None
+    window.close()
+    again = make_window()
+    assert again.hive.cells and not again.side.bee.isVisible() and again.hive.selected is None
+    click_cell(again, 1, 8)
+    assert again.side.bee.isVisible()
+
+
+def test_the_bar_on_top_of_the_game(window):
+    window._go()
+    window._on_step("Going to your hive", "Walking to a free hive", None)
+    assert window.overlay._part == 0 and not window.overlay._count
+    window._on_step("Collecting hive data", "14 / 50", 0.28)
+    assert window.overlay._part == 0.28 and window.overlay._count == "14 / 50"
+    for look in ("warning", "working", "paused", "done"):
+        window.overlay._change(look)
+        window.overlay.grab()
+    window._on_paused()
+    assert window.notice.lines[0] == "Paused"
+    window._on_resumed()
+    assert not window.notice.isVisible()
+    window._on_finished("stopped", "Stopped.", "")
+    assert not window.notice.isVisible()
+
+
+def test_the_line_around_a_combo(window):
+    """The corners of one cell, of a chain, and of a ring that also has an inner side."""
+    hive = window.hive
+    chain = frozenset({(3, 6), (2, 6), (2, 7)})
+    ring = frozenset(hive._neighbours(2, 4))
+    for wide in (300, 431, 642):
+        hive.resize(wide, round(wide * 1.7))
+        assert [len(loop) for loop in hive._around(frozenset({(1, 1)}))] == [6]
+        assert [len(loop) for loop in hive._around(chain)] == [18]
+        assert sorted(len(loop) for loop in hive._around(ring)) == [12, 24]
 
 
 def test_the_update_button(window, monkeypatch):
@@ -145,8 +198,9 @@ def test_honey_is_always_read(window):
     for i, honey in enumerate((10**9, 10**9 + 5 * 10**6, 10**9 + 10**7)):
         window._diary.add(honey, 1_798_460_000 + i * 30)
     window.tabs.go(2)
+    window.character.tabs.go(1)
     window.grab()
-    assert window.honey.head.all["Honey"].value == "1,010,000,000"
+    assert window.honey.head.all["Honey"].value == "1,010,000,000" and window.honey.words.text().startswith("Your honey was read")
     assert not [button for button in window.honey.findChildren(QPushButton) if button.isCheckable()]
 
 

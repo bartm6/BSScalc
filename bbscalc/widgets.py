@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from . import icons, theme
 from .draw import write
@@ -91,13 +91,14 @@ class Button(QPushButton):
 
 
 class Notice(QWidget):
-    """A red block with white letters, like the messages of the game. For when something went wrong. It goes away by itself."""
+    """A red or blue block with white letters, like the messages of the game. It goes away by itself."""
 
     SECONDS, HIGH = 14, 46
 
     def __init__(self) -> None:
         super().__init__()
         self.lines: tuple[str, ...] = ()
+        self.colour = theme.RED
         self._timer = QTimer(self, singleShot=True, interval=self.SECONDS * 1000)
         self._timer.timeout.connect(self.hide)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -105,14 +106,15 @@ class Notice(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hide()
 
-    def say(self, *lines: str) -> None:
-        self.lines = tuple(line for line in lines if line)
+    def say(self, *lines: str, colour: str = theme.RED, stays: bool = False) -> None:
+        """Red is for when something went wrong. With `stays` it's there until something else happens."""
+        self.lines, self.colour = tuple(line for line in lines if line), colour
         self.setAccessibleName(" ".join(self.lines))
         self.setToolTip("\n".join(self.lines))
         self.updateGeometry()
         self.update()
         self.show()
-        self._timer.start()
+        self._timer.stop() if stays else self._timer.start()
 
     def _sizes(self) -> list[tuple[str, float]]:
         """The first line is a bit bigger when there are two."""
@@ -127,7 +129,7 @@ class Notice(QWidget):
     def paintEvent(self, _) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(theme.RED))
+        p.fillRect(self.rect(), QColor(self.colour))
         middle = QRectF(self.rect()).center()
         for (text, size), y in zip(self._sizes(), (-9.5, 11) if len(self.lines) > 1 else (1,)):
             write(p, text, middle.x(), middle.y() + y, size, "white", room=self.width() - 20)
@@ -307,3 +309,49 @@ class Search(QWidget):
         icons.paint(p, "search", QRectF(11, self.height() / 2 - 10, 20, 20), theme.INK, 2.4)
         if self.entry.text():
             icons.paint(p, "cross", self._cross().adjusted(4, 4, -4, -4), theme.INK, 3)
+
+
+class Section(QWidget):
+    """A tab that has tabs of its own. Next to those is what belongs to the open one, such as a field to search in."""
+
+    def __init__(self, *parts: tuple[str, QWidget, QWidget | None]) -> None:
+        super().__init__()
+        self.tabs = Tabs([name for name, _, _ in parts], 19, 38, 150)
+        self.pages = QStackedWidget()
+        self._beside = [beside for _, _, beside in parts]
+        above = QHBoxLayout()
+        above.setSpacing(12)
+        above.addWidget(self.tabs)
+        above.addStretch(1)
+        for _, page, beside in parts:
+            self.pages.addWidget(page)
+            if beside:
+                above.addWidget(beside)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(12)
+        box.addLayout(above)
+        box.addWidget(self.pages, 1)
+        self.tabs.changed.connect(self._show)
+        self._show(0)
+
+    def _show(self, number: int) -> None:
+        self.pages.setCurrentIndex(number)
+        for i, one in enumerate(self._beside):
+            if one:
+                one.setVisible(i == number)
+
+
+class Empty(Panel):
+    """A page where nothing is yet. It says what will be there."""
+
+    def __init__(self, words: str) -> None:
+        super().__init__()
+        self._words = words
+        self.setAccessibleName(words)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        write(p, self._words, self.width() / 2, self.height() / 2, 21, theme.SOFT, room=self.width() - 40)

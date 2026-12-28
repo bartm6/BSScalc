@@ -217,12 +217,17 @@ class HoneyTab(QWidget):
         self.periods = Tabs([name for name, _ in PERIODS], 16, 34, 116)
         self.periods.now = 1
         self.periods.changed.connect(lambda _: self.refresh())
-        title = QLabel("Honey made")
+        title, self.words = QLabel("Honey made"), QLabel()
         title.setFont(theme.font(24))
+        self.words.setFont(theme.font(16))
+        self.words.setObjectName("quiet")
+        left = QVBoxLayout()
+        left.setSpacing(3)
+        left.addWidget(title)
+        left.addWidget(self.words)
         above = QHBoxLayout()
-        above.addWidget(title)
-        above.addStretch(1)
-        above.addWidget(self.periods)
+        above.addLayout(left, 1)
+        above.addWidget(self.periods, 0, Qt.AlignmentFlag.AlignTop)
 
         self.graph = Graph()
         inside = QWidget()
@@ -235,6 +240,9 @@ class HoneyTab(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(Panel(inside, 18))
         self.refresh()
+
+    def tell(self, problem: str) -> None:
+        self.words.setText(self.about(problem))
 
     def about(self, problem: str = "") -> str:
         """How long ago your honey was read. When that should have been sooner, `problem` tells why it wasn't."""

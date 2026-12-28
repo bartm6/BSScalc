@@ -19,7 +19,7 @@ SOFT = "#44545F"  # quieter text in a box
 BOARD = "#9BCDD1"  # behind the hive
 GOLD, GOLD_DEEP = "#F2A50F", "#B9730A"  # the wood of the hive
 FAINT = "#8C9AA4"  # can't be used right now
-RED = "#C8372D"  # a message of the game
+RED, BLUE = "#C8372D", "#3B82DC"  # the messages of the game
 WHISPER = "#E6D05A"  # on the yellow, for what you only see when you look for it
 
 

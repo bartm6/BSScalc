@@ -69,7 +69,7 @@ def make_window(app, monkeypatch):
         monkeypatch.setattr(window_file.Runner, name, lambda self, *_: None)
     monkeypatch.setattr(window_file.Watch, "start", lambda self: None)
     monkeypatch.setattr(window_file, "colour_title", lambda *_: None)
-    for name in ("hive.json", "honey.txt", "settings.json"):
+    for name in ("hive.json", "honey.txt"):
         (files.FOLDER / name).unlink(missing_ok=True)
     opened = []
 

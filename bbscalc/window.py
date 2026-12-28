@@ -1,4 +1,4 @@
-"""The window: tabs with your hive, the hive combos and your honey, and Grab hive above them."""
+"""The window: the tabs Hive, Collectables, Character and Upgrades, with Grab hive and the messages above them."""
 from __future__ import annotations
 
 import json
@@ -6,9 +6,9 @@ import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QObject, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from . import NAME, files, theme, update
 from .combos import Combos
@@ -23,11 +23,11 @@ from .overlay import FIRST, Overlay
 from .runner import Runner
 from .side import Side
 from .tools import Tools
-from .widgets import LINE, Button, Counters, Notice, Panel, Tabs, wide_of
+from .widgets import LINE, Button, Empty, Notice, Panel, Search, Section, Tabs, wide_of
 
 log = logging.getLogger(__name__)
-HIVE, COMBOS, HONEY = range(3)
-EDGE, GAP, ABOVE = 14, 12, 164  # the room around everything, between two parts, and what is above them
+HIVE, COLLECTABLES, CHARACTER, UPGRADES = range(4)
+EDGE, GAP, ABOVE = 14, 12, 114  # the room around everything, between two parts, and what is above the hive
 
 
 class _Post(QObject):
@@ -58,8 +58,8 @@ class _Board(Panel):
         self._side.setGeometry(wide + 2 * room + GAP, room, self.width() - wide - 3 * room - GAP, high)
 
 
-class _Title(QWidget):
-    """The yellow bar at the top, like the one of a bee panel."""
+class _Bar(QWidget):
+    """The yellow bar at the top, with the messages and the buttons in it."""
 
     HIGH = 58
 
@@ -68,13 +68,7 @@ class _Title(QWidget):
         self.setFixedHeight(self.HIGH)
 
     def paintEvent(self, _) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), theme.QColor(theme.YELLOW))
-        p.fillRect(0, 0, self.HIGH, self.HIGH, theme.QColor(theme.GOLD))
-        p.fillRect(self.HIGH, 0, LINE, self.HIGH, theme.QColor(theme.EDGE))
-        theme.draw_logo(p, QPointF(self.HIGH / 2, self.HIGH / 2 - 1), 44)
-        write(p, NAME, self.HIGH + 18, self.HIGH / 2, 32, theme.INK, side="left")
+        QPainter(self).fillRect(self.rect(), theme.QColor(theme.YELLOW))
 
 
 class _Corner(QWidget):
@@ -108,14 +102,10 @@ class Window(QWidget):
         tell = lambda name, **details: self._post.event.emit(name, details)
         self._runner = Runner(game, camera, tell)
         self._macro = Macro(files.built_in(), Tools.names())
-        self._settings = files.settings()
         self._diary = Diary(files.HONEY)
         self._watch = Watch(game, camera, self._runner.reader, self._diary, tell, files.PHOTOS / "honey.png")
         self._playing = False
         self._free = False  # whether you can already use the mouse again
-        self._doing = ("", "")  # what the macro said last
-        self._message: tuple[str, str] | None = None  # something to leave there, such as how the last run ended
-        self._paused = False
         self._new = False  # whether the next bee is the first one of a new hive
         self._emptied: tuple[dict, set] | None = None  # the bees that you took out with Reset, to put them back
         version, made = files.version()
@@ -128,53 +118,46 @@ class Window(QWidget):
         self.undo = Button("Undo", "yellow", "undo", clicked=self._undo)
         self.reset = Button("Reset", "red", "trash", clicked=self._reset)
         self.reset.setToolTip("Take all bees out of the hive")
-        self.heading, self.about = QLabel(), QLabel(wordWrap=True)
-        self.heading.setFont(theme.font(24))
-        self.about.setFont(theme.font(16))
 
         self.hive = Hive()
         self.side = Side(self.hive)
-        self.bees = Counters("Bees", "Gifted", "Average level")
         self.combos = Combos()
         self.honey = HoneyTab(self._diary.readings)
         self.overlay = Overlay(game)
+        self.collectables = Section(
+            ("Hive combos", self.combos, self.combos.search),
+            ("Stickers", Empty("The stickers come here."), Search("Search a sticker")),
+            ("Beequips", Empty("The beequips come here."), Search("Search a beequip")),
+        )
+        self.character = Section(
+            ("Equipment", Empty("Your equipment comes here."), None),
+            ("Honey", self.honey, self.honey.head),
+        )
+        self.character.tabs.go(1)  # as long as there is nothing in Equipment
         self.pages = QStackedWidget()
-        for page in (_Board(self.hive, self.side), self.combos, self.honey):
+        for page in (_Board(self.hive, self.side), self.collectables, self.character, Empty("The upgrades that give you the most honey come here.")):
             self.pages.addWidget(page)
-        self._beside = (self.bees, self.combos.search, self.honey.head)  # what is next to the heading, for every tab
-        self.tabs = Tabs(["Hive", "Hive combos", "Honey"], 23, 42)
+        self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], 23, 42)
 
         self._saver = QTimer(self, interval=600, singleShot=True)
         self._saver.timeout.connect(self._save_hive)
         self.hive.changed.connect(self._on_hive)
-        self.combos.told.connect(self._show_words)
         self.tabs.changed.connect(self._show_tab)
 
-        title = _Title()
-        buttons = QHBoxLayout(title)
+        bar = _Bar()
+        buttons = QHBoxLayout(bar)
         buttons.setContentsMargins(0, 0, EDGE, LINE)
         buttons.setSpacing(8)
         buttons.addStretch(1)
         for one in (self.notice, self.newer, self.undo, self.reset, self.go):
             buttons.addWidget(one)
-        words = QVBoxLayout()
-        words.setSpacing(2)
-        words.addWidget(self.heading)
-        words.addWidget(self.about)
-        below = QHBoxLayout()
-        below.setSpacing(24)
-        below.addLayout(words, 1)
-        for one in self._beside:
-            below.addWidget(one, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         inside = QVBoxLayout()
-        inside.setContentsMargins(EDGE, 10, EDGE, EDGE)
-        inside.setSpacing(10)
-        inside.addLayout(below)
-        inside.addWidget(self.pages, 1)
+        inside.setContentsMargins(EDGE, EDGE, EDGE, EDGE)
+        inside.addWidget(self.pages)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
-        box.addWidget(title)
+        box.addWidget(bar)
         box.addWidget(self.tabs)
         box.addLayout(inside, 1)
 
@@ -183,11 +166,9 @@ class Window(QWidget):
         self.setMinimumSize(940, 600)
         self._size_for_the_screen()
         self._load_hive()
-        if self.hive.cells:
-            self.side.open(min(self.hive.cells))
         self._show_tab(HIVE)
         self._looker = QTimer(self, interval=1000)
-        self._looker.timeout.connect(self._show_words)
+        self._looker.timeout.connect(self._tell_honey)
         self._looker.start()
         self._runner.warm_up()
         self._watch.start()
@@ -215,14 +196,12 @@ class Window(QWidget):
         if not self.tabs.hasFocus():
             self.setFocus()  # otherwise it goes to some button on the new page
         self.pages.setCurrentIndex(number)
-        for i, one in enumerate(self._beside):
-            one.setVisible(i == number)
         self._show_buttons()
-        if number == HONEY:
+        if number == CHARACTER:
             self.honey.refresh()
-        elif number == COMBOS:
+            self._tell_honey()
+        elif number == COLLECTABLES:
             self.combos.put(self.hive.combos, self.hive.cells)
-        self._show_words()
 
     def _show_buttons(self) -> None:
         """Reset belongs to the hive."""
@@ -231,25 +210,6 @@ class Window(QWidget):
         self.undo.setVisible(here and self._emptied is not None)
         self.undo.setEnabled(not self._playing)
         self.reset.setEnabled(not self._playing and bool(self.hive.cells))
-
-    def _show_words(self) -> None:
-        """What is at the top: how it goes while the macro plays, and otherwise something about the tab."""
-        if self._paused:
-            words = "Paused, because Roblox isn't in front", f"Click on Roblox to go on, or press {STOP_KEY} to stop."
-        elif self._playing:
-            title, detail = self._doing
-            rest = "You can use the mouse and keyboard again." if self._free else "Don't touch the mouse or keyboard."
-            words = title, f"{detail}. {rest}" if detail else rest
-        elif self.tabs.now == COMBOS:
-            words = "Hive combos", self.combos.about
-        elif self.tabs.now == HONEY:
-            words = "Honey", self.honey.about(self._watch.problem)
-        elif self._message:
-            words = self._message
-        else:
-            words = "Your hive", f"Press Grab hive to read it from the game. {STOP_KEY} stops it at any time."
-        self.heading.setText(words[0])
-        self.about.setText(words[1])
 
     # ---------------------------------------------------------- playing the macro
 
@@ -264,12 +224,12 @@ class Window(QWidget):
         self.side.edit(False)
         self.tabs.go(HIVE)
         self._new = True  # the bees that are there now stay until there are new ones
-        self._doing, self._free, self._paused = ("Getting ready", ""), False, False
+        self._free = False
         self._watch.busy = True
         self._set_playing(True)
         self._runner.prepare()
         self._game.bring_to_front()  # before the overlay shows, so that nothing of this window stays in front
-        self.overlay.begin(self._settings.get("seconds", {}))
+        self.overlay.begin()
         QTimer.singleShot(140, self._start)
 
     def _start(self) -> None:
@@ -297,36 +257,24 @@ class Window(QWidget):
         self.newer.setEnabled(not playing and not self._updates.busy)
         self.go.change(f"Stop ({STOP_KEY})" if playing else "Grab hive", "red" if playing else "green", "stop" if playing else "play")
         self._show_buttons()
-        self._show_words()
-
-    def _say(self, title: str, detail: str = "") -> None:
-        """Something that stays there until something else happens."""
-        self._message = title, detail
-        self._show_words()
 
     # ---------------------------------------------------------- what the macro reports
 
     def _on_step(self, title: str, detail: str, part: float | None) -> None:
-        self._doing = title, detail
-        self._show_words()
         self.overlay.step(title, detail, part)
 
     def _on_paused(self) -> None:
-        self._paused = True
-        self._show_words()
+        self.notice.say("Paused", "Click on Roblox to go on.", colour=theme.BLUE, stays=True)
         self.overlay.pause()
 
     def _on_resumed(self) -> None:
-        self._paused = False
-        self._show_words()
+        self.notice.hide()
         self.overlay.resume()
 
     def _on_free(self) -> None:
         """The macro has seen everything, and only has to read it now."""
         self._free = True
-        self._show_words()
         self.overlay.free()
-        self._keep("seconds", self.overlay.clock.known)
         self._come_forward()
 
     def _on_row(self, values: dict) -> None:
@@ -341,22 +289,22 @@ class Window(QWidget):
 
     def _on_honey(self) -> None:
         """There is a new reading in the diary."""
-        if self.tabs.now == HONEY:
+        if self.tabs.now == CHARACTER:
             self.honey.refresh()
-            self._show_words()
+            self._tell_honey()
+
+    def _tell_honey(self) -> None:
+        """How long ago your honey was read."""
+        if self.tabs.now == CHARACTER:
+            self.honey.tell(self._watch.problem)
 
     def _on_finished(self, how: str, title: str, detail: str) -> None:
-        self._watch.busy = self._paused = False
+        self._watch.busy = False
         self.overlay.end()
         self._set_playing(False)
-        if how == "done":
-            self._say(title.rstrip("."), detail)
-        elif how == "stopped":
-            self._show_words()
-        else:
-            self.notice.say(title.rstrip("."), detail)
-        if how == "done" and self.side.hive.selected is None and self.hive.cells:
-            self.side.open(min(self.hive.cells))
+        self.notice.hide()
+        if how != "stopped":
+            self.notice.say(title.rstrip("."), detail, colour=theme.BLUE if how == "done" else theme.RED)
         if not self._free and how != "stopped":  # otherwise it already is in front, or the game should stay there
             self._come_forward()
 
@@ -372,27 +320,15 @@ class Window(QWidget):
         if self.hive.cells:
             self._emptied = None
         self._show_buttons()
-        self._count()
         self._saver.start()
-        if self.tabs.now == COMBOS:
+        if self.tabs.now == COLLECTABLES:
             self.combos.put(self.hive.combos, self.hive.cells)
-
-    def _count(self) -> None:
-        """The numbers above the hive."""
-        bees = list(self.hive.cells.values())
-        gifted = sum(bool(bee.get("Gifted")) for bee in bees)
-        levels = [int(bee["Level"]) for bee in bees if str(bee.get("Level", "")).isdigit()]
-        self.bees.put("Bees", str(len(bees)) if bees else "")
-        self.bees.put("Gifted", str(gifted) if bees else "")
-        self.bees.put("Average level", f"{sum(levels) / len(levels):.1f}" if levels else "")
 
     def _reset(self) -> None:
         cells = self.hive.cells, self.hive.locked
-        self._message = None
         self.side.open(None)
         self._emptied = cells if cells[0] else None
         self.hive.fill({})
-        self._show_words()
 
     def _undo(self) -> None:
         cells, locked = self._emptied or ({}, set())
@@ -420,15 +356,6 @@ class Window(QWidget):
         except (ValueError, TypeError, KeyError, AttributeError):
             log.exception("The saved hive couldn't be read")
         self.hive.fill(cells, locked=locked)
-
-    # ---------------------------------------------------------- settings and closing
-
-    def _keep(self, name: str, value) -> None:
-        self._settings[name] = value
-        try:
-            files.write_settings(self._settings)
-        except OSError:
-            log.exception("The settings couldn't be saved")
 
     # ---------------------------------------------------------- a newer version
 

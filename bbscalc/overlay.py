@@ -1,10 +1,8 @@
-"""What you see on top of the game while the macro runs: not to touch anything, what it is doing and how long it takes.
+"""What you see on top of the game while the macro runs: not to touch anything, what it is doing and how far it is.
 
 Clicks go through it, and screenshots leave it out. So the game and the macro don't notice it.
 """
 from __future__ import annotations
-
-import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -16,48 +14,6 @@ from .draw import lines_of, write
 EDGE, YELLOW, INK, RED, GREEN = "#4A3A12", "#FFE85D", "#1B2A35", "#C62F24", "#2E8B47"
 WARNING = "PLEASE DON'T TOUCH THE MOUSE OR KEYBOARD WHILE RUNNING"
 FIRST = 2.4  # seconds that the big warning stays
-
-
-class Clock:
-    """Guesses how long the macro still needs, from the last time and from how fast it goes now."""
-
-    def __init__(self, known: dict) -> None:
-        self.known = {"walking": 9.0, "collecting": 32.0} | {k: v for k, v in known.items() if k in ("walking", "collecting") and v > 0}
-        self._stage, self._since, self._part, self._at = "", time.monotonic(), 0.0, time.monotonic()
-
-    def step(self, title: str, part: float | None) -> None:
-        stage = "walking" if title.startswith("Going") else "collecting" if title.startswith("Collecting") else ""
-        now = time.monotonic()
-        if stage != self._stage:
-            self._finish(now)
-            self._stage, self._since = stage, now
-        self._part, self._at = part or 0.0, now
-
-    def _finish(self, now: float) -> None:
-        if self._stage:
-            self.known[self._stage] = round(now - self._since, 1)
-
-    def free(self) -> None:
-        """The macro doesn't need the mouse anymore."""
-        self._finish(time.monotonic())
-        self._stage = ""
-
-    def left(self) -> float:
-        now = time.monotonic()
-        if self._stage == "collecting":
-            sure = min(1.0, self._part * 2.5)  # the longer it goes, the more it counts how fast it goes now
-            whole = (1 - sure) * self.known["collecting"] + sure * (self._at - self._since) / max(0.01, self._part)
-            return max(0.0, whole * (1 - self._part) - (now - self._at))
-        if self._stage == "walking":
-            return max(1.0, self.known["walking"] - (now - self._since)) + self.known["collecting"]
-        return self.known["collecting"] + 1
-
-
-def in_words(seconds: float) -> str:
-    if seconds < 3:
-        return "Almost done"
-    seconds = round(seconds) if seconds < 12 else 5 * round(seconds / 5)
-    return f"About {seconds} seconds left"
 
 
 class Overlay(QWidget):
@@ -72,12 +28,9 @@ class Overlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._game = game
-        self.clock = Clock({})
         self.seen_by_macro = False  # whether it shows up on the pictures that the macro takes
-        self._look, self._title, self._detail, self._part = "", "", "", None
-        self._words = ""  # how long it still takes
-        self._tick = QTimer(self, interval=250)
-        self._tick.timeout.connect(self._again)
+        self._look = self._title = self._detail = ""
+        self._part, self._count = 0.0, ""  # how full the bar is, and the words in it
         self._later = QTimer(self, singleShot=True)
         self._later.timeout.connect(self._next)
 
@@ -112,20 +65,22 @@ class Overlay(QWidget):
 
     # ---------------------------------------------------------- what it says
 
-    def begin(self, known: dict) -> None:
-        self.clock, self.seen_by_macro = Clock(known), False
-        self._title, self._detail, self._part = "Starting", "", None
-        self._words = in_words(self.clock.left())
+    def begin(self) -> None:
+        self.seen_by_macro = False
+        self.step("Starting", "", None)
         self._change("warning")
         self._later.start(round(FIRST * 1000))
-        self._tick.start()
 
     def _next(self) -> None:
         self._change("working" if self._look == "warning" else "")
 
     def step(self, title: str, detail: str, part: float | None) -> None:
-        self.clock.step(title, part)
-        self._title, self._detail, self._part = title, detail, part
+        """With a part (0 to 1) the detail is in the bar, such as 14 / 50."""
+        self._title = title
+        if part is None:
+            self._detail, self._part, self._count = detail, 0.0, ""
+        else:
+            self._detail, self._part, self._count = "Hive slots checked", part, detail
         self.update()
 
     def pause(self) -> None:
@@ -137,20 +92,13 @@ class Overlay(QWidget):
 
     def free(self) -> None:
         """You can use the mouse again."""
-        self.clock.free()
-        self._tick.stop()
         self._change("done")
         self._later.start(3500)
 
     def end(self) -> None:
         if self._look != "done":  # that one goes away by itself
-            self._tick.stop()
             self._later.stop()
             self._change("")
-
-    def _again(self) -> None:
-        self._words = in_words(self.clock.left())
-        self.update()
 
     # ---------------------------------------------------------- drawing
 
@@ -176,7 +124,7 @@ class Overlay(QWidget):
             write(p, line, 252, y, 58, INK, side="left", room=625)
             y += 62
         fill_box(p, QRectF(7, high - 51, 886, 44), EDGE)
-        write(p, f"{self._words}.  Press F3 to stop.", 450, high - 29, 25, "white", room=860)
+        write(p, "Press F3 to stop", 450, high - 29, 25, "white", room=860)
 
     def _draw_working(self, p: QPainter, high: float) -> None:
         head = {"paused": "PAUSED", "done": "DONE"}.get(self._look, "DON'T TOUCH THE MOUSE OR KEYBOARD")
@@ -198,7 +146,8 @@ class Overlay(QWidget):
         framed(p, bar, "#2C4A38", "#476846", 4)
         if self._part:
             fill_box(p, QRectF(bar.x() + 4, bar.y() + 4, (bar.width() - 8) * min(1, self._part), bar.height() - 8), "#3CFF55")
-        write(p, "Waiting" if self._look == "paused" else self._words, 215, bar.center().y(), 27, "white", "bold", room=360, edge="#E0303540", thick=4)
+        if self._count:
+            write(p, self._count, 215, bar.center().y(), 29, "white", "bold", room=360, edge="#E0303540", thick=4)
         write(p, "Press F3 to stop", 215, high - 33, 22, "#4C4320", room=392)
 
     @staticmethod

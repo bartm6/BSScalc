@@ -269,7 +269,7 @@ class Tools:
     # ---------------------------------------------------------- telling
 
     def step(self, title: str, detail: str = "", part: float | None = None) -> None:
-        """Show what is happening, in the window and on top of the game. `part` is how much of it is done, from 0 to 1."""
+        """Show what is happening, on top of the game. `part` is how much of it is done, from 0 to 1. Then the detail is in the bar."""
         log.info("Step %r %r", title, detail)
         self._tell("step", title=str(title)[:80], detail=str(detail)[:120], part=part)
 

@@ -271,33 +271,48 @@ class Hive(QWidget):
 
     # ---------------------------------------------------------- hive combos
 
+    def _around(self, cells: frozenset[tuple[int, int]]) -> list[list[QPointF]]:
+        """The corners of the shape that some cells make together, clockwise. A ring of cells also has an inner side.
+
+        Every cell gives the edges where no other one is next to it. Where there is one, a straight passage goes to it, and
+        that is a bit wider than the edge. So the line leaves the edge before it, and goes on at the edge after it.
+        """
+
+        def passage(cell: tuple[int, int], edge: int, side: int) -> tuple[QPointF, QPointF]:
+            """The left (-1) or right (1) side of the passage to the next bee: a point on it, and where it goes."""
+            a, b = self._centre(*cell), self._centre(*self._neighbours(*cell)[edge])
+            along = (b - a) / math.hypot(b.x() - a.x(), b.y() - a.y())
+            return a + QPointF(-along.y(), along.x()) * side * self._height() * (0.3375 if edge in (0, 3) else 0.325), along
+
+        joined = {(cell, edge) for cell in cells for edge, other in enumerate(self._neighbours(*cell)) if other in cells}
+        left, loops = {(cell, edge) for cell in cells for edge in range(6)} - joined, []
+        while left:
+            (cell, edge), points = min(left), []
+            while (cell, edge) in left:
+                left.remove((cell, edge))
+                corners = self._corners(*cell, LINE_AT)
+                start, end, after = corners[edge], corners[(edge + 1) % 6], (edge + 1) % 6
+                before = (cell, (edge - 1) % 6) in joined
+                points.append(_crossing(start, end - start, *passage(cell, (edge - 1) % 6, 1)) if before else start)
+                if (cell, after) in joined:
+                    points.append(_crossing(start, end - start, *passage(cell, after, -1)))
+                    cell, edge = self._neighbours(*cell)[after], (edge + 5) % 6
+                else:
+                    edge = after
+            loops.append(points)
+        return loops
+
     def _line(self, combo: Combo) -> list[tuple[QPolygonF, QColor]]:
         """The line around the bees of a combo, in pieces. It catches the light, so every side has its own colour."""
         if combo in self._lines:
             return self._lines[combo]
-        h, whole = self._height(), QPainterPath()
-        for cell in combo.cells:
-            shape = QPainterPath()
-            corners = self._corners(*cell, LINE_AT)
-            shape.addPolygon(QPolygonF([*corners, corners[0]]))
-            whole = whole.united(shape)
-            for other in set(self._neighbours(*cell)) & combo.cells:  # a straight passage to the next bee
-                a, b = self._centre(*cell), self._centre(*other)
-                along = (b - a) / math.hypot(b.x() - a.x(), b.y() - a.y())
-                side = QPointF(-along.y(), along.x()) * h * (0.3375 if abs(along.x()) < 0.1 else 0.325)
-                passage = QPainterPath()
-                passage.addPolygon(QPolygonF([a + side, b + side, b - side, a - side, a + side]))
-                whole = whole.united(passage)
+        h = self._height()
         light = QColor(combo.colour)
         dim = _tinted(light, 0.92, 0.75, 0.84)
         dark = _tinted(light, 0.34, 0.31, 0.42)
         pieces = []
-        for loop in whole.simplified().toSubpathPolygons():
-            points = _without_doubles(loop)
-            inwards = []
-            for a, b in zip(points, points[1:] + points[:1]):
-                normal = QPointF(-(b - a).y(), (b - a).x()) / math.hypot((b - a).x(), (b - a).y())
-                inwards.append(normal if whole.contains((a + b) / 2 + normal * h * 0.02) else normal * -1)
+        for points in self._around(combo.cells):
+            inwards = [QPointF(-(b - a).y(), (b - a).x()) / math.hypot((b - a).x(), (b - a).y()) for a, b in zip(points, points[1:] + points[:1])]
             # every corner moves inwards along the line in the middle of its two sides
             turn = [(m + n) / (1 + QPointF.dotProduct(m, n)) for m, n in zip(inwards[-1:] + inwards[:-1], inwards)]
             for number, (start, end) in enumerate(BANDS):
@@ -383,17 +398,6 @@ def _between(a: QColor, b: QColor, part: float) -> QColor:
     return QColor(*(round(x + (y - x) * part) for x, y in zip(a.getRgb(), b.getRgb())))
 
 
-def _without_doubles(loop: QPolygonF) -> list[QPointF]:
-    """The real corners of a shape: no points on top of each other, and none in the middle of a straight side."""
-    points = []
-    for point in list(loop)[:-1] if loop.isClosed() else list(loop):
-        if not points or (point - points[-1]).manhattanLength() > 0.6:
-            points.append(point)
-    while len(points) > 1 and (points[0] - points[-1]).manhattanLength() <= 0.6:
-        points.pop()
-    corners = []
-    for before, point, after in zip(points[-1:] + points[:-1], points, points[1:] + points[:1]):
-        a, b = point - before, after - point
-        if abs(a.x() * b.y() - a.y() * b.x()) > 0.03 * math.hypot(a.x(), a.y()) * math.hypot(b.x(), b.y()):
-            corners.append(point)
-    return corners
+def _crossing(a: QPointF, along: QPointF, b: QPointF, other: QPointF) -> QPointF:
+    """Where two lines meet. Of both there is a point, and the way that they go."""
+    return a + along * (((b - a).x() * other.y() - (b - a).y() * other.x()) / (along.x() * other.y() - along.y() * other.x()))

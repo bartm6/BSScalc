@@ -457,6 +457,7 @@ def find_tooltip(p, side, x, y, height_wanted=None):
         if end < height() - 3 or place > height_wanted:  # at the bottom of the screen it can be cut off
             return None
     tip = {"picture": p, "left": left, "right": right, "top": top, "bottom": bottom, "mutation": mutation, "beequip": beequip, "combos": []}
+    tip["cut"] = abs((right if side < 0 else left) - hive_edge(side)) > 14 * s  # something is still in front of a part of it
     tip["box"] = part(p, left, top, right - left, end - top)
 
     # The hive combos are in light boxes below it, with the title in a dark bar. Those start a bit closer to the hive
@@ -477,8 +478,10 @@ def find_tooltip(p, side, x, y, height_wanted=None):
 def read_tooltip(tip):
     # the words of a tooltip, from the picture of it
     p, left, right, top, bottom = [tip[name] for name in ["picture", "left", "right", "top", "bottom"]]
-    title = name_and_level(line(part(p, left, top, right - left, bottom - top)))
+    words = part(p, left, top, right - left, bottom - top)
+    title = name_and_level(line(words)) or name_and_level(line(words, sure=True))
     if not title:
+        photo("text that couldn't be read", p)
         return None
     bee = {"name": title[0], "level": title[1], "mutation": "", "beequip": "", "combos": []}
     bee["gifted"] = share(part(p, left, top, (right - left) * 0.4, bottom - top), [255, 172, 51], 15) > 0.01
@@ -680,7 +683,7 @@ def point_at(column, row, seconds):
             tip = combo_tooltip()
         else:
             tip = tooltip(-sides[column] if passed > 0.5 and looks % 2 else sides[column], y)
-        if tip and stays(tip):
+        if tip and stays(tip) and (not tip["cut"] or passed > 0.45):
             return tip
         if passed > 0.2 * (wiggles + 1):  # the game may have missed that the mouse moved
             wiggles += 1
@@ -1190,13 +1193,14 @@ for column in range(5):
     if column in [2, 4]:  # about every 20 seconds
         add(Honey=honey())
     for row in range(10 - slots[column], 10):
-        number_now += 1
-        step("Collecting hive data", f"Bee {number_now} of {total}", (number_now - 1) / total)
+        step("Collecting hive data", f"{number_now} / {total}", number_now / total)
         do_bee(column, row)
+        number_now += 1
         if strange == 5 and not seen:
             fail("Couldn't read your bees.", "Your hive is open, but no text showed up next to it.")
     note(f"seconds per bee in column {column + 1}: {times}")
     times = []
+step("Collecting hive data", f"{total} / {total}", 1)
 unread = 0
 for column, row, empty in [one for one in blanks if not one[2] and looks_like_no_other(one[0], one[1])]:
     if unread > 3 or not do_bee(column, row):  # once more
@@ -1231,4 +1235,10 @@ for i, one in enumerate(screens):
         Waxes=b["waxes"], WaxPictures=b["pictures"],
     )
 missed = len([one for one in seen if not one[1] or one[0]["beequip"] and not one[2]])
-done(f"{len(seen)} bees read.", f"{beequips} of them have a beequip." + (f" {missed} didn't open." if missed else "") + (f" {unread} couldn't be read, they have a ?." if unread else ""))
+problems = []
+if unread:
+    problems.append(f"{unread} couldn't be read, see the ?")
+if missed:
+    problems.append(f"{missed} didn't open")
+note(f"{len(seen)} bees read, {beequips} of them have a beequip")
+done("Finished grabbing hive", ", ".join(problems))
