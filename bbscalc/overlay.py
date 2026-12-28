@@ -4,7 +4,7 @@ Clicks go through it, and screenshots leave it out. So the game and the macro do
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -18,6 +18,8 @@ FIRST = 2.4  # seconds that the big warning stays
 
 class Overlay(QWidget):
     """Big in the middle at first, and then a smaller one at the right side of the game."""
+
+    moved = Signal()  # it just went from the middle to the side
 
     def __init__(self, game) -> None:
         super().__init__(
@@ -72,7 +74,11 @@ class Overlay(QWidget):
         self._later.start(round(FIRST * 1000))
 
     def _next(self) -> None:
-        self._change("working" if self._look == "warning" else "")
+        if self._look == "warning":
+            self._change("working")
+            self.moved.emit()
+        else:
+            self._change("")
 
     def step(self, title: str, detail: str, part: float | None) -> None:
         """With a part (0 to 1) the detail is in the bar, such as 14 / 50."""
@@ -124,7 +130,7 @@ class Overlay(QWidget):
             write(p, line, 252, y, 58, INK, side="left", room=625)
             y += 62
         fill_box(p, QRectF(7, high - 51, 886, 44), EDGE)
-        write(p, "Press F3 to stop", 450, high - 29, 25, "white", room=860)
+        write(p, "Starting soon. Press F3 to stop", 450, high - 29, 25, "white", room=860)
 
     def _draw_working(self, p: QPainter, high: float) -> None:
         head = {"paused": "PAUSED", "done": "DONE"}.get(self._look, "DON'T TOUCH THE MOUSE OR KEYBOARD")

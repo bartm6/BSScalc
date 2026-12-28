@@ -463,7 +463,7 @@ def find_tooltip(p, side, x, y, height_wanted=None):
         too_high = 0  # at the bottom of the screen it can be cut off
     tip["place"] = [round(from_edge), round(too_high), bottom - top]  # for the log
     big_enough = bottom - top > 26 * s or top < 3
-    tip["complete"] = big_enough and from_edge < 8 * s and abs(too_high) < 9 * s
+    tip["complete"] = big_enough and from_edge < 14 * s and abs(too_high) < 9 * s
     # when it stays somewhere else, the hive was measured a bit wrong
     tip["usable"] = big_enough and abs(too_high) < 24 * s and (right < p.x + p.w - 1 if side < 0 else left > p.x)
     black_end = end

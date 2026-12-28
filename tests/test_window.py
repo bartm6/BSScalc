@@ -1,11 +1,13 @@
 """The window: what you see and what the buttons do."""
 import json
+import time
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from bbscalc import files, theme, update
+from bbscalc import files, overlay, theme, update
 from bbscalc.facts import BEEQUIPS, BEES
 
 LEFT = Qt.MouseButton.LeftButton
@@ -187,6 +189,55 @@ def test_the_bar_on_top_of_the_game(window):
     assert not window.notice.isVisible()
     window._on_finished("stopped", "Stopped.", "")
     assert not window.notice.isVisible()
+
+
+def until(true, seconds=10):
+    """Wait for something, also on a slow computer."""
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "it took too long"
+        QTest.qWait(10)
+
+
+def test_the_wait_before_it_starts(window, monkeypatch):
+    """The macro starts a full second after the overlay went to the side."""
+    moments = []
+    monkeypatch.setattr(overlay, "FIRST", 0.2)
+    monkeypatch.setattr(window._runner, "start", lambda macro: moments.append((time.monotonic(), macro)))
+    window.overlay.moved.connect(lambda: moments.append((time.monotonic(), window.overlay._look)))
+    press(window.go)
+    assert window.overlay._look == "warning" and window.overlay.isVisible() and not moments
+    until(lambda: len(moments) == 2)
+    (moved, look), (started, macro) = moments
+    assert look == "working" and macro is window._macro and started - moved > 0.99
+    assert window._playing and window.overlay.isVisible() and not window._keys.isActive()
+
+
+@pytest.mark.parametrize("look", ["warning", "working"])
+@pytest.mark.parametrize("how", ["button", "key"])
+def test_stop_while_it_waits(window, monkeypatch, look, how):
+    """While the big warning shows, and in the second after that."""
+    started = []
+    monkeypatch.setattr(overlay, "FIRST", 60 if look == "warning" else 0.05)
+    monkeypatch.setattr(window._runner, "start", started.append)
+    window._soon.setInterval(60_000)
+    press(window.go)
+    until(lambda: window.overlay._look == look)
+    assert window._playing
+    if how == "button":
+        press(window.go)
+    else:
+        window._game.stop_key = True
+        until(lambda: not window._playing)
+        window._game.stop_key = False
+    assert not window._playing and not window.overlay.isVisible() and window.go.text() == "Collect data"
+    assert not started and not window.notice.isVisible()
+    assert not any(timer.isActive() for timer in (window._soon, window._keys, window.overlay._later))
+    monkeypatch.setattr(overlay, "FIRST", 0.05)
+    window._soon.setInterval(50)
+    press(window.go)
+    until(lambda: started)
+    assert window._playing and window.go.text().startswith("Stop")
 
 
 def test_the_line_around_a_combo(window):

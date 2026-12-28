@@ -19,7 +19,7 @@ from .hive import SHAPE, Hive
 from .honey import Diary, Watch
 from .honey_tab import HoneyTab
 from .macro import Macro
-from .overlay import FIRST, Overlay
+from .overlay import Overlay
 from .runner import Runner
 from .side import Side
 from .tools import Tools
@@ -28,6 +28,7 @@ from .widgets import LINE, Button, Empty, Notice, Panel, Search, Section, Tabs, 
 log = logging.getLogger(__name__)
 HIVE, COLLECTABLES, CHARACTER, UPGRADES = range(4)
 EDGE, GAP, ABOVE = 14, 12, 114  # the room around everything, between two parts, and what is above the hive
+WAIT = 1.0  # seconds between the overlay that goes to the side and the start of the macro
 
 
 class _Post(QObject):
@@ -144,6 +145,11 @@ class Window(QWidget):
             self.pages.addWidget(page)
         self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], 23, 42)
 
+        self._soon = QTimer(self, interval=round(WAIT * 1000), singleShot=True, timerType=Qt.TimerType.PreciseTimer)
+        self._soon.timeout.connect(self._start)
+        self.overlay.moved.connect(self._soon.start)
+        self._keys = QTimer(self, interval=50)  # looks at F3 until the macro does that itself
+        self._keys.timeout.connect(lambda: self._game.stop_key_pressed() and self._stop())
         self._saver = QTimer(self, interval=600, singleShot=True)
         self._saver.timeout.connect(self._save_hive)
         self.hive.changed.connect(self._on_hive)
@@ -219,7 +225,7 @@ class Window(QWidget):
 
     def _go(self) -> None:
         if self._playing:
-            self._runner.stop()
+            self._stop()
             return
         if not self._game.find():
             self.notice.say("Roblox isn't open", "Start Bee Swarm Simulator first.")
@@ -233,16 +239,24 @@ class Window(QWidget):
         self._set_playing(True)
         self._runner.prepare()
         self._game.bring_to_front()  # before the overlay shows, so that nothing of this window stays in front
-        self.overlay.begin()
-        QTimer.singleShot(140, self._start)
+        self.overlay.begin()  # and a second after that one went to the side, the macro starts
+        self._keys.start()
+        QTimer.singleShot(140, self._look_for_overlay)
 
     def _start(self) -> None:
-        """Start the macro. When its pictures would show the big warning, that has to be gone first."""
-        if self.overlay.seen_by_macro or self._overlay_is_on_pictures():
-            self.overlay.seen_by_macro = True
-            QTimer.singleShot(round(FIRST * 1000) + 150, lambda: self._runner.start(self._macro))
+        self._keys.stop()
+        self._runner.start(self._macro)
+
+    def _stop(self) -> None:
+        if self._keys.isActive():  # the macro hasn't started yet
+            self._on_finished("stopped", "Stopped.", "")
         else:
-            self._runner.start(self._macro)
+            self._runner.stop()
+
+    def _look_for_overlay(self) -> None:
+        """When it shows up on the pictures of the macro, it has to stay away from where the macro looks."""
+        if self._overlay_is_on_pictures():
+            self.overlay.seen_by_macro = True
 
     def _overlay_is_on_pictures(self) -> bool:
         try:
@@ -303,6 +317,8 @@ class Window(QWidget):
             self.honey.tell(self._watch.problem)
 
     def _on_finished(self, how: str, title: str, detail: str) -> None:
+        self._keys.stop()
+        self._soon.stop()
         self._watch.busy = False
         self.overlay.end()
         self._set_playing(False)
@@ -393,6 +409,8 @@ class Window(QWidget):
             self.side.close_one()
 
     def closeEvent(self, event) -> None:
+        self._keys.stop()
+        self._soon.stop()
         self._watch.stop()
         self._updates.stop()
         self._runner.stop()

@@ -28,6 +28,7 @@ class Game:
     """Roblox, but without a game in it."""
 
     open = True
+    stop_key = False
 
     def find(self):
         return self.open
@@ -48,7 +49,7 @@ class Game:
         pass
 
     def stop_key_pressed(self):
-        return False
+        return self.stop_key
 
     def cover(self, window, *place):
         return True

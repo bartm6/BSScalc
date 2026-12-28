@@ -52,7 +52,9 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 | bbscalc/cards.py | The card of a bee and of a beequip |
 | bbscalc/pickers.py | The lists of bees, mutations and beequips |
 | bbscalc/combos.py | Collectables > Hive combos |
-| bbscalc/combos.json | All hive combos: name, what they do and which bees make them |
+| bbscalc/combos.json | All hive combos: name, bees, mutation, what they do and the reward |
+| bbscalc/pictures/combos/ | The icons of the hive combos |
+| bbscalc/pictures/rewards/ | The icons of the rewards |
 | bbscalc/honey_tab.py | Character > Honey |
 | bbscalc/honey.py | Reads your honey and keeps the readings |
 | bbscalc/overlay.py | What you see on top of the game while the macro runs |
@@ -75,13 +77,15 @@ wrong. None of that is in this repository.
 
 ## Hive combos
 
-One combo in combos.json looks like this. Every bee has a column, a row and a name. Like in the hive, the
-columns 1 and 3 sit half a bee higher than the columns 0, 2 and 4.
+One combo in combos.json looks like this. Leave `mutation` out when the bees don't need one.
 
 ```json
-{"name": "Red Faction", "does": ["[Hive Bonus] +1 Max Red Boost Stacks"],
- "bees": [[2, 6, "Riley"], [2, 7, "Precise"], [3, 6, "Rad"]]}
+{"name": "Rock Star", "bees": ["Gifted Vector", "Gifted Spicy", "Gifted Buoyant", "Gifted Music", "Gifted Music"],
+ "mutation": "Critical Chance", "does": ["Melody grants +25% Super-Crit Power"], "reward": "Star Jelly", "amount": 1}
 ```
+
+The icons are png files with the name of the combo or the reward, but without signs such as `'` and `!`. So
+"Frog's Farewell" is `Frogs Farewell.png`. As long as a reward has no icon, its name is on the card.
 
 
 ## The macro
