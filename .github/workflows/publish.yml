@@ -1,0 +1,160 @@
+name: 'app/publish'
+
+# Every push gets checked. After npm run deploy (a commit "Deploy v0.05" on
+# main) this also makes BBScalc.exe, tries it and puts it on the releases page.
+# That is where every BBScalc looks for updates.
+
+on:
+  push:
+    # Not the activity-log branch: it holds only the log, no program to check.
+    branches: ['**', '!activity-log']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+
+jobs:
+  verify:
+    name: Check the code
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+      - name: Start the activity log
+        run: node scripts/release/activity-log.mjs start
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install exact dependencies
+        shell: bash
+        run: |
+          pip install --quiet --no-deps -r requirements.txt -r requirements-dev.txt
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Lint and tests
+        shell: bash
+        run: |
+          npm run check 2>&1 | tee check.log || {
+            node scripts/release/activity-log.mjs note "The check failed" --details check.log
+            exit 1
+          }
+      - name: Note when the work ended
+        if: always()
+        run: node scripts/release/activity-log.mjs finish
+      - name: Keep the activity notes for the log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: activity-notes
+          path: .activity/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+
+  publish:
+    name: Make BBScalc.exe, try it and publish it
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Deploy v')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+      - name: Go on with the activity notes
+        uses: actions/download-artifact@v8
+        with:
+          name: activity-notes
+          path: .activity
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install exact dependencies
+        run: pip install --quiet --no-deps -r requirements.txt -r requirements-dev.txt
+      - name: Make BBScalc.exe and try it
+        shell: bash
+        run: |
+          npm run build 2>&1 | tee build.log || {
+            node scripts/release/activity-log.mjs note "BBScalc.exe could not be made" --details build.log
+            exit 1
+          }
+          node scripts/release/activity-log.mjs note "$(tail -n 1 build.log)"
+      - name: Publish it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release/publish.mjs 2>&1 | tee publish.log || {
+            node scripts/release/activity-log.mjs note "BBScalc.exe could not be published" --details publish.log
+            exit 1
+          }
+          node scripts/release/activity-log.mjs note "$(tail -n 1 publish.log)"
+      - name: Note when the work ended
+        if: always()
+        run: node scripts/release/activity-log.mjs finish
+      - name: Keep the activity notes for the log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: activity-notes
+          path: .activity/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: true
+
+  # Adds this run to the append-only log on the activity-log branch
+  # (scripts/release/activity-log.mjs).
+  activity-log:
+    name: Record in the activity log
+    needs: [verify, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The newest logger, also when a failed log job is re-run later.
+          ref: main
+          sparse-checkout: scripts/release/activity-log.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: activity-notes
+          path: .activity
+      - name: Add this run to the activity log
+        shell: bash
+        env:
+          SOURCE: ${{ github.workflow }}
+          RESULT: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
+          MODE: ${{ github.event_name }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node scripts/release/activity-log.mjs publish \
+            --source "$SOURCE" --result "$RESULT" --mode "$MODE" --url "$URL"

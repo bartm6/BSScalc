@@ -1,0 +1,7 @@
+# Only real mistakes stop a version, such as a name that doesn't exist. How the code looks doesn't matter for that.
+line-length = 160
+target-version = "py311"
+cache-dir = ".cache/ruff"
+
+[lint]
+select = ["F", "E9"]

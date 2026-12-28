@@ -1,0 +1,109 @@
+/* The scripts behind npm run deploy and npm run return. */
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { withNewEntry } from '../scripts/release/activity-log.mjs';
+import { getAppVersion, nextVersion, parts } from '../scripts/release/app-version.mjs';
+import {
+  alreadyDeployedAndUnchanged,
+  normalizedGithubRemote,
+  pendingDeployVersion,
+  resultInLog,
+  unsafeStagedPath,
+} from '../scripts/release/deploy.mjs';
+import { describe } from '../scripts/release/publish.mjs';
+import { chooseTag, sortedVersionTags } from '../scripts/release/return-version.mjs';
+
+test('the version counts up and never becomes 1 by itself', () => {
+  const next = { '0.01': '0.02', '0.09': '0.10', '0.10': '0.11', '0.99': '0.100', '0.100': '0.101', '1.00': '1.01' };
+  for (const [version, expected] of Object.entries(next)) assert.equal(nextVersion(version), expected);
+  for (const wrong of ['', '1', 'v', '0.1.2', null]) assert.equal(parts(wrong), null);
+  assert.throws(() => nextVersion('new'));
+});
+
+test('app-version.json has a version and a date', async () => {
+  const { version, updatedAt, revision, fileCount } = await getAppVersion();
+  assert.ok(parts(version));
+  assert.ok(new Date(updatedAt) > new Date('2026-12-01'));
+  assert.match(revision, /^[0-9a-f]{8}$/);
+  assert.ok(fileCount > 100);
+});
+
+test('only the own repository counts', () => {
+  for (const url of [
+    'https://github.com/bartm6/BSScalc',
+    'https://github.com/bartm6/BSScalc.git',
+    'https://bartm6@github.com/bartm6/BSScalc.git',
+    'git@github.com:bartm6/BSScalc.git',
+  ]) {
+    assert.equal(normalizedGithubRemote(url), 'bartm6/bsscalc');
+  }
+  assert.equal(normalizedGithubRemote('https://example.com/bartm6/BSScalc'), null);
+});
+
+test('private and generated files never go to GitHub', () => {
+  for (const path of ['.env', 'a/.env.local', 'dist/BBScalc.exe', 'BBScalc.zip', '.venv/x.py', 'secrets.json', 'log.log', 'a\\b.pem']) {
+    assert.ok(unsafeStagedPath(path), path);
+  }
+  for (const path of ['bbscalc/window.py', 'macros/Read my hive.txt', 'build/icon.ico', '.github/workflows/publish.yml']) {
+    assert.ok(!unsafeStagedPath(path), path);
+  }
+});
+
+test('nothing happens when nothing changed', () => {
+  const same = {
+    version: '0.05',
+    commitSubject: 'Deploy v0.05',
+    tagExistsRemotely: true,
+    tagPointsToHead: true,
+    workingTreeIsClean: true,
+  };
+  assert.ok(alreadyDeployedAndUnchanged(same));
+  for (const change of [{ commitSubject: 'Fix' }, { tagExistsRemotely: false }, { tagPointsToHead: false }, { workingTreeIsClean: false }]) {
+    assert.ok(!alreadyDeployedAndUnchanged({ ...same, ...change }));
+  }
+  assert.ok(pendingDeployVersion('Deploy v0.05', '0.05') && !pendingDeployVersion('Deploy v0.05', '0.06'));
+});
+
+test('return finds the right version', () => {
+  const tags = ['v0.09', 'v0.100', 'v0.10', 'other', 'v0.99'];
+  assert.deepEqual(sortedVersionTags(tags), ['v0.100', 'v0.99', 'v0.10', 'v0.09']);
+  assert.equal(chooseTag('last', tags), 'v0.100');
+  assert.equal(chooseTag('previous', tags), 'v0.99');
+  assert.equal(chooseTag('0.10', tags), 'v0.10');
+  assert.equal(chooseTag('hello', tags), null);
+});
+
+test('deploy sees in the activity log that GitHub could not make it', () => {
+  const entry = (source, result, commit) =>
+    `### 28 Dec 2026, 15:00:00 · ${source} · ${result}\n\nTook 1m\n\n[run](https://x) · mode: push · commit ${commit} · by bartm6\n\n- \`15:00:00\` The check failed ([full list](details/a-1.txt))\n\n`;
+  const log = [
+    entry('app/publish', 'FAILED', 'abcdef1'),
+    entry('app/publish', 'succeeded', 'abcdef2'),
+    entry('Deploy (npm run deploy)', 'FAILED', 'abcdef3'),
+  ].reduce((file, one) => withNewEntry(file, one, 'December 2026'), null);
+  assert.equal(resultInLog(log, 'abcdef1999999').result, 'failed');
+  assert.match(resultInLog(log, 'abcdef1999999').entry, /The check failed/);
+  for (const other of ['abcdef2', 'abcdef3', '1234567']) assert.equal(resultInLog(log, other), null);
+});
+
+test('version.json tells what the program needs to update', () => {
+  assert.deepEqual(describe(Buffer.from('abc'), { version: '0.02', updatedAt: '2026-12-28T15:00:00.000Z', revision: 'x' }), {
+    version: '0.02',
+    updatedAt: '2026-12-28T15:00:00.000Z',
+    size: 3,
+    sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  });
+});
+
+test('the files that belong together agree', async () => {
+  const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
+  const [workflow, update, scripts] = await Promise.all([
+    read('.github/workflows/publish.yml'),
+    read('bbscalc/update.py'),
+    read('package.json').then((text) => JSON.parse(text).scripts),
+  ]);
+  assert.match(update, /https:\/\/github\.com\/bartm6\/BSScalc\/releases/);
+  assert.match(workflow, /^name: 'app\//m);
+  for (const command of ['dev', 'build', 'check', 'deploy', 'return']) assert.ok(scripts[command], command);
+});

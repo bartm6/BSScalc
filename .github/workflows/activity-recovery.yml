@@ -1,0 +1,71 @@
+name: 'app/tool/repair_log_entry'
+
+# Adds the activity log entry of an earlier run whose own "Record in the
+# activity log" job failed. Every run keeps its notes for a day (artifact
+# activity-notes); this reads them and writes the entry with the current
+# logger (scripts/release/activity-log.mjs). The run ID is the number at the
+# end of the run's address: .../actions/runs/<run ID>.
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run ID of the run to log
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: activity-log-recovery
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    name: Record an earlier run in the activity log
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          sparse-checkout: scripts/release/activity-log.mjs
+          sparse-checkout-cone-mode: false
+      - name: Read the run
+        id: run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "Not a run ID: $RUN_ID"; exit 1; }
+          gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,event,url,jobs > run.json
+          node -e "
+            const run = require('./run.json');
+            // The run's own result is that of its work, not of its failed log job.
+            const work = run.jobs.filter((job) => job.name !== 'Record in the activity log');
+            const result = work.some((job) => job.conclusion === 'failure') ? 'failure'
+              : work.some((job) => job.conclusion === 'cancelled') ? 'cancelled' : 'success';
+            const out = ['source=' + run.workflowName, 'result=' + result, 'mode=' + run.event, 'url=' + run.url];
+            require('fs').appendFileSync(process.env.GITHUB_OUTPUT, out.join('\n') + '\n');
+            console.log(out.join('\n'));
+          "
+      - uses: actions/download-artifact@v8
+        with:
+          name: activity-notes
+          path: .activity
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Add the run to the activity log
+        shell: bash
+        env:
+          SOURCE: ${{ steps.run.outputs.source }}
+          RESULT: ${{ steps.run.outputs.result }}
+          MODE: ${{ steps.run.outputs.mode }}
+          URL: ${{ steps.run.outputs.url }}
+        run: |
+          node scripts/release/activity-log.mjs note "Logged later by "Tool: Repair a missing log entry" (the run's own log job had failed)"
+          node scripts/release/activity-log.mjs publish \
+            --source "$SOURCE" --result "$RESULT" --mode "$MODE" --url "$URL"

@@ -1,0 +1,158 @@
+"""The window: what you see and what the buttons do."""
+import json
+
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QPushButton
+
+from bbscalc import files, update
+from bbscalc.facts import BEEQUIPS, BEES
+
+LEFT = Qt.MouseButton.LeftButton
+PUPPY = {
+    "Row": 9, "Column": 2, "Bee": "Puppy", "Level": 15, "Gifted": "yes", "Mutation": "+17% Convert Amount",
+    "Beequip": "Reindeer Antlers", "Combo": [],
+}  # fmt: skip
+
+
+def press(button):
+    assert button.isVisible() and button.isEnabled(), button.text()
+    QTest.mouseClick(button, LEFT)
+    QApplication.processEvents()
+
+
+def click_cell(window, column, row):
+    QTest.mouseClick(window.hive, LEFT, pos=window.hive._centre(column, row).toPoint())
+    QApplication.processEvents()
+
+
+def click(card, name):
+    """Click something on a card or in a list."""
+    assert card.isVisible(), name
+    card.grab()
+    places = [place for spot, place in card._spots if spot == name]
+    assert places, f"{name} isn't on this card"
+    QTest.mouseClick(card, LEFT, pos=places[-1].boundingRect().center().toPoint())
+    QApplication.processEvents()
+
+
+def test_the_first_time(window):
+    names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
+    assert names == {"Grab hive", "Reset"}
+    assert window.windowTitle() == "BBScalc" and not window.reset.isEnabled() and not window.notice.isVisible()
+    assert window.tabs.names == ["Hive", "Hive combos", "Honey"]
+    for number, title in enumerate(("Your hive", "Hive combos", "Honey")):
+        window.tabs.go(number)
+        window.grab()
+        assert window.heading.text() == title and window.pages.currentIndex() == number
+
+
+def test_the_version_is_in_the_corner(window):
+    version, made = files.version()
+    text = window._corner.text
+    assert text.endswith(f"v{version}") and made[:4] in text
+    assert window.width() - window._corner.geometry().right() < 24 and window.height() - window._corner.geometry().bottom() < 5
+
+
+def test_errors_are_in_the_red_block(window):
+    window._game.open = False
+    press(window.go)
+    assert window.notice.lines == ("Roblox isn't open", "Start Bee Swarm Simulator first.")
+    assert window.heading.text() == "Your hive" and not window._playing
+    QApplication.processEvents()
+    assert 0 < window.reset.x() - window.notice.geometry().right() < 16
+    window._game.open = True
+    press(window.go)
+    assert window._playing and not window.notice.isVisible()
+    window._on_finished("failed", "Couldn't find a free hive.", "Press Grab hive to try again.")
+    assert window.notice.isVisible() and window.go.text() == "Grab hive"
+
+
+def test_fill_in_a_bee_yourself(window):
+    side = window.side
+    click_cell(window, 1, 2)
+    click(side.pickers["bee"], "Puppy")
+    click(side.bee, "+level")
+    click(side.bee, "gifted")
+    click(side.bee, "beequip")
+    click(side.pickers["beequip"], "Reindeer Antlers")
+    bee = window.hive.cells[1, 2]
+    assert (bee["Bee"], bee["Level"], bee["Gifted"], bee["Beequip"]) == ("Puppy", 16, "yes", "Reindeer Antlers")
+    click(side.bee, "remove")
+    assert not window.hive.cells
+
+
+def test_every_bee_and_beequip_can_be_drawn(window):
+    side = window.side
+    click_cell(window, 2, 2)
+    click(side.pickers["bee"], "Basic")
+    for name in BEES:
+        click(side.bee, "other")
+        click(side.pickers["bee"], name)
+        assert window.hive.cells[2, 2]["Bee"] == name
+    for name in BEEQUIPS:
+        click(side.beequip if window.hive.cells[2, 2].get("Beequip") else side.bee, "beequip")
+        click(side.pickers["beequip"], name)
+        window.grab()
+        assert window.hive.cells[2, 2]["Beequip"] == name
+
+
+def test_reset_and_undo(window):
+    window._on_row(dict(PUPPY))
+    before = dict(window.hive.cells)
+    press(window.reset)
+    assert not window.hive.cells and not window.reset.isVisible()
+    press(window.undo)
+    assert window.hive.cells == before and window.reset.isVisible()
+
+
+def test_a_hive_with_locked_slots(window, make_window):
+    slots = [6, 6, 5, 5, 5]
+    window._go()
+    window._on_step("Collecting hive data", "Bee 1 of 27", 0.0)
+    for column, high in enumerate(slots):
+        for row in range(10 - high):
+            window._on_row({"Row": row + 1, "Column": column + 1, "Locked": "yes"})
+    window._on_row(dict(PUPPY))
+    window._on_finished("done", "1 bees read.", "1 of them has a beequip.")
+    assert len(window.hive.locked) == 50 - sum(slots) and set(window.hive.cells) == {(1, 8)}
+    assert window.heading.text() == "1 bees read" and window.bees.all["Bees"].value == "1"
+    window.grab()
+    window.close()
+    again = make_window()
+    assert len(again.hive.locked) == 50 - sum(slots) and again.hive.cells[1, 8]["Bee"] == "Puppy"
+
+
+def test_the_update_button(window, monkeypatch):
+    done = []
+    monkeypatch.setattr(window._updates, "install", lambda: done.append("install"))
+    monkeypatch.setattr(update, "start_again", lambda: done.append("start again"))
+    monkeypatch.setattr(QApplication, "quit", lambda: done.append("quit"))
+    assert not window.newer.isVisible()
+    window._updates.found = {"version": "0.02"}
+    window._on_newer("0.02")
+    assert window.newer.text() == "Update to v0.02"
+    press(window.newer)
+    window._on_updating(0.4)
+    assert window.newer.text() == "Updating 40%" and not window.newer.isEnabled() and not window.go.isEnabled()
+    window._on_not_updated("Try again later.")
+    assert window.notice.isVisible() and window.newer.isEnabled() and window.go.isEnabled()
+    window._on_updated()
+    assert done == ["install", "start again", "quit"]
+
+
+def test_honey_is_always_read(window):
+    for i, honey in enumerate((10**9, 10**9 + 5 * 10**6, 10**9 + 10**7)):
+        window._diary.add(honey, 1_798_460_000 + i * 30)
+    window.tabs.go(2)
+    window.grab()
+    assert window.honey.head.all["Honey"].value == "1,010,000,000"
+    assert not [button for button in window.honey.findChildren(QPushButton) if button.isCheckable()]
+
+
+def test_only_beequips_that_exist(window, make_window):
+    window._on_row(PUPPY | {"Beequip": "Energy"})
+    assert not window.hive.cells[1, 8]["Beequip"]
+    files.write_hive(json.dumps([PUPPY | {"Beequip": "Energy"}, PUPPY | {"Row": 10}]))
+    again = make_window()
+    assert not again.hive.cells[1, 8]["Beequip"] and again.hive.cells[1, 9]["Beequip"] == "Reindeer Antlers"

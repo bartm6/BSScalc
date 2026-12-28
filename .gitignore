@@ -1,0 +1,45 @@
+# Made by npm run build
+dist
+.cache/
+
+# Python and its packages (scripts/release/python.mjs)
+.venv/
+__pycache__/
+*.pyc
+
+node_modules
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local secrets (never commit credentials)
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+
+# Your own hive, honey and settings are in %LOCALAPPDATA%\BBScalc, never in here.
+hive.json
+honey.txt
+settings.json
+log.txt
+photos/
+
+# Programs and archives are on the releases page, not between the source files.
+*.exe
+*.zip
+
+# Activity log notes of a run in progress (scripts/release/activity-log.mjs).
+/.activity/

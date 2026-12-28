@@ -1,0 +1,17 @@
+{
+  "name": "bbscalc",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/release/python.mjs dev",
+    "build": "node scripts/release/python.mjs build",
+    "lint": "node scripts/release/python.mjs lint",
+    "test": "node --test \"tests/*.test.mjs\" && node scripts/release/python.mjs test",
+    "check": "npm run version:check && npm run lint && npm test",
+    "version:next": "node scripts/release/bump-app-version.mjs",
+    "version:check": "node scripts/release/app-version.mjs",
+    "deploy": "node scripts/release/deploy.mjs",
+    "return": "node scripts/release/return-version.mjs"
+  }
+}
