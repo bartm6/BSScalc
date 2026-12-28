@@ -270,13 +270,26 @@ def test_the_update_button(window, monkeypatch):
     assert done == ["install", "start again", "quit"]
 
 
-def test_honey_is_always_read(window):
-    for i, honey in enumerate((10**9, 10**9 + 5 * 10**6, 10**9 + 10**7)):
-        window._diary.add(honey, 1_798_460_000 + i * 30)
+def test_the_honey_graph(window, monkeypatch):
+    """Your total honey, that goes down when you spend it."""
+    honey = [157_000_000_000 + i * 20_000_000 - (5_000_000_000 if i >= 60 else 0) for i in range(100)]
+    now = 1_798_460_000 + 99 * 30
+    monkeypatch.setattr(time, "time", lambda: now + 5)
+    for i, one in enumerate(honey):
+        assert window._diary.add(one, now - 99 * 30 + i * 30)
     window.tabs.go(2)
     window.character.tabs.go(1)
-    window.grab()
-    assert window.honey.head.all["Honey"].value == "1,010,000,000" and window.honey.words.text().startswith("Your honey was read")
+    head, graph = window.honey.head.all, window.honey.graph
+    assert list(head) == ["Total honey"] and head["Total honey"].value == f"{honey[-1]:,}"
+    assert window.honey.words.text() == "Your honey was read 5 seconds ago."
+    for period in range(4):
+        window.honey.periods.go(period)
+        graph._look(50)
+        window.grab()
+        assert [one for _, one in graph.points] == honey
+        assert graph.steps[0] <= min(honey) and graph.steps[-1] >= max(honey) and graph.steps[0] > 0
+    places = [graph.place(*point) for point in graph.points]
+    assert all(b.y() < a.y() for a, b in zip(places[:59], places[1:60])) and places[60].y() > places[59].y() + 100
     assert not [button for button in window.honey.findChildren(QPushButton) if button.isCheckable()]
 
 

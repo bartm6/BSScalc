@@ -1,4 +1,5 @@
 """What the tests share: a folder of their own, so that they never touch your hive, and a pretend game."""
+import gc
 import os
 import sys
 import tempfile
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
 import pytest
+import shiboken6
 from PySide6.QtWidgets import QApplication
 
 from bbscalc import files, theme
@@ -84,6 +86,9 @@ def make_window(app, monkeypatch):
     yield make
     for window in opened:
         window.close()
+        shiboken6.delete(window)  # now, because later Python could do it from another thread and that crashes
+    opened.clear()
+    gc.collect()
 
 
 @pytest.fixture

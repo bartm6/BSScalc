@@ -86,7 +86,7 @@
   {"name": "Happy Cat", "bees": ["Gifted Tabby", "Gifted Fuzzy", "Gifted Rascal"], "does": ["Scratch Pollinates flowers", "Scratch lobs Inspire"], "reward": "Atomic Treat", "amount": 1},
   {"name": "Hateful Heart", "bees": ["Bumble", "Demon", "Demon"], "does": ["+20% Red Field Capacity"], "reward": "Micro-Converter", "amount": 5},
   {"name": "Hive Hustle", "bees": ["Honey", "Basic", "Festive"], "mutation": "Convert Amount", "does": ["x1.2 Convert Rate At Hive"], "reward": "Enzymes", "amount": 3},
-  {"name": "Honey Buds", "bees": ["Shy", "Honey", "Stubborn"], "does": ["+10% Honey From Tokens", "Blooms lob Honey Gift"], "reward": "Enzymes", "amount": 3, "places": [[0, 0], [1, 1], [1, 2]]},
+  {"name": "Honey Buds", "bees": ["Shy", "Honey", "Stubborn"], "does": ["+10% Honey From Tokens", "Blooms lob Honey Gift"], "reward": "Enzymes", "amount": 3},
   {"name": "Honey Fountain", "bees": ["Honey", "Stubborn", "Carpenter"], "does": ["Honey Marks lob Honey Gift when first activated"], "reward": "Oil", "amount": 3},
   {"name": "Hot Air Balloon", "bees": ["Gifted Demon", "Gifted Fire", "Buoyant", "Gifted Fire"], "does": ["Balloons over Flames lob 1 Buzz Bomb every 5 seconds", "x1.2 Hive Balloon Convert Rate"], "reward": "Red Balloon", "amount": 3},
   {"name": "Hot Potato", "bees": ["Gifted Fire", "Gifted Demon", "Gifted Demon", "Gifted Fuzzy"], "does": ["Popping Fuzz Bombs lob Inferno (up to 10 Fire Bees summoned by this at a time)"], "reward": "Red Extract", "amount": 3},

@@ -2,7 +2,7 @@
 
 Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee,
 with its numbers, beequip and hive combo. You can also fill in a hive yourself: click a slot, or the
-tab Edit on the card of a bee. Character > Honey keeps track of how much honey you make.
+tab Edit on the card of a bee. Character > Honey shows your total honey over time.
 
 [Download the newest version](https://github.com/bartm6/BSScalc/releases/latest/download/BBScalc.zip),
 open the zip and start BBScalc.exe. After that it finds new versions by itself.
@@ -51,7 +51,8 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 | bbscalc/side.py | What is next to the hive: a card, or a list to choose from |
 | bbscalc/cards.py | The card of a bee and of a beequip |
 | bbscalc/pickers.py | The lists of bees, mutations and beequips |
-| bbscalc/combos.py | Collectables > Hive combos |
+| bbscalc/combos.py | Collectables > Hive combos: how a card of a combo looks |
+| bbscalc/grid.py | Cards that are equally big, open under the mouse and stay open after a click |
 | bbscalc/combos.json | All hive combos: name, bees, mutation, what they do and the reward |
 | bbscalc/pictures/combos/ | The icons of the hive combos |
 | bbscalc/pictures/rewards/ | The icons of the rewards |
@@ -85,7 +86,8 @@ One combo in combos.json looks like this. Leave `mutation` out when the bees don
 ```
 
 The icons are png files with the name of the combo or the reward, but without signs such as `'` and `!`. So
-"Frog's Farewell" is `Frogs Farewell.png`. As long as a reward has no icon, its name is on the card.
+"Frog's Farewell" is `Frogs Farewell.png`. On the icons of the combos one bee is always 64 pixels high, so that
+the bees are equally big on every card.
 
 
 ## The macro
