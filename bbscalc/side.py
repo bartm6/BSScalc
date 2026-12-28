@@ -1,7 +1,7 @@
 """The right side of the window: the card of the bee that you clicked, with its beequip, or a list to choose from."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -27,6 +27,7 @@ class Side(QWidget):
         self.editing = False  # whether the card shows its tab Edit
         self._with_beequip = False  # whether you clicked the beequip of the bee, to see its card too
         self._level = 15  # a new bee starts with the level that you used last
+        self.corner = QSize(0, 0)  # how big the button in the top right corner is
         self.setMinimumWidth(300)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -112,19 +113,37 @@ class Side(QWidget):
         self.refresh()
 
     def _arrange(self, shown: list[Card]) -> None:
-        """The beequip goes below the bee, or next to it when it gets bigger there."""
+        """The cards are in the middle of the height, but never behind the button in the corner."""
         if not shown:
             return
         rooms = [card.room() for card in shown]
-        width, height = self.width() - 2, self.height() - 2
-        below = min(1 / 1.5, width / max(w for w, _ in rooms), height / (sum(h for _, h in rooms) + GAP * (len(rooms) - 1)))
-        beside = min(1 / 1.5, width / (sum(w for w, _ in rooms) + GAP * (len(rooms) - 1)), height / max(h for _, h in rooms))
-        k, down = (below, True) if below >= beside * 0.98 else (beside, False)
-        x, y = 1.0, 1.0
-        for card, (w, h) in zip(shown, rooms):
-            right = (rooms[0][0] - w) * k if down else 0  # below the bee it lines up with the yellow panel
-            card.fit(k, x + max(0, right), y)
-            x, y = (x, y + (h + GAP) * k) if down else (x + (w + GAP) * k, y)
+        k, places = self._places(rooms, 1)
+        corner = QRectF(self.width() - self.corner.width() - 10, 0, self.corner.width() + 10, self.corner.height() + 10)
+        if any(corner.intersects(QRectF(x, y, w * k, h * k)) for (x, y), (w, h) in zip(places, rooms)):
+            k, places = self._places(rooms, corner.height())
+        for card, (x, y) in zip(shown, places):
+            card.fit(k, x, y)
+
+    def _places(self, rooms: list[tuple[float, float]], top: float) -> tuple[float, list[tuple[float, float]]]:
+        """The size and the places of the cards, with nothing above `top`. The beequip goes below the bee, or next to it
+        when it gets bigger there."""
+        width, height = self.width() - 2, self.height() - 1 - top
+        gaps = GAP * (len(rooms) - 1)
+        below = min(1 / 1.5, width / max(w for w, _ in rooms), height / (sum(h for _, h in rooms) + gaps))
+        beside = min(1 / 1.5, width / (sum(w for w, _ in rooms) + gaps), height / max(h for _, h in rooms))
+        middle = lambda high: max(top, (self.height() - high) / 2)
+        places = []
+        if below >= beside * 0.98:
+            y = middle((sum(h for _, h in rooms) + gaps) * below)
+            for w, h in rooms:
+                places.append((1 + max(0, (rooms[0][0] - w) * below), y))  # it lines up with the yellow panel of the bee
+                y += (h + GAP) * below
+            return below, places
+        x = 1.0
+        for w, h in rooms:
+            places.append((x, middle(h * beside)))
+            x += (w + GAP) * beside
+        return beside, places
 
     def paintEvent(self, _) -> None:
         if self._choosing or self.values.get("Level"):
@@ -132,7 +151,7 @@ class Side(QWidget):
         p = QPainter(self)
         p.setPen(QColor(theme.INK))
         p.setFont(theme.font(20))
-        words = "Click a bee to see its card." if self.hive.cells else "Press Grab hive to read your own hive,\nor click a slot to fill it in yourself."
+        words = "Click a bee to see its card." if self.hive.cells else "Press Collect data to read your own hive,\nor click a slot to fill it in yourself."
         p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, words)
 
     # ---------------------------------------------------------- what you click on

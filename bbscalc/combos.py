@@ -177,6 +177,6 @@ class Combos(QWidget):
 
     def _refresh(self, _=None) -> None:
         words = self.search.entry.text().lower().split()
-        self.grid.words = f"Nothing found for \u201c{' '.join(words)}\u201d." if words else "Press Grab hive to read the combos of your hive."
+        self.grid.words = f"Nothing found for \u201c{' '.join(words)}\u201d." if words else "Press Collect data to read the combos of your hive."
         self.grid.put([entry for entry in self.everything if entry.fits(words)])
         self._scroll.verticalScrollBar().setValue(0)

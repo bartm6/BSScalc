@@ -233,9 +233,9 @@ class Tools:
         place = comb.find(picture.pixels)
         slots = comb.slots(picture.pixels, place)
         log.info("Hive %.3f of its usual size, %.0f to the right, %.0f down, fits %.2f, slots %s", *place, slots)
-        if place[3] < 0.75:
+        if place[3] < comb.CLEAR:
             self.photo("hive that is hard to measure", picture)
-        if place[3] <= 0.6 or max(slots) - min(slots) > 1:
+        if place[3] <= comb.POOR or max(slots) - min(slots) > 1:
             slots = [10] * 5  # this can't be right, so rather look at too many slots than miss a bee
         return [*place[:3], slots]
 

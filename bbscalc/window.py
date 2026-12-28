@@ -1,4 +1,4 @@
-"""The window: the tabs Hive, Collectables, Character and Upgrades, with Grab hive and the messages above them."""
+"""The window: the tabs Hive, Collectables, Character and Upgrades, with Collect data and the messages above them."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
@@ -37,15 +37,16 @@ class _Post(QObject):
 
 
 class _Board(Panel):
-    """The hive hangs on a light blue board, as wide as it has to be for its height. The cards are next to it."""
+    """The hive hangs on a light blue board, as wide as it has to be for its height. The cards are next to it, and the
+    buttons that belong to the hive are in the corner."""
 
     ROOM = 16
 
-    def __init__(self, hive: Hive, side: Side) -> None:
+    def __init__(self, hive: Hive, side: Side, *buttons: Button) -> None:
         super().__init__(None, self.ROOM, theme.BOARD)
-        self._hive, self._side = hive, side
-        hive.setParent(self)
-        side.setParent(self)
+        self._hive, self._side, self._buttons = hive, side, buttons
+        for one in (hive, side, *buttons):
+            one.setParent(self)
 
     @classmethod
     def hive_width(cls, height: float) -> int:
@@ -55,6 +56,10 @@ class _Board(Panel):
         room, high = self.ROOM, self.height() - 2 * self.ROOM
         wide = round(min(self.hive_width(self.height()), self.width() * 0.56))
         self._hive.setGeometry(room, room, wide, high)
+        for one in self._buttons:  # only one of them shows
+            one.resize(one.sizeHint())
+            one.move(self.width() - room - one.width(), room)
+        self._side.corner = max((one.size() for one in self._buttons), key=QSize.width)
         self._side.setGeometry(wide + 2 * room + GAP, room, self.width() - wide - 3 * room - GAP, high)
 
 
@@ -114,7 +119,7 @@ class Window(QWidget):
         self.notice = Notice()
         self.newer = Button("Update", "yellow", "down", clicked=self._update)
         self.newer.hide()
-        self.go = Button("Grab hive", "green", "play", clicked=self._go)
+        self.go = Button("Collect data", "green", "play", clicked=self._go)
         self.undo = Button("Undo", "yellow", "undo", clicked=self._undo)
         self.reset = Button("Reset", "red", "trash", clicked=self._reset)
         self.reset.setToolTip("Take all bees out of the hive")
@@ -135,7 +140,7 @@ class Window(QWidget):
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
         self.pages = QStackedWidget()
-        for page in (_Board(self.hive, self.side), self.collectables, self.character, Empty("The upgrades that give you the most honey come here.")):
+        for page in (_Board(self.hive, self.side, self.undo, self.reset), self.collectables, self.character, Empty("The upgrades that give you the most honey come here.")):
             self.pages.addWidget(page)
         self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], 23, 42)
 
@@ -149,7 +154,7 @@ class Window(QWidget):
         buttons.setContentsMargins(0, 0, EDGE, LINE)
         buttons.setSpacing(8)
         buttons.addStretch(1)
-        for one in (self.notice, self.newer, self.undo, self.reset, self.go):
+        for one in (self.newer, self.notice, self.go):
             buttons.addWidget(one)
         inside = QVBoxLayout()
         inside.setContentsMargins(EDGE, EDGE, EDGE, EDGE)
@@ -204,10 +209,9 @@ class Window(QWidget):
             self.combos.put(self.hive.combos, self.hive.cells)
 
     def _show_buttons(self) -> None:
-        """Reset belongs to the hive."""
-        here = self.tabs.now == HIVE
-        self.reset.setVisible(here and self._emptied is None)
-        self.undo.setVisible(here and self._emptied is not None)
+        """In the corner of the hive is Reset, and after that Undo."""
+        self.reset.setVisible(self._emptied is None)
+        self.undo.setVisible(self._emptied is not None)
         self.undo.setEnabled(not self._playing)
         self.reset.setEnabled(not self._playing and bool(self.hive.cells))
 
@@ -255,7 +259,7 @@ class Window(QWidget):
     def _set_playing(self, playing: bool) -> None:
         self._playing = playing
         self.newer.setEnabled(not playing and not self._updates.busy)
-        self.go.change(f"Stop ({STOP_KEY})" if playing else "Grab hive", "red" if playing else "green", "stop" if playing else "play")
+        self.go.change(f"Stop ({STOP_KEY})" if playing else "Collect data", "red" if playing else "green", "stop" if playing else "play")
         self._show_buttons()
 
     # ---------------------------------------------------------- what the macro reports

@@ -1,9 +1,9 @@
 # BBScalc
 # name: Read my hive
 #
-# Closes the side panel, opens your hive and goes from column to column. It points at the ten bees of a column,
-# which shows their name, level, star, mutation, beequip and hive combo. Then it clicks on them one by one for the
-# numbers, and opens the beequips. All of that is read at the end, when you can use the mouse again.
+# Closes the side panel, opens your hive and goes from bee to bee. It points at a bee, which shows its name, level, star,
+# mutation, beequip and hive combo. Then it clicks on it for the numbers, and opens its beequip. When something can't be
+# read, it tries again. The numbers are read while it waits for the game, and the beequips when you can use the mouse again.
 
 s = scale()  # 1.5 when Windows is set to 150%
 u = s / 1.5  # one pixel of a screen with 150%, for sizes that were measured on such a screen
@@ -291,7 +291,7 @@ def go_to_hive():
                 return
         if not speed:
             settings(False)
-            fail("Couldn't read your walking speed.", "Press Grab hive to try again.")
+            fail("Couldn't read your walking speed.", "Press Collect data to try again.")
         speeds.append(speed)
         step("Going to your hive", "Walking to a free hive")
         found = find_free_hive(patience == 1)
@@ -302,8 +302,8 @@ def go_to_hive():
         if found and open_hive(4):
             return
     if any("taken" in visit for visit in visits):
-        fail("Couldn't find a free hive.", "Press Grab hive to try again.")
-    fail("Couldn't walk to the hives.", "Press Grab hive to try again.")
+        fail("Couldn't find a free hive.", "Press Collect data to try again.")
+    fail("Couldn't walk to the hives.", "Press Collect data to try again.")
 
 
 # ---------- one bee
@@ -422,14 +422,17 @@ def hive_edge(side):
     # the left (-1) or right (1) side of the hive, where the text about a bee is
     return middle + (side * 533 * size + right_by) * z
 
+inward = 45  # how far it looks into the hive, because a text comes flying out of there
+
 def find_tooltip(p, side, x, y, height_wanted=None):
-    # Where everything of a tooltip is, when its yellow title is at this place. With height_wanted its middle has to
-    # be there, otherwise it isn't complete yet or it belongs to another bee. Reading it comes later.
+    # Where everything of a text is, when its yellow title is at this place. Reading it comes later. A text grows while it
+    # flies from the bee to the edge of the hive, and the game can show the name before the rest. So this also says
+    # whether it's complete: big enough, against the edge, and with its middle as high as height_wanted.
     top = round(y)
     while top > p.y and like(colour(p, x, top - 1), yellow):
         top -= 1
     bottom = down(p, x, top, yellow)
-    if not 18 * s < bottom - top < 45 * s:
+    if not 12 * s < bottom - top < 45 * s:
         return None
     # at the top of the screen it can be cut off, and then there is only room without letters below them
     rows = [across(p, x, row, yellow) for row in [top + round(2 * s), bottom - round(3 * s)]]
@@ -452,13 +455,18 @@ def find_tooltip(p, side, x, y, height_wanted=None):
                 beequip = [start, end]
         else:
             end += 1
-    place = (top - 2 * s + end) / 2
-    if height_wanted is not None and abs(place - height_wanted) > 14 * s:
-        if end < height() - 3 or place > height_wanted:  # at the bottom of the screen it can be cut off
-            return None
     tip = {"picture": p, "left": left, "right": right, "top": top, "bottom": bottom, "mutation": mutation, "beequip": beequip, "combos": []}
-    tip["cut"] = abs((right if side < 0 else left) - hive_edge(side)) > 14 * s  # something is still in front of a part of it
     tip["box"] = part(p, left, top, right - left, end - top)
+    from_edge = abs((right if side < 0 else left) - hive_edge(side))
+    too_high = 0 if height_wanted is None else height_wanted - (top - 2 * s + end) / 2
+    if too_high > 0 and end >= height() - 3:
+        too_high = 0  # at the bottom of the screen it can be cut off
+    tip["place"] = [round(from_edge), round(too_high), bottom - top]  # for the log
+    big_enough = bottom - top > 26 * s or top < 3
+    tip["complete"] = big_enough and from_edge < 8 * s and abs(too_high) < 9 * s
+    # when it stays somewhere else, the hive was measured a bit wrong
+    tip["usable"] = big_enough and abs(too_high) < 24 * s and (right < p.x + p.w - 1 if side < 0 else left > p.x)
+    black_end = end
 
     # The hive combos are in light boxes below it, with the title in a dark bar. Those start a bit closer to the hive
     # than the name, so the light edge of the box is right below the first bit of yellow.
@@ -470,6 +478,8 @@ def find_tooltip(p, side, x, y, height_wanted=None):
             start = end
             end = down(p, row, end, dark)
             if end - start > 14 * s:
+                if not tip["combos"] and start - black_end > 22 * s:
+                    tip["complete"] = False  # there is still a gap between the name and the combo
                 tip["combos"].append([row, start, end])
         else:
             end += 1
@@ -504,10 +514,10 @@ def tooltip(side, y):
     # What the game says about the bee at this height. It stands against the left or the right edge of
     # the hive, with its middle as high as the middle of the bee, and its colours are always the same.
     edge = hive_edge(side)
-    p = look(edge - (430 if side < 0 else 5) * s, y - 75 * s, 435 * s, 150 * s)
+    p = look(edge - (430 if side < 0 else inward) * s, y - 75 * s, (430 + inward) * s, 150 * s)
     for inside in [8, 15, 24]:
         x = round(edge + side * inside * s)
-        for step in range(34):
+        for step in range(44):
             if like(colour(p, x, y - 70 * s + step * 2 * s), yellow):
                 return find_tooltip(p, side, x, y - 70 * s + step * 2 * s, y)
     return None
@@ -544,12 +554,12 @@ def read_all(side, y):
 # ---------- bees in a hive combo
 
 cell_x = [-385, -193, -1, 191, 383]
-cell_y = [381, 288, 381, 288, 381]
+cell_y = [389.4, 296.9, 389.4, 296.9, 389.4]
 
 def middle_of(column, row, beside=0):
     # where a cell is on the screen, or a place that is a bit beside its middle
     x = cell_x[column] + beside
-    y = cell_y[column] + 186 * row - 1080
+    y = cell_y[column] + 185.1 * row - 1080
     return [middle + (x * size + right_by) * z, height() / 2 + (y * size + down_by) * z]
 
 def bands(values):
@@ -614,7 +624,7 @@ def combo_tooltip():
     # So this looks along the whole edge of the hive, for the light box with the title of the combo.
     for side in [1, -1]:
         edge = hive_edge(side)
-        p = look(edge - (430 if side < 0 else 5) * s, 0, 435 * s, height())
+        p = look(edge - (430 if side < 0 else inward) * s, 0, (430 + inward) * s, height())
         title = round(edge + side * 8 * s)
         for inside in [1, 4, -2]:  # the light edge of the box isn't wide
             x = round(edge + side * inside * s)
@@ -638,39 +648,66 @@ def combo_tooltip():
 # ---------- the mouse over a bee
 
 sides = [-1, -1, -1, 1, 1]  # where the text shows up for each of the 5 columns
+flight = []  # how the first texts fly to their place, for the log
+places = []  # where the texts were, for the log
 
-def stays(tip):
-    # whether the text is still exactly the same, so that it is complete
-    box = tip["box"]
-    return alike(box, look(box.x, box.y, box.w, box.h), 12) > 0.99
+def same_text(a, b):
+    # whether two looks saw exactly the same text at the same place
+    for name in ["left", "right", "top", "bottom", "mutation", "beequip", "combos"]:
+        if a[name] != b[name]:
+            return False
+    return alike(a["box"], b["box"], 12) > 0.98
 
 def place_of(column, row):
     # where to point at a cell: in the middle, but a bit to the left in the middle column
     return middle_of(column, row, -24 if column == 2 else 0)
 
-empty_cells = []  # pictures of slots without a bee
+def off_the_hive():
+    mouse(350 * s, 125 * s)  # a place without buttons
 
 def inside_of(column, row):
     x, y = middle_of(column, row)
     zoom = z * size
     return part(hive, round(x - 45 * zoom), round(y - 45 * zoom), round(90 * zoom), round(90 * zoom))
 
-def looks_empty(column, row):
-    # a slot without a bee has one even colour, or looks like another one that turned out to be empty
+def is_plain(column, row):
+    # a slot without a bee has one even colour
     p = inside_of(column, row)
-    if share(p, colour(p, p.x + p.w / 2, p.y + p.h / 2), 22) > 0.94:
-        return True
-    return any(alike(p, other, 30) > 0.85 for other in empty_cells)
+    return share(p, colour(p, p.x + p.w / 2, p.y + p.h / 2), 22) > 0.94
 
-def point_at(column, row, seconds):
-    # Moves the mouse over a cell and gives a picture of the text that shows up, or None when there is no bee.
-    # For a bee in a hive combo that text is next to the middle of the whole group.
+without_text = []  # pictures of slots that aren't plain, but where no text showed up
+
+def seen_before(column, row):
+    p = inside_of(column, row)
+    return any(alike(p, other, 30) > 0.85 for other in without_text)
+
+def level_in(column, row, before=True):
+    # the number on the left side of a cell, in the picture from before or as it is now
+    x, y = middle_of(column, row)
+    zoom = z * size
+    left, top, wide, high = x - 126 * zoom, y - 26 * zoom, 92 * zoom, 66 * zoom
+    return number(line(part(hive, left, top, wide, high) if before else look(left, top, wide, high))) or 0
+
+def has_level(column, row):
+    # Every bee has its level in its cell. So a cell with a number has a bee, also when its text can't be read.
+    # An edge can look like a 1, 2, 3, 7, 11 or 22, so with those it isn't sure.
+    for before in [True, False]:
+        level = level_in(column, row, before)
+        if 4 <= level <= 30 and level not in [7, 11, 22]:
+            return True
+    return False
+
+def point_at(column, row, seconds, wanted=[]):
+    # Moves the mouse over a cell and gives a picture of the text that shows up, or None when there is no bee. The text has
+    # to look the same twice, with some time in between, because it moves first and isn't complete right away. `wanted` is
+    # what must be on it. For a bee in a hive combo the text is next to the middle of the whole group.
     x, y = place_of(column, row)
     mouse(x, y)
     start = clock()
     in_combo = combos[column][row]
-    wiggles = looks = 0
+    wiggles = looks = way = 0
     sure = False  # whether the last panel is gone, because the game shows no texts while it's there
+    before = since = None
     while clock() - start < seconds:
         passed = clock() - start
         if not sure and clock() - shut_at > 0.35:
@@ -679,16 +716,27 @@ def point_at(column, row, seconds):
                 close_panel(True)
                 mouse(x, y)
                 start = clock()
-        if in_combo and passed < 1:
+                passed = 0
+        if not before and passed > (1 if in_combo else 0.5):
+            way = looks % 3  # it isn't where it should be, so it also looks on the other side
+        looks += 1
+        if way == (0 if in_combo else 2):
             tip = combo_tooltip()
         else:
-            tip = tooltip(-sides[column] if passed > 0.5 and looks % 2 else sides[column], y)
-        if tip and stays(tip) and (not tip["cut"] or passed > 0.45):
-            return tip
-        if passed > 0.2 * (wiggles + 1):  # the game may have missed that the mouse moved
+            tip = tooltip(-sides[column] if way == 1 else sides[column], y)
+        if tip:
+            if len(flight) < 40 and len(seen) < 3:
+                flight.append([round(passed, 2)] + tip["place"])
+            if not before or not same_text(before, tip):
+                since = clock()
+            elif clock() - since > 0.03 and (tip["complete"] or tip["usable"] and passed > 0.6):
+                if all(tip[name] for name in wanted):
+                    places.append(tip["place"])
+                    return tip
+        if passed > (0.4 if tip else 0.1) * (wiggles + 1):  # the game doesn't notice the mouse while the last panel is closing
             wiggles += 1
             mouse(x + 6 * z * (wiggles % 2), y)
-        looks += 1
+        before = tip
         read_some(0.005)
     return None
 
@@ -870,6 +918,20 @@ def open_bee(bee):
     close_panel(True)
     return None
 
+bright = [67, 255, 87]  # behind the word Mutation, on the other tag
+
+def tags_beside_panel():
+    # Which tags are on the left side of the open panel: ["mutation", "beequip"], one of them or none. With that it knows
+    # whether the text about the bee was complete.
+    p = look(panel_left - 210 * u, panel_y, 205 * u, 620 * u)
+    tags = []
+    if share(part(p, panel_left - 190 * u, panel_y + 125 * u, 170 * u, 65 * u), bright, 14) > 0.25:
+        tags.append("mutation")
+    ends = [stripe(p, panel_left - x * u, label, 18, 60) for x in [195, 20]]  # left and right of the word Beequip
+    if ends[0] and ends[1] and abs(ends[0][0] - ends[1][0]) < 40 * u:
+        tags.append("beequip")
+    return tags
+
 def bee_kind(text):
     # "Red Mythic" is a colour and how rare it is. Bees without a colour only have the last word.
     for kind in ["Common", "Rare", "Epic", "Legendary", "Mythic", "Event"]:
@@ -885,18 +947,26 @@ def amount(text):
     value = number(text.strip("KMBTQ"))
     return None if value is None else value * {"K": 1000, "M": 1000000, "B": 1000000000}.get(text[-1], 1)
 
+looks_again = [0, 3, -2, 1.5]  # with a bit less or a bit more around a text, for when it can't be right
+
 def read_bar(p, y):
-    # "39.8M / 120M". Where the colour of the bar ends, a letter or the slash can get lost. So it looks again,
-    # with a bit more or a bit less around the text, until the numbers fit with how full the bar is.
+    # "39.8M / 120M". Where the colour of the bar ends, a letter or the slash can get lost. So it looks again until the
+    # numbers fit with how full the bar is.
     left = round(panel_left + 148 * u)
     end = across(p, left, y + u, colour(p, left, y + u))[1]
     full = (end - left) / (299 * u)
     text = best = ""
-    for less in [0, 3, -2, 1.5]:
+    for less in looks_again:
         text = line(part(p, panel_left + 150 * u, y + less * u, 295 * u, (33 - 2 * less) * u))
         both = match("^([0-9][0-9.,]*[A-Z]?) *[/|] *([0-9][0-9.,]*[A-Z]?)$", text)
         if both:
-            has_now, most = amount(both[0]), amount(both[1])
+            most = amount(both[1])
+            if match("^[0-9]{1,3}[.][0-9]{3}$", both[0]):  # a comma that looked like a dot
+                both[0] = both[0].replace(".", ",")
+            elif most and match("[.][0-9]{1,2}$", both[0]):  # only numbers with a letter behind them have this, so it got lost
+                fits = sorted([[abs(amount(both[0] + letter) / most - full), both[0] + letter] for letter in ["K", "M", "B"]])
+                both[0] = fits[0][1] if fits[0][0] < 0.03 else both[0]
+            has_now = amount(both[0])
             best = best or f"{both[0]} / {both[1]}"
             if has_now is not None and most:
                 if abs(has_now / most - full) < 0.03 or has_now / most < 0.02 and full > 0.95:  # an empty bar has one colour
@@ -908,11 +978,22 @@ def read_number(p, i):
     y = p.y + (276 + 46.4 * i) * u
     if i < 2:
         return read_bar(p, y)
-    text = line(part(p, panel_left + 150 * u, y, 295 * u, 33 * u))
-    both = match("([0-9][0-9.,]*) ?in ?([0-9][0-9.]*)", text)
-    if both and match("[.][0-9]{3}$", both[0]):  # a comma that looked like a dot
-        both[0] = both[0].replace(".", ",")
-    return f"{both[0]} in {both[1]} Seconds" if both else text
+    best = ""
+    for less in looks_again:
+        text = line(part(p, panel_left + 150 * u, y + less * u, 295 * u, (33 - 2 * less) * u))
+        both = match("([0-9][0-9.,]*) ?in ?([0-9][0-9.]*)", text)
+        if both:  # what it gathers and converts, such as "55,624 in 1.5 Seconds"
+            if match("[.][0-9]{3}$", both[0]):
+                both[0] = both[0].replace(".", ",")
+            text = f"{both[0]} in {both[1]} Seconds"
+            if match("^[0-9]{1,3}(,[0-9]{3})*$", both[0]) and match("^[0-9]{1,2}([.][0-9]{1,2})?$", both[1]):
+                return text
+        elif i > 3 and match("^[0-9]{1,3}([.][0-9]{1,2})?$", text):  # its speed and attack, such as "20.48"
+            return text
+        best = best or text
+    if i > 3 and match("^[0-9]{4,5}$", best):  # the dot got lost
+        return f"{best[:-2]}.{best[-2:]}"
+    return best
 
 def read_panel_later(bee, p):
     # puts the lines of a panel on the list of things to read
@@ -1059,7 +1140,8 @@ def read_beequip(p):
             while y < p.y + p.h - 1 and like(colour(p, 60 * u, y), pale):
                 y += 1
             for x in [36, 117, 198, 276, 354]:  # always five places, and an empty one is only grey
-                if share(part(p, (x + 8) * u, y + 8 * u, 53 * u, 57 * u), [128, 140, 150], 18) < 0.9:
+                in_sight = y + 10 * u < p.y + p.h  # not when the window is too low for them
+                if in_sight and share(part(p, (x + 8) * u, y + 8 * u, 53 * u, 57 * u), [128, 140, 150], 18) < 0.9:
                     found["pictures"].append(part(p, x * u, y, 69 * u, 73 * u))
             if used is None or used < len(found["pictures"]):
                 found["waxes"] = len(found["pictures"])
@@ -1085,34 +1167,27 @@ close_side_panel()
 go_to_hive()
 close_panel(True)  # in case one was still open
 too_soon = 0
-mouse(350 * s, 125 * s)
+off_the_hive()
 wait(0.2)
 hive = look()
 size, right_by, down_by, slots = find_hive(hive)
+for column in range(5):
+    while slots[column] < 10 and level_in(column, 9 - slots[column]) in range(12, 31):
+        slots[column] += 1  # there is a bee above what it thought was the highest slot
 combos = [[combo_colour(hive, column, row) if row >= 10 - slots[column] else None for row in range(10)] for column in range(5)]
 note(f"in a combo: {[[c + 1, r + 1] for c in range(5) for r in range(10) if combos[c][r]]}")
 started = clock()
-seen = []  # every bee, with the pictures of its panel and its beequip
-screens = []
+seen = {}  # every bee, as [bee, whether its numbers are there, whether its beequip is there]
+screens = {}  # the pictures of the beequips
 times = []  # for the log
 failed = 0  # the bees after each other that didn't open
-strange = 0  # slots that don't look empty, but without a text
-blanks = []  # all slots without a text, as [column, row, whether it looks empty]
-
-def try_harder(column, row):
-    # for when no text showed up next to a cell that doesn't look empty
-    if panel_top() is not None:  # a panel is still open, and then the game shows no texts
-        close_panel(True)
-    if beside_r(True) != "open":  # the hive got closed, for example because you clicked in the game
-        if not open_hive(2):
-            fail("Your hive got closed.", "Press Grab hive to try again.")
-        mouse(350 * s, 125 * s)
-        wait(0.2)
-    return point_at(column, row, 1.5)
+strange = 0  # goes up with every slot where a text should be, but isn't
+blanks = []  # the slots without a text that aren't plain, as [column, row, whether there is a bee for sure]
+clicked_at = 0  # when it clicked on a bee for the last time
 
 def add_bee(bee, column, row):
     # shows it in the window
-    bee["row"], bee["column"] = row, column
+    bee["row"], bee["column"], bee["missing"] = row, column, []
     bee["x"], bee["y"] = place_of(column, row)
     around = combos[column][row]
     add(
@@ -1134,55 +1209,102 @@ def numbers_and_beequip(bee):
     read_panel_later(bee, p)
     screen = look_at_beequip(bee) if bee["beequip"] else None
     if screen:
-        screens.append([bee, screen])
+        screens[(bee["column"], bee["row"])] = [bee, screen]
+    bee["missing"] = [name for name in tags_beside_panel() if not bee[name]]
+    if combos[bee["column"]][bee["row"]] and not bee["combos"]:
+        bee["missing"].append("combos")
+    if bee["missing"]:
+        note(f"{bee['name']} {bee['column'] + 1}-{bee['row'] + 1} has more: {bee['missing']}")
     close_panel()
     return [bee, True, screen is not None]
 
-def do_bee(column, row):
+def click_on_bee():
+    global clicked_at
+    if failed < 4:
+        click(quick=quick)
+        clicked_at = clock()
+
+def read_bee(column, row, seconds, wanted):
+    # points at a bee and reads the text about it. In that time its panel can open already
+    tip = point_at(column, row, seconds, wanted)
+    if not tip:
+        return None
+    click_on_bee()
+    return read_tooltip(tip)
+
+def read_slowly(column, row):
+    # the slow way, for when the colours are not what they should be
+    x, y = place_of(column, row)
+    for i in range(4):  # the game has to notice the mouse
+        mouse(x + 6 * z * (i % 2), y)
+        wait(0.15)
+    bee = read_all(sides[column], y) or read_all(-sides[column], y)
+    if bee:
+        click_on_bee()
+    return bee
+
+def hive_is_there():
+    # whether the lowest cells still look like they did at the start
+    left, top = middle_of(0, 8)
+    right, bottom = middle_of(4, 9)
+    p = part(hive, left, top, right - left, bottom - top)
+    return alike(p, look(p.x, p.y, p.w, p.h), 40) > 0.6
+
+def start_over():
+    # for when no text showed up, or one that it couldn't read: nothing may be in the way for the next try
+    while panel_top() is None and clock() - clicked_at < 0.6:
+        wait(0.01)  # its panel is still coming
+    close_panel(True)
+    if not hive_is_there() and beside_r(True) != "open":  # it got closed, for example because you clicked in the game
+        if not open_hive(2):
+            fail("Your hive got closed.", "Press Collect data to try again.")
+    off_the_hive()
+    wait(0.15)
+
+def do_bee(column, row, wanted=[]):
     # Points at a bee for its name, star, mutation, beequip and combo, and clicks it for its numbers.
-    # Says whether there is a bee.
+    # Says whether there is a bee that it could read.
     global failed, strange, photos
     start = clock()
     x, y = place_of(column, row)
     while behind_panel(x, y) and panel_top() is not None and clock() - start < 0.5:
         read_some(0.005)  # the panel of the last bee is still closing
-    empty = looks_empty(column, row)
-    tip = point_at(column, row, 0.4 if empty else 0.8)
-    if not tip and not empty:
-        tip = try_harder(column, row)
+    plain = is_plain(column, row)
+    seconds = 1.5 if wanted else 0.5 if plain or seen_before(column, row) else 0.8
+    bee = read_bee(column, row, seconds, wanted)
     pointed = clock()
-    if tip and failed < 4:
-        click(quick=quick)  # the panel opens while it reads the text
-    bee = read_tooltip(tip) if tip else None
-    if not bee and not empty:  # the slow way, for when the colours are not what they should be
-        wait(0.6 if tip else 0)
-        close_panel(True)
-        mouse(x, y)
-        wait(0.4)
-        bee = read_all(sides[column], y) or read_all(-sides[column], y)
-        if bee and failed < 4:
-            click(quick=quick)
-    if not bee:  # an empty slot
-        blanks.append([column, row, empty])
-        if not empty:
-            strange += 1
-            if len(empty_cells) < 5:
-                empty_cells.append(inside_of(column, row))
+    if not bee and not plain and not wanted:
+        sure = has_level(column, row)
+        for tries in range(2 if sure else 1):
+            if not bee:
+                start_over()
+                bee = read_bee(column, row, 1.5, wanted)
+        if not bee:
+            start_over()
+            bee = read_slowly(column, row)
+        if not bee:
+            blanks.append([column, row, sure])
+            strange += 2 if sure else 1
+            if not sure and len(without_text) < 5:
+                without_text.append(inside_of(column, row))
             if photos < 3:
                 photos += 1
                 photo(f"nothing at {column + 1}-{row + 1}")
+        note(f"{column + 1}-{row + 1} needed more than one try, with a level: {sure}, now read: {bee is not None}")
+    if not bee:
         return False
     add_bee(bee, column, row)
     one = numbers_and_beequip(bee) if failed < 4 else [bee, False, False]
     failed = 0 if one[1] else failed + 1
-    seen.append(one)
+    old = seen.get((column, row), [bee, False, False])
+    seen[(column, row)] = [bee, one[1] or old[1], one[2] or old[2] and old[0]["beequip"] == bee["beequip"]]
     times.append(f"{pointed - start:.2f}+{clock() - pointed:.2f}")
     return True
 
 def looks_like_no_other(column, row):
-    # Empty slots all look the same. So a slot without a text that looks like no other one has a bee that it couldn't read.
+    # Slots without a bee all look the same. So one without a text that looks like no other one has a bee after all.
     p = inside_of(column, row)
-    return not any(alike(p, inside_of(c, r), 30) > 0.85 for c, r, empty in blanks if c != column or r != row)
+    return not any(alike(p, inside_of(c, r), 30) > 0.85 for c, r, sure in blanks if c != column or r != row)
 
 total = sum(slots)
 number_now = 0
@@ -1196,36 +1318,48 @@ for column in range(5):
         step("Collecting hive data", f"{number_now} / {total}", number_now / total)
         do_bee(column, row)
         number_now += 1
-        if strange == 5 and not seen:
+        if strange >= 6 and not seen:
             fail("Couldn't read your bees.", "Your hive is open, but no text showed up next to it.")
     note(f"seconds per bee in column {column + 1}: {times}")
     times = []
 step("Collecting hive data", f"{total} / {total}", 1)
+
+def incomplete(one):
+    # whether something of this bee is still missing: its numbers, its beequip, or a part of the text about it
+    return not one[1] or one[0]["beequip"] and not one[2] or one[0]["missing"]
+
+# everything that didn't work is done once more
+failed = 0
+ended = clock()
+not_read = [[column, row] for column, row, sure in blanks if sure or looks_like_no_other(column, row)]
+again = [place for place in seen if incomplete(seen[place])]
 unread = 0
-for column, row, empty in [one for one in blanks if not one[2] and looks_like_no_other(one[0], one[1])]:
-    if unread > 3 or not do_bee(column, row):  # once more
+for column, row in not_read:
+    if clock() - ended > 20 or not do_bee(column, row):
         unread += 1
         add(Row=row + 1, Column=column + 1, Bee="?")
-missing = [i for i, one in enumerate(seen) if not one[1] or one[0]["beequip"] and not one[2]]
-if len(missing) <= 10:
-    for i in missing:  # once more
-        close_panel(True)
-        bee = seen[i][0]
-        point_at(bee["column"], bee["row"], 0.8)
-        click(quick=False)
-        again = numbers_and_beequip(bee)
-        seen[i] = [bee, again[1] or seen[i][1], again[2]]
+for column, row in again:
+    if clock() - ended < 30:
+        start_over()
+        wanted = seen[(column, row)][0]["missing"]
+        if not do_bee(column, row, wanted) and wanted:
+            start_over()
+            if do_bee(column, row):  # the text was complete and still says the same, so that's how it is
+                seen[(column, row)][0]["missing"] = []
 close_panel(True)
 close_beequip()
-mouse(350 * s, 125 * s)
-beequips = len([one for one in seen if one[0]["beequip"]])
-note(f"looked at {len(seen)} bees and {beequips} beequips in {clock() - started:.1f} s, once more: {len(missing)}, missed clicks: {missed_clicks}, X too soon: {too_soon}, the first panel: {moves}")
+off_the_hive()
+beequips = len([one for one in seen.values() if one[0]["beequip"]])
+note(f"looked at {len(seen)} bees and {beequips} beequips in {clock() - started:.1f} s, once more: {len(not_read)} and {len(again)}, missed clicks: {missed_clicks}, X too soon: {too_soon}")
+note(f"the first panel: {moves}")
+note(f"the first texts, as [seconds, from the edge, too high, height of the name]: {flight}")
+note(f"where the texts were: {places}")
 
 free()  # from here on it only reads the pictures that it already has
 step("Reading the numbers")
 while todo:
     read_some(0)
-for i, one in enumerate(screens):
+for i, one in enumerate(screens.values()):
     step("Reading the numbers", f"Beequip {i + 1} of {len(screens)}", i / len(screens))
     bee, screen = one
     b = read_beequip(screen)
@@ -1234,11 +1368,11 @@ for i, one in enumerate(screens):
         Potential=b["stars"], BeequipTag=b["tag"], OnlyFor=b["bees"], Needs=b["needs"], Modifiers=b["bonuses"],
         Waxes=b["waxes"], WaxPictures=b["pictures"],
     )
-missed = len([one for one in seen if not one[1] or one[0]["beequip"] and not one[2]])
+missed = len([one for one in seen.values() if incomplete(one)])
 problems = []
 if unread:
     problems.append(f"{unread} couldn't be read, see the ?")
 if missed:
-    problems.append(f"{missed} didn't open")
+    problems.append("1 isn't complete" if missed == 1 else f"{missed} aren't complete")
 note(f"{len(seen)} bees read, {beequips} of them have a beequip")
-done("Finished grabbing hive", ", ".join(problems))
+done("Finished collecting data", ", ".join(problems))

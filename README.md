@@ -1,6 +1,6 @@
 # BBScalc
 
-Shows your hive of Bee Swarm Simulator. **Grab hive** plays a macro in the game that reads every bee,
+Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee,
 with its numbers, beequip and hive combo. You can also fill in a hive yourself: click a slot, or the
 tab Edit on the card of a bee. Character > Honey keeps track of how much honey you make.
 
@@ -44,7 +44,7 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 
 | File | What it is |
 | --- | --- |
-| bbscalc/window.py | The window: the tabs, the messages and Grab hive |
+| bbscalc/window.py | The window: the tabs, the messages and Collect data |
 | bbscalc/theme.py | The colours and fonts, measured on the menus of the game |
 | bbscalc/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
 | bbscalc/hive.py | Draws the hive and its combos |

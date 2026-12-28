@@ -38,9 +38,9 @@ def draw_hive(wide, high, place, slots):
 def test_the_hive_is_found(wide, high, place, slots):
     pixels = draw_hive(wide, high, place, slots)
     found = comb.find(pixels)
-    assert found[3] > 0.75
+    assert found[3] > comb.CLEAR
     for column in range(5):
         for row in range(10):
             there = comb.middle_of(column, row, wide, high, place)
-            assert np.hypot(*np.subtract(there, comb.middle_of(column, row, wide, high, found))) < 12 * high / 2160
+            assert np.hypot(*np.subtract(there, comb.middle_of(column, row, wide, high, found))) < 5 * high / 2160 + 0.5
     assert comb.slots(pixels, found) == slots

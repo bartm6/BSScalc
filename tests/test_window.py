@@ -38,7 +38,7 @@ def click(card, name):
 
 def test_the_first_time(window):
     names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
-    assert names == {"Grab hive", "Reset"}
+    assert names == {"Collect data", "Reset"}
     assert window.windowTitle() == "BBScalc" and not window.reset.isEnabled() and not window.notice.isVisible()
 
 
@@ -72,12 +72,12 @@ def test_errors_are_in_the_red_block(window):
     assert window.notice.lines == ("Roblox isn't open", "Start Bee Swarm Simulator first.")
     assert window.notice.colour == theme.RED and not window._playing
     QApplication.processEvents()
-    assert 0 < window.reset.x() - window.notice.geometry().right() < 16
+    assert 0 < window.go.x() - window.notice.geometry().right() < 16
     window._game.open = True
     press(window.go)
     assert window._playing and not window.notice.isVisible()
-    window._on_finished("failed", "Couldn't find a free hive.", "Press Grab hive to try again.")
-    assert window.notice.isVisible() and window.notice.colour == theme.RED and window.go.text() == "Grab hive"
+    window._on_finished("failed", "Couldn't find a free hive.", "Press Collect data to try again.")
+    assert window.notice.isVisible() and window.notice.colour == theme.RED and window.go.text() == "Collect data"
 
 
 def test_fill_in_a_bee_yourself(window):
@@ -109,6 +109,31 @@ def test_every_bee_and_beequip_can_be_drawn(window):
         assert window.hive.cells[2, 2]["Beequip"] == name
 
 
+def test_the_corner_of_the_hive(window):
+    """Reset is in the top right corner of the hive, and the cards never go behind it."""
+    window._on_row(dict(PUPPY))
+    window._on_row(PUPPY | {"Row": 10, "Beequip": "", "Mutation": ""})
+    side, board = window.side, window.reset.parentWidget()
+    for wide, high in ((940, 600), (1200, 1000), (1360, 1040), (1100, 640), (2500, 700)):
+        window.resize(wide, high)
+        QApplication.processEvents()
+        corner = window.reset.geometry()
+        assert board.isAncestorOf(window.hive) and board.width() - corner.right() < 24 and corner.y() < 24
+        for show in ("bee", "beequip", "bee picker", "mutation", "beequip picker"):
+            side.open((1, 9 if show == "bee" else 8))
+            side._with_beequip = show == "beequip"
+            side._choosing = {"bee picker": "bee", "beequip picker": "beequip"}.get(show, "mutation" if show == "mutation" else "")
+            side.refresh()
+            cards = [card for card in (side.bee, side.beequip, *side.pickers.values()) if card.isVisible()]
+            assert len(cards) == (2 if show == "beequip" else 1), show
+            for card in cards:
+                place = card.geometry().translated(side.pos())
+                assert side.geometry().adjusted(0, 0, 1, 1).contains(place) and not place.intersects(corner), (show, wide, high)
+                if show == "bee" and high > 700:
+                    assert abs(place.center().y() - side.geometry().center().y()) < 3
+        side.open(None)
+
+
 def test_reset_and_undo(window):
     window._on_row(dict(PUPPY))
     before = dict(window.hive.cells)
@@ -126,9 +151,9 @@ def test_a_hive_with_locked_slots(window, make_window):
         for row in range(10 - high):
             window._on_row({"Row": row + 1, "Column": column + 1, "Locked": "yes"})
     window._on_row(dict(PUPPY))
-    window._on_finished("done", "Finished grabbing hive", "")
+    window._on_finished("done", "Finished collecting data", "")
     assert len(window.hive.locked) == 50 - sum(slots) and set(window.hive.cells) == {(1, 8)}
-    assert window.notice.lines == ("Finished grabbing hive",) and window.notice.colour == theme.BLUE
+    assert window.notice.lines == ("Finished collecting data",) and window.notice.colour == theme.BLUE
     window.grab()
     window.close()
     again = make_window()
@@ -138,7 +163,7 @@ def test_a_hive_with_locked_slots(window, make_window):
 def test_no_bee_opens_by_itself(window, make_window):
     window._go()
     window._on_row(dict(PUPPY))
-    window._on_finished("done", "Finished grabbing hive", "")
+    window._on_finished("done", "Finished collecting data", "")
     assert not window.side.bee.isVisible() and window.hive.selected is None
     window.close()
     again = make_window()
