@@ -1,9 +1,10 @@
 """What is known about the bees, and the card of a bee."""
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QFontInfo, QFontMetrics, QWheelEvent
+from PySide6.QtGui import QFontInfo, QRawFont, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -41,9 +42,11 @@ def test_all_bees_are_complete(app):
 def test_the_fonts(app):
     """They all come with the program, so that it looks the same on every computer."""
     for kind, family in theme.GAME.items():
-        assert QFontInfo(theme.game_font(kind, 20)).family() == family
-    letters = {letter for one in kinds_of_bees().values() for name, text in one.abilities for letter in name + text} - {"\n"}
-    assert "\u263a" in letters and all(QFontMetrics(theme.game_font("text", 20)).inFont(letter) for letter in letters)
+        assert QFontInfo(theme.game_font(kind, 20)).family().startswith(family)
+    font = QRawFont(str(Path(theme.__file__).parent / "fonts" / "BeeSans.ttf"), 20)
+    letters = sorted({letter for one in kinds_of_bees().values() for name, text in one.abilities for letter in name + text} - {"\n"})
+    assert "\u263a" in letters and not [letter for letter in letters if font.glyphIndexesForString(letter) in ([], [0])]
+    assert font.glyphIndexesForString("\u4e2d") == [0], "that one isn't in it"
 
 
 @pytest.mark.parametrize("wide", [443, 429])

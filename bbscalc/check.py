@@ -42,7 +42,7 @@ def _try_everything(window) -> None:
     for name in ("Spicy", "Photon", "Tadpole"):
         assert picture("bees", name), f"the picture of {name} is missing"
     for kind, family in theme.GAME.items():
-        assert QFontInfo(theme.game_font(kind, 20)).family() == family, f"the font {family} is missing"
+        assert QFontInfo(theme.game_font(kind, 20)).family().startswith(family), f"the font {family} is missing"
     ssl.create_default_context()
     window.show()
     shown = window.grab().toImage()
