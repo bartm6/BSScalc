@@ -10,7 +10,8 @@ from hivehub.macro import Macro
 from hivehub.tools import Finished, Tools
 
 # In place of everything that needs the real game. Only the lowest two slots of each column are unlocked. What is in them
-# is in `bees`: [name, beequip and mutation next to the hive, and on its panel, how often its panel doesn't open].
+# is in `bees`: [name, beequip and mutation next to the hive, and on its panel, how often its panel doesn't open]. When the
+# game is slow there is also how many looks the tags of the last bee are still there, and which ones those are.
 PRETEND = '''
 def nothing(sure=False):
     return None
@@ -50,7 +51,7 @@ def point_at(column, row, seconds):
     return "text" if (column, row) in bees else None
 
 def read_text(text, column, row):
-    name, words, tags, fails = bees[(column, row)]
+    name, words = bees[(column, row)][:2]
     if "unreadable" in words:
         return None
     beequip = "Beret" if "beequip" in words else ""
@@ -69,6 +70,9 @@ def open_bee(bee):
     return "panel"
 
 def tags_beside_panel():
+    if len(now) > 4 and now[4]:
+        now[4] -= 1
+        return now[5]
     return now[2]
 
 def mutation_on_tag():
@@ -132,3 +136,20 @@ def test_one_round_and_then_what_went_wrong():
     assert cells[2, 8]["Modifiers"] == cells[2, 9]["Modifiers"] == ["screen"]
     assert cells[0, 9]["Mutation"] == "+2 Attack" and cells[3, 8]["Mutation"] == "+1 Energy"
     assert (end.ok, end.title, end.detail) == (True, "Finished collecting data", "1 couldn't be read, see the ?")
+
+
+def test_the_tags_of_the_last_bee_do_not_count():
+    """With a slow game those are still there for a moment when the panel of the next bee opens."""
+    both = ["mutation", "beequip"]
+    bees = {
+        (0, 8): ["Puppy", both, both, 0],
+        (0, 9): ["Spicy", ["mutation"], ["mutation"], 0, 5, both],
+        (1, 9): ["Fire", [], [], 0, 5, ["mutation"]],
+        (2, 9): ["Rage", ["unreadable"], ["mutation"], 0, 5, both],
+    }
+    did, cells, end = collect(bees)
+    assert [one for one in did if one.startswith("open")] == ["open 0 8", "open 0 9", "open 1 9", "open 2 9"]  # and nothing again
+    assert {place: (cell["Mutation"], cell["Beequip"]) for place, cell in cells.items()} == {
+        (0, 8): ("+1 Energy", "Beret"), (0, 9): ("+1 Energy", ""), (1, 9): ("", ""), (2, 9): ("+2 Attack", ""),
+    }  # fmt: skip
+    assert "Modifiers" not in cells[0, 9] and (end.ok, end.detail) == (True, "")

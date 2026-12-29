@@ -961,6 +961,16 @@ def tags_beside_panel():
         tags.append("beequip")
     return tags
 
+def not_told(bee):
+    # The tags beside its panel that the text next to the hive didn't tell about. When the game is slow, the ones of the last
+    # bee are still there for a moment. So only a tag that stays counts.
+    start = clock()
+    more = [tag for tag in tags_beside_panel() if not bee[tag]]
+    while more and clock() - start < 1.5:
+        wait(0.02)
+        more = [tag for tag in tags_beside_panel() if tag in more]
+    return more
+
 def mutation_on_tag():
     # the mutation also is on its tag, in one or two lines
     words = " ".join([l.text for l in read(look(panel_left - 212 * u, panel_y + 202 * u, 244 * u, 78 * u))])
@@ -1050,6 +1060,8 @@ def look_at_beequip(bee):
         if tries or red_cross():
             close_side_panel()  # the last beequip, or the Beequip Case, is still open
             last_beequip = None
+        if bee["beequip"] == "?" and "beequip" not in tags_beside_panel():
+            break  # it was the tag of the last bee after all, and now a click would go to the hive behind it
         click(place[0], place[1], quick=quick and not tries)
         screen = beequip_screen(bee, 0.9 + 0.3 * tries)
         if screen:
@@ -1432,14 +1444,13 @@ def bond_and_beequip(bee, known_already):
     p = open_bee(bee)
     if not p:
         return [False, False]
-    tags = tags_beside_panel()
-    more = [tag for tag in tags if not bee[tag]]
+    more = not_told(bee)
     if "mutation" in more:
         bee["mutation"] = mutation_on_tag()
     if "beequip" in more:
         bee["beequip"] = "?"  # the screen that opens tells which one
     if more or not known_already:
-        note(f"{bee['name']} at {bee['column'] + 1}-{bee['row'] + 1} has {tags}, and on its panel was more than next to the hive")
+        note(f"{bee['name']} at {bee['column'] + 1}-{bee['row'] + 1} also has {more} on its panel")
         add_bee(bee)
     later(lambda: add(Row=bee["row"] + 1, Column=bee["column"] + 1, Bond=bond_on(p)))
     screen = look_at_beequip(bee) if bee["beequip"] else None
