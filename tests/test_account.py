@@ -1,0 +1,193 @@
+"""The button to log in and the head of your character, at the top right of the window."""
+import json
+
+import pytest
+from PySide6.QtCore import QBuffer, QByteArray, Qt
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtTest import QTest
+
+from hivehub import files, roblox, theme
+from hivehub import window as window_file
+
+
+def head(colour: str) -> bytes:
+    picture, raw = QImage(150, 150, QImage.Format.Format_ARGB32), QByteArray()
+    picture.fill(QColor(colour))
+    into = QBuffer(raw)
+    into.open(QBuffer.OpenModeFlag.WriteOnly)
+    picture.save(into, "PNG")
+    return bytes(raw.data())
+
+
+ME = roblox.Person("4815", "Zoë the Beekeeper", "zoe_bees", head("#C81E1E"))
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    """The pages that would open, without opening one."""
+    pages, works = [], [True]
+
+    class Pretend:
+        @staticmethod
+        def openUrl(address):
+            pages.append(bytes(address.toEncoded()).decode())
+            return works[0]
+
+    class Login:
+        stopped = False
+
+        def __init__(self, tell):
+            self.tell = tell
+
+        def start(self):
+            if not works[-1]:
+                raise OSError("busy")
+            return "https://apis.roblox.com/oauth/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Flogin&scope=openid%20profile"
+
+        def stop(self):
+            self.stopped = True
+
+    monkeypatch.setattr(window_file, "QDesktopServices", Pretend)
+    monkeypatch.setattr(roblox, "Login", Login)
+    pages_and_works = pages, works
+    return pages_and_works
+
+
+def click(widget):
+    QTest.mouseClick(widget, Qt.MouseButton.LeftButton)
+
+
+def saved() -> dict:
+    return json.loads(files.saved("user") or "{}")
+
+
+def test_logging_in_and_out(window, browser, app):
+    pages, _ = browser
+    account = window.account
+    assert account.button.isVisible() and not account.head.isVisible() and account.button.text() == "Log in"
+    assert account.x() > window.go.x() and window.width() - account.geometry().right() - 1 == window_file.EDGE
+
+    click(account.button)
+    assert pages == ["https://apis.roblox.com/oauth/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Flogin&scope=openid%20profile"]
+    assert account.button.text() == "Cancel" and "page of Roblox" in window.notice.lines[0] and window.notice.colour == theme.BLUE
+
+    login = window._login
+    login.tell("logged_in", login=login, person=ME)
+    app.processEvents()
+    assert account.head.isVisible() and not account.button.isVisible() and window.notice.lines == ("Hi Zoë the Beekeeper!",)
+    assert window.width() - account.geometry().right() - 1 == window_file.EDGE and account.head.accessibleName() == "Logged in as Zoë the Beekeeper"
+    assert account.head.grab().toImage().pixelColor(22, 20).name() == "#c81e1e"
+    assert saved()["number"] == "4815" and saved()["username"] == "zoe_bees"
+
+    click(account.head)
+    app.processEvents()
+    assert account.card.isVisible() and (account.card.name, account.card.username) == ("Zoë the Beekeeper", "zoe_bees")
+    click(account.card.leave)
+    app.processEvents()
+    assert not account.card.isVisible() and account.button.isVisible() and not account.head.isVisible() and account.person is None
+    assert saved() == {}
+
+
+def test_nothing_that_opens_your_account_is_saved(window, browser, app):
+    click(window.account.button)
+    window._login.tell("logged_in", login=window._login, person=ME)
+    app.processEvents()
+    assert set(saved()) == {"number", "name", "username", "picture"}
+
+
+def test_you_are_still_there_the_next_time(make_window, app):
+    first = make_window()
+    first.account.put(ME)
+    first._save_account()
+    second = make_window()
+    assert second.account.person == ME and second.account.head.isVisible() and not second.account.button.isVisible()
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", "[1]", '{"number": "1"}', '{"number": "1", "name": "a", "username": "b", "picture": 5}'])
+def test_a_broken_file(make_window, text):
+    files.save("user", text)
+    assert make_window().account.person is None
+
+
+def test_cancel(window, browser, app):
+    click(window.account.button)
+    login = window._login
+    click(window.account.button)
+    assert login.stopped and window._login is None and window.account.button.text() == "Log in" and not window.notice.isVisible()
+    login.tell("logged_in", login=login, person=ME)  # it was just too late
+    app.processEvents()
+    assert window.account.person is None
+    click(window.account.button)
+    login.tell("not_logged_in", login=login, why="")  # and it doesn't stop the next one
+    app.processEvents()
+    assert window.account.button.text() == "Cancel"
+
+
+def test_what_can_go_wrong(window, browser, app):
+    _, works = browser
+    click(window.account.button)
+    window._login.tell("not_logged_in", login=window._login, why="Roblox didn't answer right. Try again later.")
+    app.processEvents()
+    assert window.notice.lines == ("You're not logged in", "Roblox didn't answer right. Try again later.") and window.notice.colour == theme.RED
+    assert window.account.button.text() == "Log in"
+
+    works[:] = [False, True]  # there is no browser
+    click(window.account.button)
+    assert window.notice.lines[1] == "Your browser didn't open." and window._login is None and window.account.button.text() == "Log in"
+
+    works[:] = [True, False]  # another program is in the way
+    click(window.account.button)
+    assert "Logging in doesn't work now" in window.notice.lines[0] and window._login is None and window.account.button.text() == "Log in"
+
+
+def test_not_while_the_macro_uses_the_mouse(window):
+    window._set_playing(True)
+    assert not window.account.button.isEnabled() and not window.account.head.isEnabled()
+    window._set_playing(False)
+    assert window.account.button.isEnabled()
+
+
+def test_coming_back_while_the_macro_runs(window, browser, app, monkeypatch):
+    """It counts, but it doesn't take the game away."""
+    click(window.account.button)
+    window.notice.hide()
+    window._set_playing(True)
+    monkeypatch.setattr(window, "_come_forward", lambda: pytest.fail("the game has to stay in front"))
+    window._login.tell("logged_in", login=window._login, person=ME)
+    app.processEvents()
+    assert window.account.person == ME and not window.notice.isVisible()
+
+
+def test_a_new_look(window, app):
+    window.account.put(ME)
+    window._tell("picture", person=ME._replace(picture=head("#1E1EC8")))
+    app.processEvents()
+    assert window.account.head.grab().toImage().pixelColor(22, 20).name() == "#1e1ec8" and window.account.saved() == files.saved("user")
+    window.account.put(None)
+    window._tell("picture", person=ME)  # you logged out in the meantime
+    app.processEvents()
+    assert window.account.person is None
+
+
+def test_without_a_picture_there_is_a_little_person(window):
+    window.account.put(ME._replace(picture=b"no picture"))
+    assert window.account.head.isVisible() and window.account.head.head.isNull()
+    window.account.head.grab()
+
+
+def test_closing_stops_the_waiting(window, browser):
+    click(window.account.button)
+    login = window._login
+    window.close()
+    assert login.stopped
+
+
+@pytest.mark.parametrize("name", ["Пчеловод", "ビーマスター", "نحلة", "W" * 20])
+def test_every_name_fits(window, name, app):
+    window.resize(window.minimumSize())
+    window.account.put(ME._replace(name=name))
+    window.notice.say(f"Hi {name}!")
+    app.processEvents()
+    account = window.account
+    assert window.notice.x() >= 0 and window.width() - account.geometry().right() - 1 == window_file.EDGE and account.head.width() == 44
+    account.card.grab()

@@ -4,7 +4,7 @@ Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the ga
 with its bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities.
 You can also fill in a hive yourself: click a slot, or the tab Edit on the card of a bee. Collectables has all
 hive combos, stickers and beequips of the game, and User has your own beequips and stickers. Character > Honey
-shows your total honey over time.
+shows your total honey over time. With **Log in** it knows who you are on Roblox.
 
 [Download the newest version](https://github.com/bartm6/HiveHub/releases/latest/download/HiveHub.zip),
 open the zip and start HiveHub.exe. After that it finds new versions by itself.
@@ -46,6 +46,23 @@ Before version 0.10 the program was called BBScalc. Those versions look for BBSc
 too. It's the same program. It takes your hive, stickers and honey along, and becomes HiveHub.exe when you close it.
 
 
+## Logging in
+
+You log in on Roblox's own page in your browser, so HiveHub never sees your password. After that Roblox tells it your
+number, your name, your username and how your character looks. It keeps that until you log out, and nothing else.
+
+Roblox knows HiveHub as [one of your apps](https://create.roblox.com/dashboard/credentials?activeTab=OAuthTab). The settings
+there have to be the same as in hivehub/roblox.py:
+
+| At Roblox | In roblox.py |
+| --- | --- |
+| Client ID | `CLIENT` |
+| Redirect URL | `BACK`, so `http://localhost:43117/login` |
+| Permissions | `openid` and `profile` |
+
+The secret of that app isn't needed. Never put it in this repository.
+
+
 ## What is where
 
 | File | What it is |
@@ -53,6 +70,8 @@ too. It's the same program. It takes your hive, stickers and honey along, and be
 | hivehub/window.py | The window: the tabs, the messages and Collect data |
 | hivehub/theme.py | The colours and fonts, measured on the menus of the game |
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
+| hivehub/account.py | Log in, and the head of your character, at the top right |
+| hivehub/roblox.py | Asks Roblox who you are |
 | hivehub/hive.py | Draws the hive and its combos |
 | hivehub/side.py | What is next to the hive: a card, or a list to choose from |
 | hivehub/cards.py | The card of a bee, with its bond and abilities, and of the beequip that it wears |
@@ -82,13 +101,14 @@ too. It's the same program. It takes your hive, stickers and honey along, and be
 | hivehub/book.py | Recognises the stickers in the Sticker Book and in the Index |
 | hivehub/game.py | The Roblox window, keys and mouse |
 | hivehub/update.py | Finds and installs a newer version |
+| hivehub/web.py | Asks something on the internet. Only update.py and roblox.py do that |
 | macros/ | The macro |
 | build/ | Makes HiveHub.exe |
 | scripts/release/ | The commands deploy and return, and the activity log |
 | tests/ | What gets checked before a version is published |
 
-What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, your stickers, your honey and log.txt. None of that is in this
-repository. Pictures of the game are only in the memory, and gone as soon as they were read.
+What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, your stickers, your honey, who you are and log.txt. None of that
+is in this repository. Pictures of the game are only in the memory, and gone as soon as they were read.
 
 
 ## Bees

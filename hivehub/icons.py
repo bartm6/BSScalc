@@ -74,9 +74,23 @@ def _down(p: QPainter) -> None:
     p.drawLine(QPointF(4.5, 20), QPointF(19.5, 20))
 
 
+def _person(p: QPainter) -> None:
+    p.drawEllipse(QPointF(12, 8), 4.3, 4.3)
+    path = QPainterPath(QPointF(4, 20.5))
+    path.cubicTo(QPointF(4.6, 13.4), QPointF(19.4, 13.4), QPointF(20, 20.5))
+    p.drawPath(path)
+
+
+def _leave(p: QPainter) -> None:
+    """Out of the door."""
+    p.drawPolyline([QPointF(12.5, 4), QPointF(4.5, 4), QPointF(4.5, 20), QPointF(12.5, 20)])
+    p.drawLine(QPointF(10, 12), QPointF(20.5, 12))
+    p.drawPolyline([QPointF(16.5, 8), QPointF(20.5, 12), QPointF(16.5, 16)])
+
+
 _DRAW = {
     "combos": _combos, "hive": _hive, "honey": _honey, "trash": _trash, "undo": _undo, "search": _search, "cross": _cross,
-    "play": _play, "stop": _stop, "down": _down,
+    "play": _play, "stop": _stop, "down": _down, "person": _person, "leave": _leave,
 }  # fmt: skip
 
 

@@ -41,7 +41,7 @@ def click(card, name):
 
 def test_the_first_time(window):
     names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
-    assert names == {"Collect data", "Reset"}
+    assert names == {"Collect data", "Log in", "Reset"}
     assert window.windowTitle() == "HiveHub" and not window.reset.isEnabled() and not window.notice.isVisible()
 
 

@@ -6,11 +6,12 @@ import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
-from . import NAME, files, theme, update
+from . import NAME, files, roblox, theme, update
+from .account import Account
 from .beequips import Beequips
 from .combos import Combos
 from .draw import write
@@ -132,12 +133,17 @@ class Window(QWidget):
         self._emptied: tuple[dict, set] | None = None  # the bees that you took out with Reset, to put them back
         version, made = files.version()
         self.updates = update.Updates(version, tell)
+        self._tell = tell
+        self._login: roblox.Login | None = None  # as long as the page of Roblox is open in your browser
 
         self.notice = Notice()
         self.go = Button("Collect data", "green", "play", clicked=self._go)
         self.undo = Button("Undo", "yellow", "undo", clicked=self._undo)
         self.reset = Button("Reset", "red", "trash", clicked=self._reset)
         self.reset.setToolTip("Take all bees out of the hive")
+        self.account = Account()
+        self.account.wanted.connect(self._log_in)
+        self.account.left.connect(self._save_account)
 
         self.hive = Hive()
         self.side = Side(self.hive)
@@ -182,7 +188,7 @@ class Window(QWidget):
         buttons.setContentsMargins(0, 0, EDGE, LINE)
         buttons.setSpacing(8)
         buttons.addStretch(1)
-        for one in (self.notice, self.go):
+        for one in (self.notice, self.go, self.account):
             buttons.addWidget(one)
         page = _Page(self.tabs)
         inside = QVBoxLayout(page)
@@ -203,6 +209,9 @@ class Window(QWidget):
         self._size_for_the_screen()
         self._load_hive()
         self.your_stickers.load(files.saved("stickers"))
+        self.account.load(files.saved("user"))
+        if self.account.person:
+            roblox.look_again(self.account.person, tell)
         self._show_tab(HIVE)
         self._runner.warm_up()
         self._watch.start()
@@ -308,6 +317,7 @@ class Window(QWidget):
     def _set_playing(self, playing: bool) -> None:
         self._playing = playing
         self.prompt.button.setEnabled(not playing)
+        self.account.setEnabled(not playing)
         self.go.change(f"Stop ({STOP_KEY})" if playing else "Collect data", "red" if playing else "green", "stop" if playing else "play")
         self._show_buttons()
 
@@ -411,6 +421,54 @@ class Window(QWidget):
             log.exception("The saved hive couldn't be read")
         self.hive.fill(cells, locked=locked)
 
+    # ---------------------------------------------------------- who you are
+
+    def _log_in(self) -> None:
+        """Opens the page of Roblox in your browser. When that is already open, it doesn't wait for it any longer."""
+        if self._login:
+            self._login.stop()
+            self._on_not_logged_in(self._login, "")
+            return
+        login = roblox.Login(self._tell)
+        try:
+            page = login.start()
+        except OSError:
+            log.exception("There is no place to come back to")
+            self.notice.say("Logging in doesn't work now", "Close other windows of HiveHub, or restart your computer.")
+            return
+        self._login = login
+        self.account.wait(True)
+        self.notice.say("Log in on the page of Roblox", "It opens in your browser.", colour=theme.BLUE, stays=True)
+        if not QDesktopServices.openUrl(QUrl(page)):
+            login.stop()
+            self._on_not_logged_in(login, "Your browser didn't open.")
+
+    def _on_logged_in(self, login: roblox.Login, person: roblox.Person) -> None:
+        if login is not self._login:
+            return  # you stopped it just before that
+        self._login = None
+        self.account.put(person)
+        self._save_account()
+        if not self._playing:
+            self.notice.say(f"Hi {person.name}!", colour=theme.BLUE)
+            self._come_forward()
+
+    def _on_not_logged_in(self, login: roblox.Login, why: str) -> None:
+        if login is not self._login:
+            return
+        self._login = None
+        self.account.wait(False)
+        if not self._playing:
+            self.notice.say("You're not logged in", why) if why else self.notice.hide()
+
+    def _on_picture(self, person: roblox.Person) -> None:
+        if self.account.person and self.account.person.number == person.number:
+            self.account.put(person)
+            self._save_account()
+
+    def _save_account(self) -> None:
+        self._save("user", self.account.saved())
+
     # ---------------------------------------------------------- a newer version
 
     def _on_newer(self, version: str) -> None:
@@ -446,6 +504,8 @@ class Window(QWidget):
         self._soon.stop()
         self._watch.stop()
         self.updates.stop()
+        if self._login:
+            self._login.stop()
         self._runner.stop()
         self._runner.wait_until_done(8)
         self.overlay.end()

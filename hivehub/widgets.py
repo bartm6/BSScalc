@@ -106,6 +106,7 @@ class Button(QPushButton):
         "green": ("#7BE3B3", "#93EFC4", "#59A580", theme.INK, ""),
         "yellow": ("#DFD245", "#EDE15A", "#9A9130", theme.INK, ""),
         "red": ("#FC4B3C", "#FF6355", "#810E0E", "#FFFFFF", "#810E0E"),
+        "light": ("#EEF5F5", "#FFFFFF", "#A9B9BF", theme.INK, ""),
     }
     DEEP = 4
 
@@ -127,8 +128,8 @@ class Button(QPushButton):
 
     def paintEvent(self, _) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        front, over, edge, ink, around = self.LOOKS[self._look]
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        front, over, edge, _, _ = self.LOOKS[self._look]
         if not self.isEnabled():
             p.setOpacity(0.45)
         down = self.isDown() and self.isEnabled()
@@ -139,16 +140,21 @@ class Button(QPushButton):
         p.drawRoundedRect(whole.adjusted(0, self.DEEP - 1 if down else 0, 0, 0), 7, 7)
         p.setBrush(QColor(over if self.underMouse() and self.isEnabled() else front))
         p.drawRoundedRect(face, 7, 7)
+        self._draw_front(p, face)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(theme.INK), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(whole, 7, 7)
+
+    def _draw_front(self, p: QPainter, face: QRectF) -> None:
+        """The icon and the text."""
+        _, _, _, ink, around = self.LOOKS[self._look]
         y = face.center().y()
         spot = QRectF(face.left() + 14, y - 10, 20, 20)
         if around:
             icons.paint(p, self._picture, spot, around, 5)
         icons.paint(p, self._picture, spot, ink, 2.4)
         write(p, self.text(), face.left() + 43, y + 0.5, 20, ink, side="left", edge=around, thick=3)
-        if self.hasFocus():
-            p.setPen(QPen(QColor(theme.INK), 2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(whole, 7, 7)
 
 
 class Notice(QWidget):

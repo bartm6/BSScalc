@@ -10,17 +10,16 @@ import json
 import logging
 import os
 import re
-import ssl
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Callable
 
 from . import NAME, OLD_NAME
+from .web import ask
 
 log = logging.getLogger(__name__)
 
@@ -39,23 +38,9 @@ def program() -> Path | None:
     return Path(sys.executable) if getattr(sys, "frozen", False) else None
 
 
-def _open(address: str, seconds: float = 20):
-    safe = None
-    if address.startswith("https:"):
-        safe = ssl.create_default_context()
-        try:
-            import certifi
-
-            safe.load_verify_locations(certifi.where())
-        except (ImportError, OSError):
-            pass  # then only with the certificates of Windows itself
-    asked = urllib.request.Request(address, headers={"User-Agent": NAME, "Cache-Control": "no-cache"})
-    return urllib.request.urlopen(asked, timeout=seconds, context=safe)
-
-
 def newest() -> dict:
     """What the newest release says about itself: version, updatedAt, size and sha256."""
-    with _open(NEWEST) as page:
+    with ask(NEWEST) as page:
         found = json.loads(page.read(100_000))
     if number(found["version"]) == (0, 0) or not re.fullmatch(r"[0-9a-f]{64}", found["sha256"]) or not 0 < int(found["size"]) < 2**30:
         raise ValueError("The newest version can't be read")
@@ -65,7 +50,7 @@ def newest() -> dict:
 def download(found: dict, to: Path, told: Callable[[float], None], stopped: Callable[[], bool] = lambda: False) -> None:
     """Get the program of a release. It only counts when it's exactly the file that was put there."""
     size, seen, sha = int(found["size"]), 0, hashlib.sha256()
-    with _open(f"{RELEASES}/download/v{found['version']}/{NAME}.exe") as page, to.open("wb") as file:
+    with ask(f"{RELEASES}/download/v{found['version']}/{NAME}.exe") as page, to.open("wb") as file:
         while piece := page.read(1 << 18):
             if stopped():
                 raise OSError("Stopped")

@@ -67,12 +67,13 @@ class Camera:
 
 @pytest.fixture
 def make_window(app, monkeypatch):
-    """Opens the window, without really playing a macro or reading your honey."""
+    """Opens the window, without really playing a macro, reading your honey or asking Roblox something."""
     for name in ("start", "warm_up"):
         monkeypatch.setattr(window_file.Runner, name, lambda self, *_: None)
     monkeypatch.setattr(window_file.Watch, "start", lambda self: None)
     monkeypatch.setattr(window_file, "colour_title", lambda *_: None)
-    for name in ("hive.json", "honey.txt", "stickers.json"):
+    monkeypatch.setattr(window_file.roblox, "look_again", lambda *_: None)
+    for name in ("hive.json", "honey.txt", "stickers.json", "user.json"):
         (files.FOLDER / name).unlink(missing_ok=True)
     opened = []
 
