@@ -1,7 +1,7 @@
 # BBScalc
 
 Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee,
-with its numbers, beequip and hive combo. You can also fill in a hive yourself: click a slot, or the
+with its bond, beequip and hive combo. You can also fill in a hive yourself: click a slot, or the
 tab Edit on the card of a bee. Character > Honey shows your total honey over time.
 
 [Download the newest version](https://github.com/bartm6/BSScalc/releases/latest/download/BBScalc.zip),
@@ -146,6 +146,5 @@ folder, the macro knows it too. These facts come from the
 `macros/Read my hive.txt` looks like Python, but only has the words from tools.py. It can press keys, move the
 mouse and look at the Roblox window, and nothing else. It can't save pictures.
 
-It goes over the hive in two fast rounds. In the first one it only points at every bee, which shows its name, level,
-star, mutation, beequip and combo. In the second one it clicks on every bee for its numbers and its beequip. What didn't
-work is done once more. After that it reads the Sticker Book and the Index.
+It goes over the hive once. Pointing at a bee shows its name, level, star, mutation, beequip and combo, and a click on it
+shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index.

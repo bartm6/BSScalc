@@ -14,7 +14,7 @@ from . import NAME, files, theme, update
 from .beequips import Beequips
 from .combos import Combos
 from .draw import write
-from .facts import only_real, without_gaps
+from .facts import as_possible, only_real, without_gaps
 from .game import STOP_KEY, colour_title
 from .hive import SHAPE, Hive
 from .honey import Diary, Watch
@@ -212,7 +212,7 @@ class Window(QWidget):
         page = self._corner.parentWidget()
         self._corner.move(page.width() - self._corner.width() - EDGE + 2, page.height() - self._corner.height())
         self._corner.raise_()
-        self.prompt.follow()
+        self.prompt.follow(page.width() - EDGE - LINE)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -390,8 +390,9 @@ class Window(QWidget):
                 if Hive.takes(bee) and bee.get("Locked"):
                     locked.add((bee["Column"] - 1, bee["Row"] - 1))
                 elif Hive.takes(bee):
-                    bee.pop("WaxPictures", None)  # older versions kept those
-                    cells[bee["Column"] - 1, bee["Row"] - 1] = without_gaps(only_real(bee), {})
+                    for name in ("WaxPictures", "Type", "Energy", "Gathers", "Converts", "Speed", "Attack"):
+                        bee.pop(name, None)  # older versions kept those
+                    cells[bee["Column"] - 1, bee["Row"] - 1] = as_possible(without_gaps(only_real(bee), {}))
         except (ValueError, TypeError, KeyError, AttributeError):
             log.exception("The saved hive couldn't be read")
         self.hive.fill(cells, locked=locked)

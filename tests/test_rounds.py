@@ -1,4 +1,4 @@
-"""The two rounds over the hive: first it points at every bee, and then it clicks on all of them."""
+"""The round over the hive: it points at a bee, reads the text about it, clicks for its bond, and goes to the next one."""
 import threading
 
 import numpy as np
@@ -58,7 +58,7 @@ def read_text(text, column, row):
 
 now = None
 
-def open_bee(bee, most):
+def open_bee(bee):
     global now
     now = bees[(bee["column"], bee["row"])]
     add(Did=f"open {bee['column']} {bee['row']}")
@@ -79,8 +79,8 @@ def look_at_beequip(bee):
     name_on_screen = "Beret" if bee["beequip"] == "Beret" else "Kazoo"
     return "screen"
 
-def read_panel(column, row, p):
-    add(Row=row + 1, Column=column + 1, Energy=p)
+def bond_on(p):
+    return p
 
 def add_beequip(column, row, p):
     add(Row=row + 1, Column=column + 1, Modifiers=[p])
@@ -109,26 +109,26 @@ def collect(bees):
     return did, {place: cell for place, cell in cells.items() if place[1] > 7}, end.value
 
 
-def test_two_rounds_and_then_what_went_wrong():
+def test_one_round_and_then_what_went_wrong():
     bees = {
         (0, 8): ["Rad", [], [], 0],
         (0, 9): ["Shy", ["unreadable"], ["mutation"], 0],
-        (2, 8): ["Fire", [], [], 1],  # its panel doesn't open the first time
-        (2, 9): ["Cool", ["beequip"], ["beequip"], 0],
-        (3, 8): ["Bear", [], ["beequip"], 0],  # the text about it came without the rest
-        (3, 9): ["Demo", ["mutation"], ["mutation"], 0],
-        (4, 8): ["Lion", ["unreadable"], [], 9],  # nothing works
-        (4, 9): ["Honey", [], [], 0],
-    }  # and without bees: 1 8, which has one even colour, and 1 9
+        (1, 9): ["Fire", [], [], 1],  # its panel doesn't open the first time
+        (2, 8): ["Cool", ["beequip"], ["beequip"], 0],
+        (2, 9): ["Bear", [], ["beequip"], 0],  # the text about it came without the rest
+        (3, 8): ["Demo", ["mutation"], ["mutation"], 0],
+        (3, 9): ["Lion", ["unreadable"], [], 9],  # nothing works
+        (4, 8): ["Honey", [], [], 0],
+        (4, 9): ["Riley", [], [], 0],
+    }  # there is no bee in 1 8
     did, cells, end = collect(bees)
-    places = [f"{column} {row}" for column, row in bees]
-    first = [f"point {column} {row}" for column in range(5) for row in (8, 9)]
-    first.insert(3, "point 1 9")  # without a text it points at it once more
-    assert did[:11] == first and did[11:19] == [f"open {place}" for place in places]
-    assert did[19:] == ["point 1 9", "point 1 9", "point 2 8", "open 2 8", "point 4 8", "open 4 8", "stickers"]
-    assert {place: cell.get("Bee") for place, cell in cells.items()} == {place: bee[0] for place, bee in bees.items()} | {(1, 9): "?", (4, 8): "?"}
-    assert {place for place, cell in cells.items() if cell.get("Energy")} == set(bees) - {(4, 8)}
-    assert {place: cell["Beequip"] for place, cell in cells.items() if cell.get("Beequip")} == {(2, 9): "Beret", (3, 8): "Kazoo"}
-    assert cells[2, 9]["Modifiers"] == cells[3, 8]["Modifiers"] == ["screen"]
-    assert cells[0, 9]["Mutation"] == "+2 Attack" and cells[3, 9]["Mutation"] == "+1 Energy"
-    assert (end.ok, end.title, end.detail) == (True, "Finished collecting data", "2 couldn't be read, see the ?")
+    first = [f"{what} {column} {row}" for column, row in [(0, 8), (0, 9), (1, 8), *list(bees)[2:]] for what in ("point", "open")]
+    first.remove("open 1 8")
+    assert did[: len(first)] == first
+    assert did[len(first) :] == ["point 3 9", "open 3 9", "point 1 9", "open 1 9", "stickers"]
+    assert {place: cell.get("Bee") for place, cell in cells.items()} == {place: bee[0] for place, bee in bees.items()} | {(3, 9): "?"}
+    assert {place for place, cell in cells.items() if cell.get("Bond")} == set(bees) - {(3, 9)}
+    assert {place: cell["Beequip"] for place, cell in cells.items() if cell.get("Beequip")} == {(2, 8): "Beret", (2, 9): "Kazoo"}
+    assert cells[2, 8]["Modifiers"] == cells[2, 9]["Modifiers"] == ["screen"]
+    assert cells[0, 9]["Mutation"] == "+2 Attack" and cells[3, 8]["Mutation"] == "+1 Energy"
+    assert (end.ok, end.title, end.detail) == (True, "Finished collecting data", "1 couldn't be read, see the ?")

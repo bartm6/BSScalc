@@ -112,10 +112,43 @@ def test_fill_in_a_bee_yourself(window):
     click(side.bee, "gifted")
     click(side.bee, "beequip")
     click(side.pickers["beequip"], "Reindeer Antlers")
-    bee = window.hive.cells[1, 2]
-    assert (bee["Bee"], bee["Level"], bee["Gifted"], bee["Beequip"]) == ("Puppy", 16, "yes", "Reindeer Antlers")
+    bee = lambda: window.hive.cells[1, 2]
+    assert (bee()["Bee"], bee()["Level"], bee()["Gifted"], bee()["Beequip"]) == ("Puppy", 16, "yes", "Reindeer Antlers")
+    click(side.bee, "mutation")
+    click(side.pickers["mutation"], "1")
+    assert bee()["Mutation"] == "+2 Attack"
+    click(side.bee, "-mutation")
+    assert bee()["Mutation"] == "+1 Attack" and "-mutation" not in dict(side.bee._spots)  # that's the lowest one
     click(side.bee, "remove")
     assert not window.hive.cells
+
+
+def test_change_a_beequip(window):
+    """It has what it always has, you can only add what it can have, and the amounts stay within its limits."""
+    side = window.side
+    click_cell(window, 1, 2)
+    click(side.pickers["bee"], "Basic")
+    click(side.bee, "beequip")
+    click(side.pickers["beequip"], "Elf Cap")
+    bonuses = lambda: window.hive.cells[1, 2]["Modifiers"]
+    assert bonuses() == BEEQUIPS["Elf Cap"].complete([]) and not [name for name, _ in side.beequip._spots if name.startswith("drop")]
+    click(side.beequip, "add:3")
+    assert bonuses()[3] == "[Hive Bonus] +1% Honey At Hive"
+    click(side.beequip, "type:bonus:2")
+    QTest.keyClicks(side.beequip._entry, "118")
+    QTest.keyClick(side.beequip._entry, Qt.Key.Key_Return)
+    side.beequip.grab()
+    assert bonuses()[2] == "[Hive Bonus] +13% Convert Rate At Hive" and "+bonus:2" not in dict(side.beequip._spots)
+    click(side.beequip, "-bonus:2")
+    click(side.beequip, "drop:3")
+    assert bonuses()[2:] == ["[Hive Bonus] +12% Convert Rate At Hive"]
+
+
+def test_an_old_beequip_of_your_own(make_window):
+    """The versions before this one could save amounts that aren't possible, and more numbers of a bee."""
+    files.save("hive", json.dumps([PUPPY | {"Beequip": "Elf Cap", "Modifiers": ["[Hive Bonus] +118% Convert Rate At Hive"], "Energy": "5 / 571"}]))
+    bee = make_window().hive.cells[1, 8]
+    assert len(bee["Modifiers"]) == 3 and bee["Modifiers"][2] == "[Hive Bonus] +13% Convert Rate At Hive" and "Energy" not in bee
 
 
 def test_every_bee_and_beequip_can_be_drawn(window):
@@ -134,7 +167,7 @@ def test_every_bee_and_beequip_can_be_drawn(window):
 
 
 def test_the_corner_of_the_hive(window):
-    """Reset is in the top right corner of the hive, and the cards never go behind it."""
+    """Reset is in the top right corner of the hive, and the cards start right below it. The beequip is next to the bee."""
     window._on_row(dict(PUPPY))
     window._on_row(PUPPY | {"Row": 10, "Beequip": "", "Mutation": ""})
     side, board = window.side, window.reset.parentWidget()
@@ -153,9 +186,13 @@ def test_the_corner_of_the_hive(window):
             for card in cards:
                 place = card.geometry().translated(side.pos())
                 assert side.geometry().adjusted(0, 0, 1, 1).contains(place) and not place.intersects(corner), (show, wide, high)
-                if show == "bee" and high > 700:
-                    assert abs(place.center().y() - side.geometry().center().y()) < 3
+                assert place.top() - corner.bottom() == 11, (show, wide, high)
+            assert show != "beequip" or side.bee.geometry().right() < side.beequip.x()
         side.open(None)
+    window.resize(940, 1000)  # too narrow for two of them next to each other
+    side.open((1, 8))
+    side._show_beequip(True)
+    assert side.bee.geometry().bottom() < side.beequip.y() and side.rect().adjusted(0, 0, 1, 1).contains(side.beequip.geometry())
 
 
 def test_reset_and_undo(window):
@@ -275,21 +312,25 @@ def test_the_line_around_a_combo(window):
 
 
 def test_a_new_version_slides_in(window, monkeypatch):
-    """From the right, at 30% of the height."""
+    """From the right, at 30% of the height. It comes from behind the line around the page, and stays inside of that."""
     done = []
     monkeypatch.setattr(window._updates, "install", lambda: done.append("install"))
     monkeypatch.setattr(update, "start_again", lambda: done.append("start again"))
     monkeypatch.setattr(QApplication, "quit", lambda: done.append("quit"))
     prompt, slide = window.prompt, window.prompt._slide
+    line = lambda: window.pages.mapTo(window, window.pages.rect().topRight()).x() - 1  # the first pixel of it
+    seen = lambda: prompt.x() + prompt.mask().boundingRect().right()  # as far as it shows
     assert not prompt.isVisible()
     window._updates.found = {"version": "0.02"}
     window._on_newer("0.02")
-    assert prompt.isVisible() and prompt.x() == window.width() and prompt.lines == ["Version 0.02 is ready."]
+    assert prompt.isVisible() and prompt.x() == line() and prompt.lines == ["Version 0.02 is ready."]
+    until(lambda: slide.state() == slide.State.Running and prompt.x() < line() - 20)
+    assert seen() == line() - 1
     until(lambda: slide.state() == slide.State.Stopped)
-    assert prompt.geometry().right() == window.width() - 1 and prompt.y() == round(window.height() * 0.3)
+    assert prompt.geometry().right() == line() - 15 and prompt.y() == round(window.height() * 0.3)
     window.resize(1100, 700)
     QApplication.processEvents()
-    assert prompt.geometry().right() == 1099 and prompt.y() == 210
+    assert prompt.geometry().right() == line() - 15 and line() == 1100 - 14 - 2 and prompt.y() == 210
     press(prompt.button)
     window._on_updating(0.4)
     window.grab()

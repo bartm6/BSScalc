@@ -2,10 +2,10 @@
 import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from bbscalc.beequips import Cards, ink, written
-from bbscalc.cards import BeequipCard
+from bbscalc.beequips import Cards
+from bbscalc.cards import BeequipCard, ink
 from bbscalc.draw import picture
-from bbscalc.facts import BEEQUIPS, BEES
+from bbscalc.facts import BEEQUIPS, BEES, as_possible, changed, known_mutation
 from bbscalc.grid import BETWEEN
 
 
@@ -50,12 +50,12 @@ def test_all_beequips_are_complete(app):
 
 def test_how_a_bonus_is_written():
     """In front of it is what it can be. What only comes from wax starts at one wax point."""
-    texts = lambda name: [written(bonus) for bonus in BEEQUIPS[name].bonuses]
+    texts = lambda name: [bonus.possible for bonus in BEEQUIPS[name].bonuses]
     assert texts("Thimble") == ["+20\u201340 Convert Amount", "+1\u20135% Convert Amount", "+1% Convert Rate", "x1.01 Convert Rate"]
     assert texts("Lump Of Coal")[:3] == ["-70 to -80% Energy", "-40 to -50% Movespeed", "+1\u20132% Bomb Pollen"]
     assert texts("Icicles")[-1] == "-1% Monster Respawn Time" and "+10,000\u201315,000 Capacity" in texts("Festive Wreath")
     assert "+Ability: Buzz, Red or Blue Bomb+" in texts("Bang Snap") and "x1.03\u20131.05 Pepper Patch Pollen" in texts("Camphor Lip Balm")
-    colours = {written(bonus): ink(bonus)[0] for bonus in BEEQUIPS["Demon Talisman"].bonuses}
+    colours = {bonus.possible: ink(bonus)[0] for bonus in BEEQUIPS["Demon Talisman"].bonuses}
     green, yellow, red = [colours[text] for text in ("+50\u201370% Bee Attack", "+7\u201313% Flame Pollen", "x0.5 Blue Pollen")]
     assert len({green, yellow, red}) == 3 and colours["+Ability: Inferno"] == green and colours["-5 Player Movespeed"] == red
     assert BEEQUIPS["Festive Wreath"].bonuses[6].adds == "+1,000\u20135,000"
@@ -71,19 +71,68 @@ def test_what_only_comes_from_a_caustic_wax():
     assert lizard.bonus("+5% Something Else") is None
 
 
-def test_your_own_beequip_shows_it_too(app):
+def test_the_limits():
+    """No more than the best roll with all the wax that can go to it, and no less than the worst roll."""
+    limits = lambda name, text: BEEQUIPS[name].bonus(text).limits
+    assert limits("Elf Cap", "+38 Convert Amount") == (25, 110) and limits("Elf Cap", "[Hive Bonus] +2% Convert Rate At Hive") == (1, 13)
+    assert limits("Beesmas Top", "-20% Energy") == limits("Beesmas Top", "+5% Energy") == (-25, 135), "wax makes it better"
+    assert limits("Icicles", "[Hive Bonus] -1% Monster Respawn Time") == (-5, -1)
+    assert limits("Bandage", "[Hive Bonus] x1.01 Bee Attack") == (1.01, 1.01) and limits("Pink Eraser", "-90% Mark Duration") == (-90, -90)
+    for name, one in BEEQUIPS.items():
+        for bonus in one.bonuses:
+            low, high = bonus.limits
+            assert low <= high and changed(bonus.texts[0], bonus) == bonus.texts[0], (name, bonus)
+            if bonus.has_amount and low < high:
+                assert low <= bonus.typical <= high and one.bonus(bonus.text(low)) is one.bonus(bonus.text(high)) is bonus, (name, bonus)
+
+
+def test_another_amount():
+    """With the buttons, or a number that you type. It stops at the limits."""
+    cap, top, talisman = BEEQUIPS["Elf Cap"], BEEQUIPS["Beesmas Top"], BEEQUIPS["Demon Talisman"]
+    rate, energy, slow = cap.bonuses[2], top.bonuses[2], talisman.bonuses[5]
+    assert changed("[Hive Bonus] +118% Convert Rate At Hive", rate) == "[Hive Bonus] +13% Convert Rate At Hive"
+    assert changed("[Hive Bonus] +12% Convert Rate At Hive", rate, 5) == "[Hive Bonus] +13% Convert Rate At Hive"
+    assert changed("[Hive Bonus] +1% Convert Rate At Hive", rate, -1) == "[Hive Bonus] +1% Convert Rate At Hive"
+    typed = lambda text: changed("[Hive Bonus] +2% Convert Rate At Hive", rate, typed=text)
+    assert [typed(text)[14:16] for text in ("7", "+7%", "99", "[Hive Bonus] +4% Convert Rate At Hive", "", "no number")] == ["7%", "7%", "13", "4%", "2%", "2%"]
+    assert changed("-1% Energy", energy, 2) == "+1% Energy" and changed("-20% Energy", energy, typed="24") == "-24% Energy"
+    assert changed("-35% Movespeed", slow, typed="38") == "-38% Movespeed" and changed("-35% Movespeed", slow, 50) == "-30% Movespeed"
+    assert changed("+29% Convert Amount (28+1)", BEEQUIPS["Pinecone"].bonuses[0], 1) == "+30% Convert Amount"
+    assert changed("[Hive Bonus] +50,000 Capacity", BEEQUIPS["Autumn Sunhat"].bonuses[4], 1) == "[Hive Bonus] +51,000 Capacity"
+    assert changed("+Ability: Buzz Bomb", BEEQUIPS["Bang Snap"].bonuses[2], -1) == "+Ability: Blue Bomb"
+    assert changed("+5% Something New", None, 1) == "+6% Something New" and changed("x1.02 Something New", None, -1) == "x1.01 Something New"
+    for text, level, most in (("+2 Attack", 15, "+2 Attack"), ("+19% Attack", 20, "+20% Attack"), ("+20% Attack", 21, "+22% Attack")):
+        assert changed(changed(text, known_mutation(text, level), 1), known_mutation(text, level), 1) == most
+
+
+def test_what_a_beequip_always_has():
+    cap = BEEQUIPS["Elf Cap"]
+    assert cap.complete([]) == ["+38 Convert Amount", "+15% Convert Rate At Hive", "[Hive Bonus] +2% Convert Rate At Hive"]
+    old = {"Beequip": "Elf Cap", "Modifiers": ["[Hive Bonus] +118% Convert Rate At Hive", "[Hive Bonus] +3% Honey At Hive", "+68 Convert Amount"]}
+    assert as_possible(old)["Modifiers"] == [
+        "+68 Convert Amount", "+15% Convert Rate At Hive", "[Hive Bonus] +13% Convert Rate At Hive", "[Hive Bonus] +3% Honey At Hive",
+    ]  # fmt: skip
+    assert as_possible(old | {"Waxes": 0}) == old | {"Waxes": 0}, "that one was read in the game"
+
+
+def test_a_beequip_that_you_change(app):
     around = QWidget()
     card = BeequipCard(around)
     card.put({"Beequip": "Whistle", "Modifiers": ["+9% Movespeed", "+Ability: Melody", "[Hive Bonus] +3% Super-Crit Power"]})
-    assert [caustic for _, _, caustic in card._bonuses()] == [False, True, True]
+    rows = card._bonuses()
+    assert [row.known.only_caustic for row in rows] == [False, True, True] and not any(row.buttons for row in rows) and not card._to_add()
     card.changing = True
-    assert "+Ability: Haste" in card._to_add() and "+Ability: Melody" not in card._to_add()
-    card.put({"Beequip": "Lei", "Modifiers": []})
-    assert {"+Ability: Red Boost", "+Ability: Blue Boost"} <= set(card._to_add())
-    card.fit(1, 0, 0)
+    assert [row.buttons for row in card._bonuses()] == ["-+", "x", "x-+"], "what it always has can't be removed"
+    assert [row.text for _, row in card._to_add()] == ["+15\u201325% Critical Power", "-45 to -55% Energy", "+Ability: Haste", "x1.01 Player Movespeed", "+1% Bee Movespeed"]
+    around.resize(700, 900)
     around.show()
-    card.show()
-    card.grab()
+    for name, one in BEEQUIPS.items():
+        for bonuses in ([], one.complete([]), [bonus.texts[-1] for bonus in one.bonuses]):
+            card.put({"Beequip": name, "Modifiers": bonuses})
+            card.fit(0.5, 0, 0)
+            card.show()
+            card.grab()
+            assert len(card._to_add()) + len(bonuses) == len(one.bonuses), name
 
 
 # ---------------------------------------------------------- the page

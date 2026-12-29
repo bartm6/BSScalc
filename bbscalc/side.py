@@ -8,11 +8,13 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from . import theme
 from .cards import BeeCard, BeequipCard, Card
 from .draw import as_list
-from .facts import BEEQUIPS, BEES, MUTATIONS, with_step
+from .facts import BEEQUIPS, BEES, MUTATIONS, changed, known_mutation
 from .hive import Hive
 from .pickers import BeePicker, BeequipPicker, MutationPicker
 
 GAP = 22  # between the two cards, at 150%
+FULL = 1 / 1.5  # how big a card is at most
+BELOW = 10  # the room between the button in the corner and the cards
 
 
 class Side(QWidget):
@@ -55,11 +57,11 @@ class Side(QWidget):
         self._with_beequip = False
         self._choosing = "bee" if cell and not self.values.get("Bee") else ""
         if cell is None:
-            self.editing = False  # the next card starts with its numbers again
+            self.editing = False  # the next card starts with its tab Stats again
         self.refresh()
 
     def edit(self, on: bool) -> None:
-        """Show the tab Edit of the card, or the one with the numbers."""
+        """Show the tab Edit of the card, or the tab Stats."""
         if on != self.editing:
             self.bee.stop_asking()
             self.beequip.stop_asking()
@@ -101,7 +103,7 @@ class Side(QWidget):
             if card not in shown and card.isAncestorOf(self.focusWidget() or self):
                 self.setFocus()  # otherwise a button at the bottom gets it
             if card in shown:
-                card.put(values | {"Combos": combos, "Type": values.get("Type") or BEES.get(values.get("Bee"), "")})
+                card.put(values | {"Combos": combos, "Type": BEES.get(values.get("Bee"), "")})
             card.setVisible(card in shown)
         self.bee.changing = self.beequip.changing = self.editing
         self._arrange(shown)
@@ -113,37 +115,24 @@ class Side(QWidget):
         self.refresh()
 
     def _arrange(self, shown: list[Card]) -> None:
-        """The cards are in the middle of the height, but never behind the button in the corner."""
+        """The cards start right below the button in the corner. The beequip is next to the bee, at the same height. Only in a
+        window that is too narrow for that it's below the bee."""
         if not shown:
             return
-        rooms = [card.room() for card in shown]
-        k, places = self._places(rooms, 1)
-        corner = QRectF(self.width() - self.corner.width() - 10, 0, self.corner.width() + 10, self.corner.height() + 10)
-        if any(corner.intersects(QRectF(x, y, w * k, h * k)) for (x, y), (w, h) in zip(places, rooms)):
-            k, places = self._places(rooms, corner.height())
-        for card, (x, y) in zip(shown, places):
-            card.fit(k, x, y)
-
-    def _places(self, rooms: list[tuple[float, float]], top: float) -> tuple[float, list[tuple[float, float]]]:
-        """The size and the places of the cards, with nothing above `top`. The beequip goes below the bee, or next to it
-        when it gets bigger there."""
-        width, height = self.width() - 2, self.height() - 1 - top
-        gaps = GAP * (len(rooms) - 1)
-        below = min(1 / 1.5, width / max(w for w, _ in rooms), height / (sum(h for _, h in rooms) + gaps))
-        beside = min(1 / 1.5, width / (sum(w for w, _ in rooms) + gaps), height / max(h for _, h in rooms))
-        middle = lambda high: max(top, (self.height() - high) / 2)
-        places = []
-        if below >= beside * 0.98:
-            y = middle((sum(h for _, h in rooms) + gaps) * below)
-            for w, h in rooms:
-                places.append((1 + max(0, (rooms[0][0] - w) * below), y))  # it lines up with the yellow panel of the bee
-                y += (h + GAP) * below
-            return below, places
-        x = 1.0
-        for w, h in rooms:
-            places.append((x, middle(h * beside)))
-            x += (w + GAP) * beside
-        return beside, places
+        rooms, top = [card.room() for card in shown], self.corner.height() + BELOW
+        width, height, gaps = self.width() - 2, self.height() - 1 - top, GAP * (len(shown) - 1)
+        sizes = [min(FULL, height / high) for _, high in rooms]
+        fits = min(1, (width - gaps * FULL) / sum(wide * k for (wide, _), k in zip(rooms, sizes)))
+        below = min(FULL, width / max(wide for wide, _ in rooms), height / (sum(high for _, high in rooms) + gaps))
+        x, y = 1.0, float(top)
+        if fits * min(sizes) >= below * 0.75:
+            for card, (wide, _), k in zip(shown, rooms, sizes):
+                card.fit(k * fits, x, y)
+                x += wide * k * fits + GAP * FULL
+            return
+        for card, (wide, high) in zip(shown, rooms):
+            card.fit(below, x + max(0, (rooms[0][0] - wide) * below), y)  # it lines up with the yellow panel of the bee
+            y += (high + GAP) * below
 
     def paintEvent(self, _) -> None:
         if self._choosing or self.values.get("Level"):
@@ -160,7 +149,7 @@ class Side(QWidget):
         values = self.values
         if part == "close":
             self.open(None)
-        elif part in ("numbers", "change"):
+        elif part in ("stats", "change"):
             self.edit(part == "change")
         elif part == "show":
             self._show_beequip(not self._with_beequip)
@@ -171,7 +160,8 @@ class Side(QWidget):
         elif part == "gifted":
             self._change(Gifted="" if values.get("Gifted") else "yes")
         elif part in ("-mutation", "+mutation"):
-            self._change(Mutation=with_step(str(values["Mutation"]), 1 if part[0] == "+" else -1))
+            mutation = str(values["Mutation"])
+            self._change(Mutation=changed(mutation, known_mutation(mutation, int(values["Level"])), 1 if part[0] == "+" else -1))
         elif part in ("mutation", "beequip"):
             self._choose(part)
         elif part == "other":
@@ -187,7 +177,7 @@ class Side(QWidget):
             self._change(Level=self._level)
 
     def _on_beequip(self, part: str) -> None:
-        bonuses = list(as_list(self.values.get("Modifiers")))
+        bonuses, known = [str(bonus) for bonus in as_list(self.values.get("Modifiers"))], BEEQUIPS.get(self.values.get("Beequip"))
         name, _, rest = part.partition(":")
         if part == "close":
             self._show_beequip(False)
@@ -199,21 +189,23 @@ class Side(QWidget):
             now = str(self.values.get("Potential", ""))
             self._change(Potential="0/5" if rest == "1" and now == "1/5" else f"{rest}/5")
         elif name in ("-bonus", "+bonus"):
-            bonuses[int(rest)] = with_step(str(bonuses[int(rest)]), 1 if name[0] == "+" else -1)
+            text = bonuses[int(rest)]
+            bonuses[int(rest)] = changed(text, known and known.bonus(text), 1 if name[0] == "+" else -1)
             self._change(Modifiers=bonuses)
         elif name == "drop":
             del bonuses[int(rest)]
             self._change(Modifiers=bonuses)
         elif name == "type":
-            self.beequip.ask(part, str(bonuses[int(rest.split(":")[1])]), 24)
+            self.beequip.ask(part, bonuses[int(rest.split(":")[1])], 24)
         elif name == "add":
-            bonus = next((b for b in BEEQUIPS[self.values["Beequip"]].bonuses if b.title == rest), None)
-            self._change(Modifiers=bonuses + [bonus.text() if bonus else rest])  # it can be one of several abilities
+            self._change(Modifiers=known.in_order([*bonuses, known.bonuses[int(rest)].texts[0]]))
 
     def _on_bonus(self, part: str, text: str) -> None:
-        bonuses, number = list(as_list(self.values.get("Modifiers"))), int(part.split(":")[2])
-        if number < len(bonuses):
-            bonuses[number : number + 1] = [text[:80]] if text else []
+        """You typed another amount. Only the number counts."""
+        bonuses, known = [str(bonus) for bonus in as_list(self.values.get("Modifiers"))], BEEQUIPS.get(self.values.get("Beequip"))
+        number = int(part.split(":")[2])
+        if number < len(bonuses) and text != bonuses[number]:
+            bonuses[number] = changed(bonuses[number], known and known.bonus(bonuses[number]), typed=text)
             self._change(Modifiers=bonuses)
 
     # ---------------------------------------------------------- what you choose from a list
@@ -227,10 +219,10 @@ class Side(QWidget):
         if before.get("Bee") == bee:
             self.refresh()
             return
-        # the numbers belonged to the bee before it
+        # the bond belonged to the bee before it
         kept = {k: before[k] for k in ("Level", "Gifted", "Mutation") if before.get(k)}
         new = {"Level": self._level, "Gifted": "", "Mutation": ""} | kept | {"Bee": bee}
-        self.editing = True  # there are no numbers of it, but you can choose its level and the rest
+        self.editing = True  # there is no bond of it, but you can choose its level and the rest
         self.hive.fill({**self.hive.without_combos(cell), cell: new}, {cell})
 
     def _on_new_mutation(self, number: str) -> None:
@@ -250,7 +242,7 @@ class Side(QWidget):
         self._with_beequip = True
         self._change(
             Beequip=name, BeequipLevel=new.level, BeequipColor=new.color, BeequipLimit=new.limit, Potential="5/5",
-            BeequipTag="Beesmas" if new.beesmas else "", OnlyFor=list(new.bees), Needs=new.needs, Modifiers=[],
+            BeequipTag="Beesmas" if new.beesmas else "", OnlyFor=list(new.bees), Needs=new.needs, Modifiers=new.complete([]),
         )  # fmt: skip
 
     def _take_off(self) -> None:

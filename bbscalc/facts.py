@@ -59,7 +59,7 @@ class Bonus:
     low: float = 0  # what it can roll. These are 0 when it has no number, or when it only comes from wax
     high: float = 0
     chance: tuple[float, float] = (0, 0)  # of having it without any wax, in percents
-    wax: tuple[float, float] = (0, 0)  # what one wax point adds to it
+    wax: tuple[float, float] = (0, 0)  # what one wax point adds to it, or takes off when these are below 0
     times: int = 0  # how many wax points can go to it
     odds: float = 0  # the chance that a wax point goes to it, in percents
     caustic: bool = False  # only the points of a Caustic Wax can
@@ -104,15 +104,15 @@ class Bonus:
             return f"x{1 + self.wax[0]:,g}"
         return f"{'-' if self.wax[0] < 0 else '+'}{between(*sorted(map(abs, self.wax)))}{self.percent}"
 
-    def text(self, amount: float | None = None) -> str:
-        if not self.has_amount:
-            return self.before + self.after
-        return f"{self.before}{self.typical if amount is None else amount:,g}{self.after}"
+    @property
+    def possible(self) -> str:
+        """The bonus with all that it can be: "+15–20% Energy". What only comes from wax starts at one wax point."""
+        return f"{self.rolls or self.adds} {self.what}" if self.has_amount else self.before + self.after
 
     @property
-    def texts(self) -> tuple[str, ...]:
-        """How the game can write it."""
-        return tuple(self.before + one for one in self.one_of) or (self.text(),)
+    def always(self) -> bool:
+        """Whether every beequip of this kind has it."""
+        return self.chance[0] == 100
 
     @property
     def only_caustic(self) -> bool:
@@ -120,30 +120,85 @@ class Bonus:
         return self.caustic and not self.chance[1]
 
     @property
-    def typical(self) -> float:
-        """An amount to start with, in the middle of what's possible."""
-        low, high = (self.low, self.high) if self.high else (abs(self.wax[0]) + (self.sign == "x"),) * 2
-        middle = (low + high) / 2
-        return round(middle, 2) if self.sign == "x" else round(middle, -3) if middle >= 5000 else round(middle) or 1
+    def costs(self) -> bool:
+        """Whether it makes something lower."""
+        return self.sign == "-" or self.sign == "x" and 0 < self.high < 1
 
     @property
-    def title(self) -> str:
-        """Its name without an amount: "+% Convert Amount"."""
-        return self.before.replace("[Hive Bonus]", "[Hive]") + self.after.strip() if self.has_amount else self.before + self.after
+    def limits(self) -> tuple[float, float]:
+        """The lowest and the highest amount that it can have, also with all the wax that can go to it. Below 0 with a minus."""
+        points = [points * one for points in (1, self.times) for one in self.wax]
+        if self.high:
+            low, high = (-self.high, -self.low) if self.sign == "-" else (self.low, self.high)
+            return round(low + min(0, *points), 2), round(high + max(0, *points), 2)
+        start = self.sign == "x"  # it isn't there without wax, and an x starts at 1
+        return round(start + min(points), 2), round(start + max(points), 2)
+
+    @property
+    def step(self) -> float:
+        """How much more or less it gets with one click."""
+        if self.sign == "x":
+            return 0.01
+        if any(amount % 1 for amount in (self.low, self.high, *self.wax)):
+            return 0.5
+        most = max(map(abs, self.limits))
+        return 1000 if most >= 20_000 else 500 if most >= 5000 else 1
+
+    @property
+    def typical(self) -> float:
+        """An amount to start with: in the middle of what it can roll, or what the first wax point does."""
+        if not self.high:
+            return (self.sign == "x") + self.wax[0]
+        middle = round((self.low + self.high) / 2 / self.step) * self.step
+        return round(-middle if self.sign == "-" else middle, 2)
+
+    def text(self, amount: float | None = None) -> str:
+        """How the game writes it. An amount below 0 gets a minus."""
+        if not self.has_amount:
+            return self.before + self.after
+        amount = self.typical if amount is None else amount
+        sign = self.sign if self.sign == "x" else "-" if amount < 0 else "+"
+        return f"{self.before[:-1]}{sign}{abs(amount):,g}{self.after}"
+
+    @property
+    def texts(self) -> tuple[str, ...]:
+        """All the ways to write it, apart from other amounts. With enough wax a minus can become a plus."""
+        if self.one_of:
+            return tuple(self.before + one for one in self.one_of)
+        return (self.text(), self.text(self.limits[1])) if self.high and self.limits[0] < 0 < self.limits[1] else (self.text(),)
 
 
 _AMOUNT = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
-def with_step(text: str, steps: int) -> str:
-    """Change the amount in "+13% Convert Amount" by one step up or down."""
+def _amount_in(text: str) -> float | None:
+    """The number in a bonus. Below 0 when there is a minus in front of it."""
     found = _AMOUNT.search(text)
     if not found:
-        return text
+        return None
     amount = float(found[0].replace(",", ""))
-    size = 1000 if amount >= 5000 else 0.01 if text[: found.start()].endswith("x") else 1
-    new = max(size if amount >= size else 0, round(amount + steps * size, 2))
-    return f"{text[: found.start()]}{new:,g}{text[found.end() :]}" if new < 1e6 else text
+    return -amount if text[: found.start()].endswith("-") else amount
+
+
+def changed(text: str, known: Bonus | None, steps: int = 0, typed: str = "") -> str:
+    """The same bonus with another amount: some steps higher or lower, or what you typed. It never gets an amount that isn't
+    possible. Without steps it only makes sure of that. An ability can become another one."""
+    if known and known.one_of:
+        now = get_close_matches(text, known.texts, 1, 0)[0]
+        return known.texts[(known.texts.index(now) + steps) % len(known.texts)]
+    now, new = _amount_in(text), _amount_in(typed)
+    if now is None or typed and new is None or known and not known.has_amount:
+        return text
+    if known is None:  # a new one, or one that was misread. So nobody knows what is possible
+        step = 1000 if abs(now) >= 5000 else 0.01 if "x" in text[: _AMOUNT.search(text).start()][-1:] else 1
+        new = max(0, abs(now) + steps * step if new is None else abs(new))
+        return _AMOUNT.sub(f"{min(new, 999_999):,g}", text, count=1)
+    if new is None:
+        new = now + steps * known.step
+    elif now < 0 and typed[:1] not in "+-":
+        new = -new  # you only typed the number of something with a minus
+    low, high = known.limits
+    return known.text(min(high, max(low, round(new, 2))))
 
 
 def without_amount(text: str) -> str:
@@ -170,6 +225,14 @@ _MUTATION_COLOURS = {
     "Gather": "#D2FF7C", "Convert": "#FFCD43", "Attack": "#F03E3E", "Energy": "#B99655", "Movespeed": "#64C3F7",
     "Ability": "#CDB9F7", "Instant": "#EBFF46", "Critical": "#3CD25A",
 }  # fmt: skip
+
+
+def known_mutation(text: str, level: int) -> Bonus | None:
+    """What is known about a mutation. A bee above level 20 can get a higher amount than the ones in the list, and nobody
+    wrote down how high. So for those there is nothing to keep to."""
+    if level > 20:
+        return None
+    return next((one for one in MUTATIONS if without_amount(one.text()) == without_amount(text)), None)
 
 
 def mutation_colour(mutation: str) -> str:
@@ -206,9 +269,18 @@ class Beequip:
 
     def bonus(self, text: str) -> Bonus | None:
         """Which one of its bonuses "+5% Energy" is. A letter of it can be misread."""
-        known = {without_amount(one): bonus for bonus in self.bonuses for one in bonus.texts}
-        close = get_close_matches(without_amount(text), known, 1, 0.9)
-        return known[close[0]] if close else None
+        return _find_bonus(self.name, without_amount(text))
+
+    def in_order(self, texts: list[str]) -> list[str]:
+        """These bonuses in the order of the list."""
+        order = {bonus: i for i, bonus in enumerate(self.bonuses)}
+        return sorted(texts, key=lambda text: order.get(self.bonus(text), len(order)))
+
+    def complete(self, texts: list[str]) -> list[str]:
+        """These bonuses with amounts that are possible, together with the ones that it always has."""
+        have = {bonus: changed(text, bonus) for text in texts if (bonus := self.bonus(text))}
+        always = {bonus: bonus.texts[0] for bonus in self.bonuses if bonus.always}
+        return self.in_order(list((always | have).values()))
 
 
 def _bonus(text: str, roll=(0, 0), chance=(0, 0), wax=(0, 0), times=0, odds=0.0, caustic=False, one_of=()) -> Bonus:
@@ -227,9 +299,25 @@ def _beequips() -> dict[str, Beequip]:
 BEEQUIPS = _beequips()
 
 
+@lru_cache(maxsize=2000)
+def _find_bonus(beequip: str, text: str) -> Bonus | None:
+    known = {without_amount(one): bonus for bonus in BEEQUIPS[beequip].bonuses for one in bonus.texts}
+    close = get_close_matches(text, known, 1, 0.9)
+    return known[close[0]] if close else None
+
+
 def only_real(values: dict) -> dict:
     """The same bee, but without its beequip when that doesn't exist in the game."""
     return values | {"Beequip": ""} if values.get("Beequip") and values["Beequip"] not in BEEQUIPS else values
+
+
+def as_possible(values: dict) -> dict:
+    """The same bee, but when you filled in its beequip yourself, that has everything that it always has, and no amount that
+    isn't possible. One that the macro read stays like it is in the game."""
+    known, bonuses = BEEQUIPS.get(values.get("Beequip")), values.get("Modifiers")
+    if not known or "Waxes" in values or not isinstance(bonuses, list):
+        return values
+    return values | {"Modifiers": known.complete([str(bonus) for bonus in bonuses])}
 
 
 def without_gaps(values: dict, before: dict) -> dict:

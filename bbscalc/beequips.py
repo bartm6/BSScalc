@@ -13,9 +13,9 @@ from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from . import theme
-from .cards import blend, fill_box
+from .cards import blend, chance_room, draw_chance, fill_box, ink
 from .draw import lines_of, picture, put_picture, write
-from .facts import BEEQUIPS, Beequip, Bonus, between
+from .facts import BEEQUIPS, Beequip, Bonus
 from .grid import Grid, Group, paper
 from .theme import INK
 from .widgets import Panel, Search, wide_of
@@ -40,25 +40,6 @@ TOP = TITLE + GAP + VIEW + GAP + NEEDS + GAP  # where the bonuses start
 FACE = 26
 
 
-def written(bonus: Bonus) -> str:
-    """Like the game does it, with all that it can be: "+15–20% Energy". What only comes from wax starts at one wax point."""
-    return f"{bonus.rolls or bonus.adds} {bonus.what}" if bonus.has_amount else bonus.text()
-
-
-def ink(bonus: Bonus) -> tuple[str, str]:
-    """The colour and the edge. Green helps the bee that wears it, yellow all bees, and red costs something."""
-    if bonus.sign == "-" or bonus.sign == "x" and 0 < bonus.high < 1:
-        return "#FFC4BC", "#6E2C26"
-    return ("#FFEC89", "#6E6335") if bonus.for_all else ("#C5FFCA", "#2D503B")
-
-
-def _at_the_right(bonus: Bonus) -> float:
-    """How much room the chance or the wax needs."""
-    if not bonus.chance[1]:
-        return 24
-    return 0 if bonus.chance[0] == 100 else wide_of(f"{between(*bonus.chance)}%", 15, "bold") + 8
-
-
 class Cards:
     WIDE = 290
 
@@ -68,8 +49,7 @@ class Cards:
         """Where every bonus is, and its text. A long one gets two lines."""
         found, y = [], TOP + 7.0
         for bonus in one.bonuses:
-            room = wide - 2 * EDGE - 31 - _at_the_right(bonus)
-            text = written(bonus)
+            room, text = wide - 2 * EDGE - 31 - chance_room(bonus, 15), bonus.possible
             lines = [text] if wide_of(text, 14, "bold") <= room else lines_of(text, 16, room)
             high = LINE - 3 + 19 * (len(lines) - 1)
             found.append((QRectF(EDGE + 7, y, wide - 2 * EDGE - 14, high), lines))
@@ -147,15 +127,10 @@ class Cards:
 
     @staticmethod
     def _draw_bonus(p: QPainter, bonus: Bonus, row: QRectF, lines: list[str]) -> None:
-        right, y = row.right() - 8, row.center().y()
-        if not bonus.chance[1]:
-            put_picture(p, picture("rewards", "Caustic Wax" if bonus.caustic else "Soft Wax"), QPointF(right - 9, y), 19)
-        elif bonus.chance[0] < 100:
-            write(p, f"{between(*bonus.chance)}%", right, y, 15, "white", "bold", "right", edge="#4A555C", thick=2.4)
-        colour, edge = ink(bonus)
+        y, room, (colour, edge) = row.center().y(), row.width() - 17 - chance_room(bonus, 15), ink(bonus)
+        draw_chance(p, bonus, row.right() - 8, y, 15)
         for i, text in enumerate(lines):
-            down = 19 * (i - (len(lines) - 1) / 2)
-            write(p, text, row.left() + 9, y + down, 16.5, colour, "bold", "left", room=row.width() - 17 - _at_the_right(bonus), edge=edge, thick=2.6)
+            write(p, text, row.left() + 9, y + 19 * (i - (len(lines) - 1) / 2), 16.5, colour, "bold", "left", room=room, edge=edge, thick=2.6)
 
 
 class Beequips(QWidget):

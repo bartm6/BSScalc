@@ -1,7 +1,7 @@
 """The parts that the window is made of. They look like the ones in the game: frames, buttons, tabs, counters and messages."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
@@ -282,17 +282,19 @@ class Tabs(Choices):
 
 
 class Prompt(QWidget):
-    """A block that slides into the window from the right, at 30% of its height. It says that there is a new version."""
+    """A block that slides into the open page from the right, at 30% of the height of the window. It says that there is a new
+    version. It comes from behind the line around the page, and it stays inside of that."""
 
     wanted = Signal()  # you clicked on the button
 
-    WIDE, TITLE, LINE_HIGH, HOW_HIGH = 306, 38, 21, 0.3
+    WIDE, TITLE, LINE_HIGH, HOW_HIGH, ROOM = 306, 38, 21, 0.3, 14
 
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
         self.lines: list[str] = []
         self.part: float | None = None  # how much of the download is there
         self._bad = False
+        self._edge = 0  # where the line at the right side of the page starts
         self.button = Button("Update", "green", "down", parent=self, clicked=lambda: self.wanted.emit())
         self._slide = QPropertyAnimation(self, b"pos", self, duration=420, easingCurve=QEasingCurve.Type.OutCubic)
         self._slide.finished.connect(lambda: self.setVisible(self.open))
@@ -311,11 +313,15 @@ class Prompt(QWidget):
         self.update()
 
     def _place(self, open_: bool) -> QPoint:
-        window = self.parentWidget()
-        return QPoint(window.width() - (self.WIDE if open_ else 0), round(window.height() * self.HOW_HIGH))
+        return QPoint(self._edge - (self.WIDE + self.ROOM if open_ else 0), round(self.parentWidget().height() * self.HOW_HIGH))
 
-    def follow(self) -> None:
+    def moveEvent(self, _) -> None:
+        """What is still behind that line doesn't show."""
+        self.setMask(QRect(0, 0, max(1, self._edge - self.x()), self.height()))
+
+    def follow(self, edge: int) -> None:
         """The window got another size."""
+        self._edge = edge
         self._slide.stop()
         self.move(self._place(self.open))
         self.setVisible(self.open)
@@ -349,8 +355,8 @@ class Prompt(QWidget):
     def paintEvent(self, _) -> None:
         p, whole = QPainter(self), QRectF(self.rect())
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        frame(p, QRectF(0, 0, whole.width() + LINE, whole.height()), theme.MENU)  # without a line at the side of the window
-        p.fillRect(QRectF(LINE, LINE, whole.width() - LINE, self.TITLE - LINE), QColor(theme.BOX))
+        frame(p, whole, theme.MENU)
+        p.fillRect(QRectF(LINE, LINE, whole.width() - 2 * LINE, self.TITLE - LINE), QColor(theme.BOX))
         write(p, "New version", 16, self.TITLE / 2 + 1, 20, theme.INK, side="left")
         if self.part is None:
             icons.paint(p, "cross", self._cross().adjusted(6, 6, -6, -6), theme.INK, 2.6)
