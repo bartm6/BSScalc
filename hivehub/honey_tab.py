@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import math
+import re
 import time
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
+from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
@@ -13,7 +15,7 @@ from . import theme
 from .draw import round_pen, write
 from .widgets import Choices, Counters, Panel, frame, wide_of
 
-PERIODS = (("Last hour", 3600), ("Today", 0), ("7 days", 7 * 86400), ("Everything", 1e12))
+PERIODS = "Last hour", "Today", "7 days", "Everything"
 APART = 600  # with more seconds between two readings you weren't playing
 ABOVE = 0.15  # at least so much of a step is above the highest point
 _NAMES = ("", "K", "M", "B", "T", "Qa", "Qi", "Sx")
@@ -44,13 +46,40 @@ def _steps(high: float, about: int = 7) -> list[float]:
 
 def _moments(start: float, end: float, about: int) -> list[tuple[float, str]]:
     """Round times for the bottom of the graph, with how to write them."""
-    for step in (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 2592000, 7776000, 31536000):
-        if (end - start) / step <= about:
-            break
+    step = next(step for step in (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 86400) if (end - start) / step <= about or step == 86400)
     zone = time.localtime(start).tm_gmtoff
     first = math.ceil((start + zone) / step) * step - zone
-    how = "%H:%M" if step < 43200 else "%d %b"
-    return [(at, time.strftime(how, time.localtime(at)).lstrip("0" if how == "%d %b" else "")) for at in range(int(first), int(end) + 1, step)]
+    return [(at, time.strftime("%H:%M", time.localtime(at))) for at in range(int(first), int(end) + 1, step)]
+
+
+def day(at: float, further: int = 0) -> float:
+    """When that day started, or another one some days further."""
+    return time.mktime((*time.localtime(at)[:2], time.localtime(at)[2] + further, 0, 0, 0, 0, 0, -1))
+
+
+class Span(NamedTuple):
+    """A day or a month at the bottom of the graph."""
+
+    start: float
+    end: float
+    words: str
+
+
+def spans(start: float, end: float, wide: float) -> list[Span]:
+    """All days from `start` to `end`. When there are too many of them for the width of the graph, only one in so many days,
+    and with even more of them the months. The last one always is today."""
+    days = [day(start)]
+    while (after := day(days[-1], 1)) <= end:
+        days.append(after)
+    each = wide / ((end - start) / 86400)
+    every = next((n for n in (1, 2, 3, 7, 14) if n * each >= 60), 0)
+    if every:
+        how = "%a %d %b" if each >= 120 else "%d %b"
+        name = lambda at: re.sub(r"\b0", "", time.strftime(how, time.localtime(at)))
+        return [Span(max(at, start), min(day(at, 1), end), name(at)) for at in days[::-every]][::-1]
+    firsts = [days[0], *(at for at in days[1:] if time.localtime(at).tm_mday == 1), end]
+    every = math.ceil(70 / (each * 30))
+    return [Span(max(a, start), b, time.strftime("%b %Y", time.localtime(a))) for a, b in list(zip(firsts, firsts[1:]))[::-every]][::-1]
 
 
 def runs_of(readings: list[tuple[float, int]]) -> list[list[tuple[float, int]]]:
@@ -79,6 +108,7 @@ def _thin(run: list[tuple[float, int]], every: float) -> list[tuple[float, int]]
 
 class Graph(QWidget):
     TOP, RIGHT, BOTTOM = 26, 34, 44
+    THIN = "#241B2A35"  # the lines behind it
 
     def __init__(self) -> None:
         super().__init__()
@@ -87,20 +117,31 @@ class Graph(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName("Your total honey over time")
         self.points: list[tuple[float, int]] = []  # time and honey
-        self._runs: list[list[tuple[float, int]]] = []
+        self.start, self.end = 0.0, 1.0  # the times at both sides
+        self._in_days = False
+        self._runs: list[list[tuple[float, float]]] = []  # what to draw: the readings, with how they come in and go out
         self._lines: list[list[QPointF]] = []  # the same as places on the graph
         self.steps: list[float] = [0, 1]
         self._names: list[str] = ["0", "1"]
         self._left = 60.0  # the room for those
         self._at: int | None = None  # the reading under the mouse
 
-    def put(self, readings: list[tuple[float, int]]) -> None:
-        self.points, self._runs = readings, runs_of(readings)
-        if readings:
-            self.steps = _steps(max(honey for _, honey in readings))
+    def put(self, readings: list[tuple[float, int]], start: float, end: float, in_days: bool) -> None:
+        """Show these times of all your readings. When you weren't playing at the start or the end, the line goes on there."""
+        end = max(end, start + 1)  # when the first reading is only just there
+        first, last = bisect_left(readings, (start, 0)), bisect_right(readings, (end, math.inf))
+        self.points, self.start, self.end, self._in_days = readings[first:last], start, end, in_days
+        shown: list[tuple[float, float]] = list(self.points)
+        if first:
+            (before, had), (after, have) = readings[first - 1], shown[0] if shown else (end, readings[first - 1][1])
+            shown.insert(0, (start, had + (have - had) * (start - before) / max(1, after - before)))
+        if shown:
+            shown.append((end, shown[-1][1]))
+            self.steps = _steps(max(honey for _, honey in shown))
             self._names = on_side(self.steps)
             self._left = max(wide_of(name, 15) for name in self._names) + 30
-        if self._at is not None and self._at >= len(readings):
+        self._runs = runs_of(shown)
+        if self._at is not None and self._at >= len(self.points):
             self._at = None
         self._lines = []
         self.update()
@@ -111,14 +152,18 @@ class Graph(QWidget):
     def _plot(self) -> QRectF:
         return QRectF(self.rect()).adjusted(self._left, self.TOP, -self.RIGHT, -self.BOTTOM)
 
+    def _x(self, at: float) -> float:
+        plot = self._plot()
+        return plot.left() + (at - self.start) / max(1, self.end - self.start) * plot.width()
+
     def place(self, at: float, honey: float) -> QPointF:
-        plot, start, end = self._plot(), self.points[0][0], self.points[-1][0]
-        return QPointF(plot.left() + (at - start) / max(1, end - start) * plot.width(), plot.bottom() - honey / self.steps[-1] * plot.height())
+        plot = self._plot()
+        return QPointF(self._x(at), plot.bottom() - honey / self.steps[-1] * plot.height())
 
     def mouseMoveEvent(self, event) -> None:
-        if len(self.points) > 1:
-            plot, start, end = self._plot(), self.points[0][0], self.points[-1][0]
-            wanted = start + (event.position().x() - plot.left()) / max(1, plot.width()) * (end - start)
+        if self.points:
+            plot = self._plot()
+            wanted = self.start + (event.position().x() - plot.left()) / max(1, plot.width()) * (self.end - self.start)
             i = min(bisect_left(self.points, (wanted, 0)), len(self.points) - 1)
             self._look(i - 1 if i and wanted - self.points[i - 1][0] < self.points[i][0] - wanted else i)
 
@@ -149,38 +194,60 @@ class Graph(QWidget):
         p.setBrush(QColor(theme.BOX))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 12, 12)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        if len(points) < 2:
-            words = "Nothing yet. Play with Roblox in front, and your honey shows up here." if not points else "The line starts with the next reading."
+        if not self._runs:
             p.setPen(QColor(theme.SOFT))
             p.setFont(theme.font(18))
+            words = "Nothing yet. Play with Roblox in front, and your honey shows up here."
             p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, words)
             return
-        start, end = points[0][0], points[-1][0]
-        self._lines = self._lines or [[self.place(*one) for one in _thin(run, (end - start) / max(1, plot.width()))] for run in self._runs]
+        self._lines = self._lines or [[self.place(*one) for one in _thin(run, (self.end - self.start) / max(1, plot.width()))] for run in self._runs]
         lines = self._lines
         below = QLinearGradient(plot.topLeft(), plot.bottomLeft())
         below.setColorAt(0, QColor("#FFD84A"))
         below.setColorAt(1, QColor("#FFF0BC"))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(below)
-        p.drawPolygon(QPolygonF([QPointF(plot.left(), plot.bottom()), *(spot for line in lines for spot in line), QPointF(plot.right(), plot.bottom())]))
+        corners = QPointF(lines[0][0].x(), plot.bottom()), QPointF(lines[-1][-1].x(), plot.bottom())
+        p.drawPolygon(QPolygonF([corners[0], *(spot for line in lines for spot in line), corners[1]]))
         for step, name in zip(self.steps, self._names):
-            y = round(self.place(start, step).y()) + 0.5
-            p.setPen(QPen(QColor(theme.INK if step == 0 else "#241B2A35"), 2 if step == 0 else 1.5))
+            y = round(self.place(self.start, step).y()) + 0.5
+            p.setPen(QPen(QColor(theme.INK if step == 0 else self.THIN), 2 if step == 0 else 1.5))
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
             write(p, name, self._left - 12, y, 15, theme.SOFT, side="right")
-        for at, words in _moments(start, end, max(2, int(plot.width() // 110))):
-            write(p, words, self.place(at, 0).x(), plot.bottom() + 20, 15, theme.SOFT)
+        self._draw_times(p, plot)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(theme.SOFT), 2, Qt.PenStyle.DotLine, Qt.PenCapStyle.RoundCap))  # when you weren't playing
         for before, after in zip(lines, lines[1:]):
             p.drawLine(before[-1], after[0])
         p.setPen(round_pen(theme.GOLD_DEEP, 3.5))
         for line in lines:
-            p.drawPolyline(QPolygonF(line if len(line) > 1 else line * 2))
-        self._dot(p, self.place(*points[-1]))
+            p.drawPolyline(QPolygonF(line))
+        if points:
+            self._dot(p, self.place(*points[-1]))
         if self._at is not None:
             self._draw_reading(p, plot, self.place(*points[self._at]), points[self._at])
+
+    def _draw_times(self, p: QPainter, plot: QRectF) -> None:
+        """Hours below the place where they are, or a column for every day."""
+        y = plot.bottom() + 20
+        if not self._in_days:
+            for at, words in _moments(self.start, self.end, max(2, int(plot.width() // 110))):
+                write(p, words, self._x(at), y, 15, theme.SOFT)
+            return
+        names = []
+        for one in spans(self.start, self.end, plot.width()):
+            left, half = self._x(one.start), wide_of(one.words, 15) / 2 + 4
+            names.append((min((left + self._x(one.end)) / 2, self.width() - half), half, one.words))
+            if one.start > self.start:
+                p.setPen(QPen(QColor(self.THIN), 1.5))
+                p.drawLine(QPointF(round(left) + 0.5, plot.top()), QPointF(round(left) + 0.5, plot.bottom()))
+        close = lambda a, b: b[0] - a[0] < a[1] + b[1]
+        if len(names) > 1 and close(*names[:2]):  # the first and the last day can be too short for their names
+            del names[0]
+        if len(names) > 1 and close(*names[-2:]):
+            del names[-1]
+        for middle, _, words in names:
+            write(p, words, middle, y, 15, theme.SOFT)
 
     @staticmethod
     def _dot(p: QPainter, where: QPointF) -> None:
@@ -214,7 +281,7 @@ class HoneyTab(QWidget):
         super().__init__()
         self._readings = readings
         self.head = Counters("Total honey")
-        self.periods = Choices([name for name, _ in PERIODS], 16, 34, 116)
+        self.periods = Choices(list(PERIODS), 16, 34, 116)
         self.periods.now = 1
         self.periods.changed.connect(lambda _: self.refresh())
         self.graph = Graph()
@@ -231,8 +298,8 @@ class HoneyTab(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        now, (_, period) = time.time(), PERIODS[self.periods.now]
-        since = now - period if period else time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+        now = time.time()
         if self._readings:
             self.head.put("Total honey", full(self._readings[-1][1]))
-        self.graph.put(self._readings[bisect_left(self._readings, (since, 0)) :])
+        starts = now - 3600, day(now), day(now, -6), self._readings[0][0] if self._readings else now
+        self.graph.put(self._readings, starts[self.periods.now], now, in_days=self.periods.now > 1)

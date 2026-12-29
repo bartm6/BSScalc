@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 INK = "#1B2A35"  # text
 YELLOW, BODY = "#FFE85D", "#FFEA6D"  # the title of a bee panel, and the rest of it
-TABS = "#FFEA6D", "#FFD884", "#DDE79A", "#FFCBA0"  # the tabs Hive, Collectables, Character and Upgrades, and their pages
+TABS = "#FFEA6D", "#FFD884", "#DDE79A", "#B9E2D2", "#FFCBA0"  # the tabs Hive, Collectables, Character, Market and User, and their pages
 ALBUM, MOSS, SLATE = "#D9CD43", "#BECBAE", "#8B9EAB"  # the tabs Stickers, Equipment and Beequips
 EDGE = "#615833"  # the lines around everything
 OLIVE = "#8F8343"  # a tab that isn't open, and behind what you can change of a bee

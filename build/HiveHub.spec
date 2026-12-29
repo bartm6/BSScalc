@@ -1,4 +1,4 @@
-# What goes into BBScalc.exe. PyInstaller reads this, see build.py.
+# What goes into HiveHub.exe. PyInstaller reads this, see build.py.
 import json
 from pathlib import Path
 
@@ -16,9 +16,9 @@ a = Analysis(
     datas=[
         (str(ROOT / "app-version.json"), "."),
         (str(ROOT / "macros" / "*.txt"), "macros"),
-        (str(ROOT / "bbscalc" / "fonts" / "*"), "bbscalc/fonts"),
-        (str(ROOT / "bbscalc" / "pictures"), "bbscalc/pictures"),
-        (str(ROOT / "bbscalc" / "*.json"), "bbscalc"),
+        (str(ROOT / "hivehub" / "fonts" / "*"), "hivehub/fonts"),
+        (str(ROOT / "hivehub" / "pictures"), "hivehub/pictures"),
+        (str(ROOT / "hivehub" / "*.json"), "hivehub"),
         *collect_data_files("rapidocr"),
     ],
     hiddenimports=collect_submodules("rapidocr", on_error="ignore"),
@@ -52,15 +52,15 @@ about = VSVersionInfo(
     ffi=FixedFileInfo(filevers=four, prodvers=four),
     kids=[
         StringFileInfo([StringTable("040904B0", [
-            StringStruct("FileDescription", "BBScalc"),
+            StringStruct("FileDescription", "HiveHub"),
             StringStruct("FileVersion", number),
-            StringStruct("InternalName", "BBScalc"),
-            StringStruct("OriginalFilename", "BBScalc.exe"),
-            StringStruct("ProductName", "BBScalc"),
+            StringStruct("InternalName", "HiveHub"),
+            StringStruct("OriginalFilename", "HiveHub.exe"),
+            StringStruct("ProductName", "HiveHub"),
             StringStruct("ProductVersion", number),
         ])]),
         VarFileInfo([VarStruct("Translation", [1033, 1200])]),
     ],
 )
 
-EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [], name="BBScalc", console=False, upx=False, icon="icon.ico", version=about)
+EXE(PYZ(a.pure), a.scripts, a.binaries, a.datas, [], name="HiveHub", console=False, upx=False, icon="icon.ico", version=about)

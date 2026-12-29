@@ -1,6 +1,10 @@
-"""Reading the honey counter, and keeping the readings."""
-from bbscalc.honey import Diary, number_in, without_misreads
-from bbscalc.honey_tab import _steps, _thin, on_side, runs_of
+"""Reading the honey counter, keeping the readings, and what is next to the graph and below it."""
+import time
+
+import pytest
+
+from hivehub.honey import Diary, number_in, without_misreads
+from hivehub.honey_tab import _steps, _thin, day, on_side, runs_of, spans
 
 
 def test_numbers():
@@ -44,6 +48,35 @@ def test_the_numbers_next_to_the_graph():
         steps = _steps(honey)
         assert steps[0] == 0 and 4 <= len(steps) <= 9 and len(set(on_side(steps))) == len(steps)
         assert steps[-1] - honey > 0.14 * steps[1]  # the line never touches the top
+
+
+@pytest.mark.parametrize("ago, wide, amount, last", [
+    (6, 1200, 7, "Tue 29 Dec"), (6, 700, 7, "29 Dec"), (2, 1200, 3, "Tue 29 Dec"), (0, 1200, 1, "Tue 29 Dec"), (14, 1200, 15, "29 Dec"),
+    (29, 1200, 15, "29 Dec"), (100, 1200, 15, "29 Dec"), (200, 1200, 15, "29 Dec"), (500, 1200, 17, "Dec 2026"), (3000, 1200, 17, "Dec 2026"),
+])  # fmt: skip
+def test_the_days_below_the_graph(ago, wide, amount, last):
+    """In days, and never in hours. When there are too many of them it's one in a few days, and later the months."""
+    now = time.mktime((2026, 12, 29, 15, 14, 0, 0, 0, -1))
+    start = day(now, -ago) + 3 * 3600
+    found = spans(start, now, wide)
+    assert len(found) == amount and found[-1].words == last and found[-1].end == now
+    assert len({one.words for one in found}) == amount and found[0].start >= start
+    for one in found:
+        starts = time.localtime(one.start)
+        assert one.start == start or starts[3:6] == (0, 0, 0)
+        assert f"{starts.tm_mday} {time.strftime('%b', starts)}" in one.words or time.strftime("%b %Y", starts) == one.words
+        assert one.start < one.end <= day(one.start, 1) or "20" in one.words
+    each = [(b.start - a.start) / (now - start) * wide for a, b in zip(found, found[1:])]
+    assert all(room > 58 for room in each[1:]), "there is room for all those names"
+
+
+def test_the_clock_changes():
+    """In the night that the clock goes back or forward, a day still starts at midnight."""
+    for month, date in ((3, 27), (10, 23)):
+        noon = time.mktime((2026, month, date, 12, 0, 0, 0, 0, -1))
+        for further in range(-3, 5):
+            starts = time.localtime(day(noon, further))
+            assert starts[3:6] == (0, 0, 0) and time.localtime(day(noon, further) - 1)[2] != starts[2]
 
 
 def test_when_you_were_not_playing():

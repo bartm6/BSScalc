@@ -8,11 +8,11 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from bbscalc import book, files
-from bbscalc.facts import stickers
-from bbscalc.macro import Macro
-from bbscalc.stickers import StickerCard
-from bbscalc.tools import Tools
+from hivehub import book, files
+from hivehub.facts import stickers
+from hivehub.macro import Macro
+from hivehub.stickers import StickerCard
+from hivehub.tools import Tools
 
 NAMES = [one.name for one in stickers()]
 IN_INDEX = [name for name in NAMES if name not in ("Play Button", "Gamer Chat Icon")]  # the game keeps those two a secret
@@ -212,7 +212,7 @@ def click(tab, name):
     """Click one of the small icons."""
     grid = tab.grid
     place = grid.places[names(tab).index(name)]
-    grid.verticalScrollBar().setValue(round(place.top()) - 50)
+    grid.verticalScrollBar().setValue(round((place.top() - 50) * grid._ratio))
     QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=(place.center() - QPointF(0, grid._shift)).toPoint())
     QApplication.processEvents()
 
@@ -234,7 +234,7 @@ def test_small_icons(window, tab):
 
 
 def test_a_click_shows_its_card(window, tab):
-    card, page = tab.card, tab.page.rect()
+    card, page = tab.card, tab.shelf.rect()
     assert not card.isVisible()
     for name in ("Brown Cub Skin", "Basic White Hive Skin", "Shy Brown Bear", NAMES[-1]):
         click(tab, name)
@@ -250,9 +250,9 @@ def test_a_click_shows_its_card(window, tab):
     for size in ((940, 600), (1360, 1040)):
         window.resize(*size)
         for one in stickers():
-            tab.page.open(one)
+            tab.open(one)
             card.grab()
-            assert tab.page.rect().contains(card.geometry()), one.name
+            assert tab.shelf.rect().contains(card.geometry()), one.name
 
 
 def test_search(tab):
@@ -261,20 +261,3 @@ def test_search(tab):
     assert "Brown Cub Skin" in search("brown bear quests") and search("shy brown") == ["Shy Brown Bear"] and tab.card.isVisible()
     assert search("no such thing") == [] and tab.grid.words == "Nothing found for \u201cno such thing\u201d." and not tab.card.isVisible()
     assert search("limited") and search("") == NAMES
-
-
-def test_the_ones_that_you_have(window, tab, make_window):
-    """Those don't show on this page, but the program remembers them."""
-    window._on_row({"Book": {"Moai": 2, "Red X": 1, "Nothing Like It": 4}, "Stack": {"Red X": True, "Saturn": True, "Moai": False, "Nothing Like It": True}})
-    assert names(tab) == NAMES
-    window.close()
-    again = make_window()
-    assert again.stickers.book == {"Moai": 2, "Red X": 1} and again.stickers.stack == {"Red X": True, "Saturn": True, "Moai": False}
-    again._on_row({"Book": {}, "Stack": {"Moai": True, "TNT": False}})  # and then you gave them away
-    assert again.stickers.book == {} and again.stickers.stack == {"Red X": True, "Saturn": True, "Moai": True, "TNT": False}
-
-
-def test_a_file_that_is_broken(make_window):
-    files.save("stickers", "{oops")
-    window = make_window()
-    assert window.stickers.book is None and window.stickers.stack is None

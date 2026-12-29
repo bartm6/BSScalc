@@ -1,7 +1,9 @@
 """The parts that the window is made of. They look like the ones in the game: frames, buttons, tabs, counters and messages."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
+import time
+
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QScrollBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
@@ -21,28 +23,55 @@ def frame(p: QPainter, box: QRectF, fill: str, edge: str = theme.EDGE) -> None:
     p.fillRect(box.adjusted(LINE, LINE, -LINE, -LINE), QColor(fill))
 
 
-class Glide(QPropertyAnimation):
-    """Makes a scroll bar go smoothly to a place, instead of in steps."""
+class Glide(QObject):
+    """Makes a scroll bar go smoothly to a place, instead of in steps. It moves once for every picture that the screen shows,
+    so on a fast screen it's also smoother."""
 
-    NOTCH = 110  # so far it goes for one notch of the mouse wheel
+    NOTCH, SECONDS = 130, 0.16  # so far it goes for one notch of the mouse wheel, and how long that takes
 
     def __init__(self, bar: QScrollBar) -> None:
-        super().__init__(bar, b"value", bar, duration=190, easingCurve=QEasingCurve.Type.OutCubic)
-        self._bar = bar
+        super().__init__(bar)
+        self.fine = 1.0  # how many steps of the bar are one pixel
+        self._bar, self._from, self._to, self._since = bar, 0.0, 0.0, 0.0
+        self._timer = QTimer(self, timerType=Qt.TimerType.PreciseTimer)
+        self._timer.timeout.connect(self._step)
         bar.sliderPressed.connect(self.stop)
+        bar.installEventFilter(self)
+
+    @property
+    def moving(self) -> bool:
+        return self._timer.isActive()
+
+    def stop(self) -> None:
+        self._timer.stop()
+
+    def eventFilter(self, _, event) -> bool:
+        """The mouse wheel also works on the bar itself."""
+        if event.type() == QEvent.Type.Wheel:
+            self.turn(event)
+            return True
+        return False
 
     def turn(self, event) -> None:
         """The mouse wheel turned."""
-        moved, bar = event.pixelDelta().y(), self._bar
-        value = self.endValue() if self.state() == self.State.Running else bar.value()
-        self.stop()
+        moved = event.pixelDelta().y()
         event.accept()
         if moved:  # a touchpad already goes smoothly
-            bar.setValue(bar.value() - moved)
+            self.stop()
+            self._bar.setValue(self._bar.value() - round(moved * self.fine))
             return
-        self.setStartValue(bar.value())
-        self.setEndValue(round(min(bar.maximum(), max(0, value - event.angleDelta().y() / 120 * self.NOTCH))))
-        self.start()
+        goal = (self._to if self.moving else self._bar.value()) - event.angleDelta().y() / 120 * self.NOTCH * self.fine
+        one_picture = 1 / max(30.0, self._bar.screen().refreshRate())
+        self._from, self._to = self._bar.value(), min(self._bar.maximum(), max(0, goal))
+        self._since = time.perf_counter() - one_picture  # so that it starts right away
+        self._timer.start(max(1, int(1000 * one_picture)))
+        self._step()
+
+    def _step(self) -> None:
+        part = min(1.0, (time.perf_counter() - self._since) / self.SECONDS)
+        self._bar.setValue(round(self._from + (self._to - self._from) * (1 - (1 - part) ** 3)))
+        if part == 1:
+            self.stop()
 
 
 class Panel(QWidget):
@@ -520,6 +549,15 @@ class Section(QWidget):
         box.addWidget(self.pages, 1)
         self.tabs.changed.connect(self._show)
         self._show(0)
+
+    def lay_out(self, size: QSize) -> list[QWidget]:
+        """Give all pages their places, also when nobody has opened them yet. Gives those pages."""
+        pages = [self.pages.widget(i) for i in range(self.pages.count())]
+        for one in (self, *pages):
+            if not one.isVisible():
+                one.resize(size if one is self else self.pages.size())
+                one.grab(QRect(0, 0, 1, 1))  # that is how Qt does it for something that doesn't show
+        return pages
 
     def _show(self, number: int) -> None:
         self.pages.setCurrentIndex(number)

@@ -11,14 +11,12 @@ from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from .cards import fill_box
-from .draw import PICTURES, lines_of, paper, picture, put_picture, write
+from .draw import PICTURES, lines_of, picture, put_picture, put_sharp, write
 from .facts import HiveCombo, hive_combos
-from .grid import Grid, Group, around
+from .grid import Grid, Group, Page
 from .theme import INK, SOFT
-from .widgets import Panel, Search
 
 BACK, CARD, NAME, BOX = "#C4C8CB", "#E2E4E5", "#F8F8F9", "#BCC4C9"  # behind the cards, a card, and the parts of that
 BEE, ON_ICON = 28, 64  # how high one bee is on a card, and in the files with the icons
@@ -44,7 +42,6 @@ def _fits(combo: HiveCombo, words: list[str]) -> bool:
 # ---------------------------------------------------------- the parts of a card
 
 
-@lru_cache(maxsize=300)
 def _icon(combo: HiveCombo, ratio: float) -> QPixmap | None:
     icon = QPixmap(str(PICTURES / "combos" / f"{file_name(combo.name)}.png"))
     if icon.isNull():
@@ -55,18 +52,14 @@ def _icon(combo: HiveCombo, ratio: float) -> QPixmap | None:
     return icon
 
 
-@lru_cache(maxsize=100)
-def _reward(name: str, amount: int, ratio: float) -> QPixmap:
+def _draw_reward(p: QPainter, spot: QRectF, combo: HiveCombo) -> None:
     """What you get for discovering it. As long as there is no icon of it, that is its name."""
-    drawn, p = paper(REWARD, REWARD, ratio)
-    icon = picture("rewards", file_name(name))
+    middle, icon = spot.center(), picture("rewards", file_name(combo.reward))
     if icon:
-        put_picture(p, icon, QPointF(REWARD / 2, REWARD / 2 - 1), min(28, 28 * icon.width() / icon.height()))
+        put_picture(p, icon, middle - QPointF(0, 1), min(28, 28 * icon.width() / icon.height()))
     else:
-        write(p, name, REWARD / 2, 12, 11, SOFT, "bold", room=REWARD)
-    write(p, f"x{amount}", REWARD - 1, REWARD - 6, 11, "white", "bold", side="right", edge=INK, thick=2.2)
-    p.end()
-    return drawn
+        write(p, combo.reward, middle.x(), spot.top() + 12, 11, SOFT, "bold", room=REWARD)
+    write(p, f"x{combo.amount}", spot.right() - 1, spot.bottom() - 6, 11, "white", "bold", side="right", edge=INK, thick=2.2)
 
 
 class Bonus(NamedTuple):
@@ -103,61 +96,45 @@ class Cards:
             y += each + 3
         return size, boxes
 
+    @staticmethod
+    def height(_, __) -> float:
+        return HIGH
+
+    @staticmethod
+    def size(_, wide: float) -> tuple[float, float]:
+        return wide, HIGH
+
     @classmethod
-    def _lay(cls, combo: HiveCombo, wide: float) -> tuple[QRectF, QPointF, float, list[Bonus]]:
+    def _lay(cls, combo: HiveCombo, wide: float, high: float) -> tuple[QRectF, QPointF, float, list[Bonus]]:
         """Where the bar with its name is, and the corner of the bonuses with the size of their letters."""
         name = QRectF(BEES, EDGE, wide - BEES - EDGE, BAR)
         corner = QPointF(BEES, name.bottom() + 5)
-        return name, corner, *cls._bonuses(combo.does, name.width(), cls.height(combo, wide) - EDGE - corner.y())
-
-    @staticmethod
-    def height(combo: HiveCombo, wide: float) -> float:
-        icon = _icon(combo, 1.0)
-        return max(HIGH, icon.height() + 6 if icon else 0)
-
-    @staticmethod
-    def boxes(p: QPainter, _, place: QRectF, __) -> None:
-        fill_box(p, place, CARD, 8)
+        return name, corner, *cls._bonuses(combo.does, name.width(), high - EDGE - corner.y())
 
     @classmethod
-    def parts(cls, combo: HiveCombo, wide: float, ratio: float) -> list[tuple[QPointF, QPixmap]]:
-        high = cls.height(combo, wide)
-        name, corner, size, bonuses = cls._lay(combo, wide)
-        drawn, p = paper(name.width(), high, ratio)
-        p.translate(-name.left(), 0)
+    def draw(cls, p: QPainter, combo: HiveCombo, wide: float, high: float, _) -> None:
+        name, corner, size, bonuses = cls._lay(combo, wide, high)
+        fill_box(p, QRectF(0, 0, wide, high), CARD, 8)
         fill_box(p, name, NAME, 5)
         write(p, f'"{combo.name}"', name.left() + 9, name.center().y(), 17.5, INK, side="left", room=name.width() - 16 - REWARD)
+        _draw_reward(p, QRectF(name.right() - REWARD - 3, name.center().y() + 1 - REWARD / 2, REWARD, REWARD), combo)
         for box, lines in bonuses:
             fill_box(p, box.translated(corner), BOX, 5)
             middle = box.center() + corner
             for i, text in enumerate(lines):
                 y = middle.y() + (i - (len(lines) - 1) / 2) * size * 1.24
                 write(p, text, middle.x(), y, size, "#FFEC89", "bold", room=box.width() - 10, edge="#7E7445", thick=2.4)
-        p.end()
-        reward = around(QPointF(name.right() - REWARD / 2 - 3, name.center().y() + 1), _reward(combo.reward, combo.amount, ratio))
-        parts, icon = [(name.topLeft() - QPointF(0, EDGE), drawn), reward], _icon(combo, ratio)
-        return [*parts, around(QPointF(BEES / 2, high / 2), icon)] if icon else parts
+        icon = _icon(combo, p.device().devicePixelRatioF())
+        if icon:
+            put_sharp(p, icon, QPointF(BEES / 2, high / 2))
 
 
 # ---------------------------------------------------------- the page
 
 
-class Combos(QWidget):
+class Combos(Page):
     def __init__(self) -> None:
-        super().__init__()
-        self.search = Search("Search a combo or a bee")
-        self.search.changed.connect(self._refresh)
-        self.grid = Grid(Cards, BACK)
-        self.panel = Panel(self.grid, 14, BACK)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.addWidget(self.panel)
+        super().__init__("Search a combo or a bee", Grid(Cards, BACK), BACK)
 
-    def show_cards(self) -> None:
-        """The first time that you look at them."""
-        if not self.grid.items:
-            self._refresh()
-
-    def _refresh(self, _=None) -> None:
-        words = self.search.entry.text().lower().split()
-        self.grid.put([Group([combo for combo in in_order() if _fits(combo, words)])], f"Nothing found for \u201c{' '.join(words)}\u201d.")
+    def groups(self, words: list[str]) -> list[Group]:
+        return [Group([combo for combo in in_order() if _fits(combo, words)])]

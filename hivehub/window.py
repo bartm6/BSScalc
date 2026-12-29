@@ -1,4 +1,4 @@
-"""The window: the tabs Hive, Collectables, Character and Upgrades, with Collect data and the messages above them."""
+"""The window: the tabs Hive, Collectables, Character, Market and User, with Collect data and the messages above them."""
 from __future__ import annotations
 
 import json
@@ -25,10 +25,11 @@ from .runner import Runner
 from .side import Side
 from .stickers import Stickers
 from .tools import Tools
+from .user import YourBeequips, YourStickers
 from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Section, Tabs, wide_of
 
 log = logging.getLogger(__name__)
-HIVE, COLLECTABLES, CHARACTER, UPGRADES = range(4)
+HIVE, COLLECTABLES, CHARACTER, MARKET, USER = range(5)
 EDGE, GAP, ABOVE = 14, 12, 120  # the room around everything, between two parts, and what is above the hive
 WAIT = 1.0  # seconds between the overlay that goes to the side and the start of the macro
 
@@ -130,7 +131,7 @@ class Window(QWidget):
         self._new = False  # whether the next bee is the first one of a new hive
         self._emptied: tuple[dict, set] | None = None  # the bees that you took out with Reset, to put them back
         version, made = files.version()
-        self._updates = update.Updates(version, tell)
+        self.updates = update.Updates(version, tell)
 
         self.notice = Notice()
         self.go = Button("Collect data", "green", "play", clicked=self._go)
@@ -153,10 +154,16 @@ class Window(QWidget):
             ("Honey", self.honey, self.honey.head),
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
+        self.your_beequips, self.your_stickers = YourBeequips(), YourStickers()
+        self.user = Section(
+            ("Beequips", self.your_beequips, self.your_beequips.search),
+            ("Stickers", self.your_stickers, self.your_stickers.search),
+        )
+        board, market = _Board(self.hive, self.side, self.undo, self.reset), Empty("The place to trade with other players comes here.")
         self.pages = QStackedWidget()
-        for page in (_Board(self.hive, self.side, self.undo, self.reset), self.collectables, self.character, Empty("The upgrades that give you the most honey come here.")):
+        for page in (board, self.collectables, self.character, market, self.user):
             self.pages.addWidget(page)
-        self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], list(theme.TABS), 23, 48, behind=theme.YELLOW)
+        self.tabs = Tabs(["Hive", "Collectables", "Character", "Market", "User"], list(theme.TABS), 23, 48, behind=theme.YELLOW)
 
         self._soon = QTimer(self, interval=round(WAIT * 1000), singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._soon.timeout.connect(self._start)
@@ -165,6 +172,8 @@ class Window(QWidget):
         self._keys.timeout.connect(lambda: self._game.stop_key_pressed() and self._stop())
         self._saver = QTimer(self, interval=600, singleShot=True)
         self._saver.timeout.connect(self._save_hive)
+        self._ahead = QTimer(self, interval=300, singleShot=True)
+        self._ahead.timeout.connect(self._prepare)
         self.hive.changed.connect(self._on_hive)
         self.tabs.changed.connect(self._show_tab)
 
@@ -193,11 +202,11 @@ class Window(QWidget):
         self.setMinimumSize(940, 600)
         self._size_for_the_screen()
         self._load_hive()
-        self.stickers.load(files.saved("stickers"))
+        self.your_stickers.load(files.saved("stickers"))
         self._show_tab(HIVE)
         self._runner.warm_up()
         self._watch.start()
-        self._updates.start()
+        self.updates.start()
 
     def _size_for_the_screen(self) -> None:
         """As big as the hive and the cards want to be, when the screen has room for that."""
@@ -213,6 +222,7 @@ class Window(QWidget):
         self._corner.move(page.width() - self._corner.width() - EDGE + 2, page.height() - self._corner.height())
         self._corner.raise_()
         self.prompt.follow(page.width() - EDGE - LINE)
+        self._ahead.start()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -221,7 +231,7 @@ class Window(QWidget):
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            self._updates.look_now()
+            self.updates.look_now()
 
     # ---------------------------------------------------------- the tabs
 
@@ -232,9 +242,12 @@ class Window(QWidget):
         self._show_buttons()
         if number == CHARACTER:
             self.honey.refresh()
-        elif number == COLLECTABLES:
-            for one in (self.combos, self.stickers, self.beequips):
-                one.show_cards()
+
+    def _prepare(self) -> None:
+        """Draws the first cards of the tabs that you haven't opened, so that they are there right away when you do."""
+        if not self._playing:
+            for page in (*self.collectables.lay_out(self.pages.size()), *self.user.lay_out(self.pages.size())):
+                page.prepare()
 
     def _show_buttons(self) -> None:
         """In the corner of the hive is Reset, and after that Undo."""
@@ -324,8 +337,8 @@ class Window(QWidget):
                 self.side.open(None)
                 self.hive.fill({})
             self.hive.put(values)
-        elif self.stickers.put(values):
-            self._save("stickers", self.stickers.saved())
+        elif self.your_stickers.put(values):
+            self._save("stickers", self.your_stickers.saved())
         elif isinstance(values.get("Honey"), int) and self._diary.add(values["Honey"]):
             self._on_honey()
 
@@ -358,7 +371,9 @@ class Window(QWidget):
         if self.hive.cells:
             self._emptied = None
         self._show_buttons()
+        self.your_beequips.put(self.hive.cells)
         self._saver.start()
+        self._ahead.start()
 
     def _reset(self) -> None:
         cells = self.hive.cells, self.hive.locked
@@ -405,10 +420,10 @@ class Window(QWidget):
     def _update(self) -> None:
         self.go.setEnabled(False)  # the program starts again in a moment
         self._on_updating(0)
-        self._updates.install()
+        self.updates.install()
 
     def _on_updating(self, part: float) -> None:
-        self.prompt.say(f"Getting version {self._updates.found['version']}\u2026", part=part)
+        self.prompt.say(f"Getting version {self.updates.found['version']}\u2026", part=part)
 
     def _on_updated(self) -> None:
         """The new version is in place, so make room for it."""
@@ -423,14 +438,14 @@ class Window(QWidget):
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and self.tabs.now == HIVE:
             self.side.close_one()
-        elif event.key() == Qt.Key.Key_Escape and self.tabs.now == COLLECTABLES:
-            self.stickers.page.open(None)
+        elif event.key() == Qt.Key.Key_Escape and self.tabs.now in (COLLECTABLES, USER):
+            (self.stickers if self.tabs.now == COLLECTABLES else self.your_stickers).open(None)
 
     def closeEvent(self, event) -> None:
         self._keys.stop()
         self._soon.stop()
         self._watch.stop()
-        self._updates.stop()
+        self.updates.stop()
         self._runner.stop()
         self._runner.wait_until_done(8)
         self.overlay.end()

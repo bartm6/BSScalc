@@ -1,12 +1,13 @@
-# BBScalc
+# HiveHub
 
 Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee,
 with its bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities.
 You can also fill in a hive yourself: click a slot, or the tab Edit on the card of a bee. Collectables has all
-hive combos, stickers and beequips of the game, and Character > Honey shows your total honey over time.
+hive combos, stickers and beequips of the game, and User has your own beequips and stickers. Character > Honey
+shows your total honey over time.
 
-[Download the newest version](https://github.com/bartm6/BSScalc/releases/latest/download/BBScalc.zip),
-open the zip and start BBScalc.exe. After that it finds new versions by itself.
+[Download the newest version](https://github.com/bartm6/HiveHub/releases/latest/download/HiveHub.zip),
+open the zip and start HiveHub.exe. After that it finds new versions by itself.
 
 
 ## Commands
@@ -19,69 +20,74 @@ Use these in a terminal in this folder. They need Git and Node.js, and nothing e
 | `npm run return` | Lists the versions you can go back to |
 | `npm run return 0.05` | Puts version 0.05 back in this folder. `last` and `previous` work too |
 | `npm run check` | Looks for mistakes, without publishing anything |
-| `npm run dev` | Starts BBScalc from these files. Needs Python 3.13 from python.org |
-| `npm run build` | Makes dist/BBScalc.exe. Needs Python 3.13 from python.org |
+| `npm run dev` | Starts HiveHub from these files. Needs Python 3.13 from python.org |
+| `npm run build` | Makes dist/HiveHub.exe. Needs Python 3.13 from python.org |
 
 **The first time** you only need `npm run deploy`. It connects the folder to this repository by itself.
 
 **What deploy does:** it counts the version up (0.01, 0.02 ... 0.99, 0.100), saves the files on GitHub, and
-then GitHub checks the code, makes BBScalc.exe and tries it. Only when all of that works, the version is
+then GitHub checks the code, makes HiveHub.exe and tries it. Only when all of that works, the version is
 published and gets its tag. When it doesn't, nobody gets it. Fix it and run `npm run deploy` again.
 
 **Going back:** `npm run return 0.05` only changes this folder, so you can try it first. `npm run deploy`
 then publishes it as a new version. Changes that you didn't save are put aside with `git stash`.
 
-The branch [activity-log](https://github.com/bartm6/BSScalc/tree/activity-log/log) says what happened and when.
+The branch [activity-log](https://github.com/bartm6/HiveHub/tree/activity-log/log) says what happened and when.
 
 
 ## Updates
 
-BBScalc looks at the releases page when it starts, every 5 minutes after that, and when you come back to its window.
+HiveHub looks at the releases page when it starts, every 5 minutes after that, and when you come back to its window.
 When there is a newer version, a block slides in from the right to download and start it. That only works while this
 repository is public.
 The version and its date are in app-version.json. Only `npm run deploy` changes that file.
+
+Before version 0.10 the program was called BBScalc. Those versions look for BBScalc.exe, so that is on the releases page
+too. It's the same program. It takes your hive, stickers and honey along, and becomes HiveHub.exe when you close it.
 
 
 ## What is where
 
 | File | What it is |
 | --- | --- |
-| bbscalc/window.py | The window: the tabs, the messages and Collect data |
-| bbscalc/theme.py | The colours and fonts, measured on the menus of the game |
-| bbscalc/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
-| bbscalc/hive.py | Draws the hive and its combos |
-| bbscalc/side.py | What is next to the hive: a card, or a list to choose from |
-| bbscalc/cards.py | The card of a bee, with its bond and abilities, and of the beequip that it wears |
-| bbscalc/pickers.py | The lists of bees, mutations and beequips |
-| bbscalc/combos.py | Collectables > Hive combos: how a card of a combo looks |
-| bbscalc/stickers.py | Collectables > Stickers: the small icons, and the card of the one that you clicked |
-| bbscalc/beequips.py | Collectables > Beequips: how a card of a beequip looks |
-| bbscalc/grid.py | Cards in straight rows with fast scrolling. Groups can have a bar above them |
-| bbscalc/bees.json | All bees: the hive bonus of a gifted one, and their abilities |
-| bbscalc/combos.json | All hive combos: name, bees and where those are, mutation, what they do and the reward |
-| bbscalc/beequips.json | All beequips: level, color, limit, who can wear it, and everything that it can roll |
-| bbscalc/stickers.json | All stickers in the order of the Index: what they give and where they're from |
-| bbscalc/pictures/stickers/ | The pictures of the stickers. The macro also recognises them with these |
-| bbscalc/pictures/combos/ | The icons of the hive combos |
-| bbscalc/pictures/rewards/ | The icons of the rewards |
-| bbscalc/honey_tab.py | Character > Honey |
-| bbscalc/honey.py | Reads your honey and keeps the readings |
-| bbscalc/overlay.py | What you see on top of the game while the macro runs |
-| bbscalc/facts.py | What the program knows about bees, mutations, beequips, hive combos and stickers |
-| bbscalc/runner.py | Plays the macro in the background |
-| bbscalc/macro.py | Checks the macro and runs it |
-| bbscalc/tools.py | Every word a macro can use |
-| bbscalc/reader.py | Reads text, faces and waxes from the screen |
-| bbscalc/comb.py | Finds the hive on the screen, and which slots are unlocked |
-| bbscalc/book.py | Recognises the stickers in the Sticker Book and in the Index |
-| bbscalc/game.py | The Roblox window, keys and mouse |
-| bbscalc/update.py | Finds and installs a newer version |
+| hivehub/window.py | The window: the tabs, the messages and Collect data |
+| hivehub/theme.py | The colours and fonts, measured on the menus of the game |
+| hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
+| hivehub/hive.py | Draws the hive and its combos |
+| hivehub/side.py | What is next to the hive: a card, or a list to choose from |
+| hivehub/cards.py | The card of a bee, with its bond and abilities, and of the beequip that it wears |
+| hivehub/pickers.py | The lists of bees, mutations and beequips |
+| hivehub/combos.py | Collectables > Hive combos: how a card of a combo looks |
+| hivehub/stickers.py | Collectables > Stickers: the small icons, and the card of the one that you clicked |
+| hivehub/beequips.py | Collectables > Beequips: how a card of a beequip looks |
+| hivehub/user.py | User: your own beequips and stickers |
+| hivehub/grid.py | Cards in straight rows with fast scrolling, and a page for them with a field to search in |
+| hivehub/draw.py | Draws text and pictures like the game does |
+| hivehub/bees.json | All bees: the hive bonus of a gifted one, and their abilities |
+| hivehub/combos.json | All hive combos: name, bees and where those are, mutation, what they do and the reward |
+| hivehub/beequips.json | All beequips: level, color, limit, who can wear it, and everything that it can roll |
+| hivehub/stickers.json | All stickers in the order of the Index: what they give and where they're from |
+| hivehub/pictures/stickers/ | The pictures of the stickers. The macro also recognises them with these |
+| hivehub/pictures/combos/ | The icons of the hive combos |
+| hivehub/pictures/rewards/ | The icons of the rewards |
+| hivehub/honey_tab.py | Character > Honey |
+| hivehub/honey.py | Reads your honey and keeps the readings |
+| hivehub/overlay.py | What you see on top of the game while the macro runs |
+| hivehub/facts.py | What the program knows about bees, mutations, beequips, hive combos and stickers |
+| hivehub/runner.py | Plays the macro in the background |
+| hivehub/macro.py | Checks the macro and runs it |
+| hivehub/tools.py | Every word a macro can use |
+| hivehub/reader.py | Reads text, faces and waxes from the screen |
+| hivehub/comb.py | Finds the hive on the screen, and which slots are unlocked |
+| hivehub/book.py | Recognises the stickers in the Sticker Book and in the Index |
+| hivehub/game.py | The Roblox window, keys and mouse |
+| hivehub/update.py | Finds and installs a newer version |
 | macros/ | The macro |
-| build/ | Makes BBScalc.exe |
+| build/ | Makes HiveHub.exe |
 | scripts/release/ | The commands deploy and return, and the activity log |
 | tests/ | What gets checked before a version is published |
 
-What it remembers is in `%LOCALAPPDATA%\BBScalc`: your hive, your stickers, your honey and log.txt. None of that is in this
+What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, your stickers, your honey and log.txt. None of that is in this
 repository. Pictures of the game are only in the memory, and gone as soon as they were read.
 
 
@@ -165,5 +171,5 @@ folder, the macro knows it too. These facts come from the
 mouse and look at the Roblox window, and nothing else. It can't save pictures.
 
 It goes over the hive once. Pointing at a bee shows its name, level, star, mutation, beequip and combo, and a click on it
-shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. Which stickers you
-have isn't shown anywhere yet, only remembered.
+shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. The beequips that
+your bees wear and the stickers that you have are in the tab User.

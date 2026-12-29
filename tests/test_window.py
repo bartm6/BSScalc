@@ -8,8 +8,8 @@ from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from bbscalc import files, overlay, theme, update
-from bbscalc.facts import BEEQUIPS, BEES
+from hivehub import files, honey_tab, overlay, theme, update
+from hivehub.facts import BEEQUIPS, BEES
 
 LEFT = Qt.MouseButton.LeftButton
 PUPPY = {
@@ -42,18 +42,18 @@ def click(card, name):
 def test_the_first_time(window):
     names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
     assert names == {"Collect data", "Reset"}
-    assert window.windowTitle() == "BBScalc" and not window.reset.isEnabled() and not window.notice.isVisible()
+    assert window.windowTitle() == "HiveHub" and not window.reset.isEnabled() and not window.notice.isVisible()
 
 
 def test_the_tabs(window):
-    assert window.tabs.names == ["Hive", "Collectables", "Character", "Upgrades"]
+    assert window.tabs.names == ["Hive", "Collectables", "Character", "Market", "User"]
     assert window.collectables.tabs.names == ["Hive combos", "Stickers", "Beequips"]
-    assert window.character.tabs.names == ["Equipment", "Honey"]
-    for number in range(4):
+    assert window.character.tabs.names == ["Equipment", "Honey"] and window.user.tabs.names == ["Beequips", "Stickers"]
+    for number in range(5):
         window.tabs.go(number)
         window.grab()
         assert window.pages.currentIndex() == number and window.reset.isVisible() == (number == 0)
-    for number, section in ((1, window.collectables), (2, window.character)):
+    for number, section in ((1, window.collectables), (2, window.character), (4, window.user)):
         window.tabs.go(number)
         for part in range(len(section.tabs.names)):
             section.tabs.go(part)
@@ -64,9 +64,9 @@ def test_the_tabs(window):
 
 def test_a_page_has_the_colour_of_its_tab(window):
     """Like in a binder: every tab has its own colour, and there is no line between the open one and its page."""
-    for number, tabs in ((0, None), (1, window.collectables.tabs), (2, window.character.tabs), (3, None)):
+    for number, tabs in ((0, None), (1, window.collectables.tabs), (2, window.character.tabs), (3, None), (4, window.user.tabs)):
         window.tabs.go(number)
-        assert len(set(window.tabs.colours)) == 4
+        assert len(set(window.tabs.colours)) == 5
         for part in range(len(tabs.names) if tabs else 1):
             if tabs:
                 tabs.go(part)
@@ -195,6 +195,23 @@ def test_the_corner_of_the_hive(window):
     assert side.bee.geometry().bottom() < side.beequip.y() and side.rect().adjusted(0, 0, 1, 1).contains(side.beequip.geometry())
 
 
+def test_a_panel_never_gets_too_high(window):
+    """Below it is at least as much room as above it, also for a bee with a lot of abilities."""
+    window._on_row(PUPPY | {"Bee": "Digital"})
+    side, room = window.side, window.reset.y()  # the board has the same room around everything
+    for wide, high in ((940, 600), (1360, 1040), (1360, 800), (2500, 1400)):
+        window.resize(wide, high)
+        QApplication.processEvents()
+        for show in ("bee", "beequip", "bee picker"):
+            side.open((1, 8))
+            side._with_beequip, side._choosing = show == "beequip", "bee" if show == "bee picker" else ""
+            side.refresh()
+            for card in (side.bee, side.beequip, side.pickers["bee"]):
+                above, below = card.y() + room, side.height() - card.geometry().bottom() - 1 + room
+                assert not card.isVisible() or below >= above, (show, wide, high)
+                assert show != "bee" or card is not side.bee or high > 1100 or below == above, (wide, high)
+
+
 def test_reset_and_undo(window):
     window._on_row(dict(PUPPY))
     before = dict(window.hive.cells)
@@ -314,14 +331,14 @@ def test_the_line_around_a_combo(window):
 def test_a_new_version_slides_in(window, monkeypatch):
     """From the right, at 30% of the height. It comes from behind the line around the page, and stays inside of that."""
     done = []
-    monkeypatch.setattr(window._updates, "install", lambda: done.append("install"))
+    monkeypatch.setattr(window.updates, "install", lambda: done.append("install"))
     monkeypatch.setattr(update, "start_again", lambda: done.append("start again"))
     monkeypatch.setattr(QApplication, "quit", lambda: done.append("quit"))
     prompt, slide = window.prompt, window.prompt._slide
     line = lambda: window.pages.mapTo(window, window.pages.rect().topRight()).x() - 1  # the first pixel of it
     seen = lambda: prompt.x() + prompt.mask().boundingRect().right()  # as far as it shows
     assert not prompt.isVisible()
-    window._updates.found = {"version": "0.02"}
+    window.updates.found = {"version": "0.02"}
     window._on_newer("0.02")
     assert prompt.isVisible() and prompt.x() == line() and prompt.lines == ["Version 0.02 is ready."]
     until(lambda: slide.state() == slide.State.Running and prompt.x() < line() - 20)
@@ -335,7 +352,7 @@ def test_a_new_version_slides_in(window, monkeypatch):
     window._on_updating(0.4)
     window.grab()
     assert prompt.part == 0.4 and "0.02" in prompt.lines[0] and not prompt.button.isVisible() and not window.go.isEnabled()
-    window._on_not_updated("Put BBScalc.exe in another folder, such as Documents, and try again.")
+    window._on_not_updated("Put HiveHub.exe in another folder, such as Documents, and try again.")
     window.grab()
     assert len(prompt.lines) == 2 and prompt.button.isVisible() and window.go.isEnabled()
     assert prompt.rect().contains(prompt.button.geometry())
@@ -345,7 +362,7 @@ def test_a_new_version_slides_in(window, monkeypatch):
 
 def test_it_looks_for_a_new_version_when_you_come_back(window, monkeypatch):
     looks = []
-    monkeypatch.setattr(window._updates, "look_now", lambda: looks.append(window.isActiveWindow()))
+    monkeypatch.setattr(window.updates, "look_now", lambda: looks.append(window.isActiveWindow()))
     other = QWidget()
     other.show()
     other.activateWindow()
@@ -357,7 +374,7 @@ def test_it_looks_for_a_new_version_when_you_come_back(window, monkeypatch):
 
 
 def test_put_the_new_version_away(window):
-    window._updates.found = {"version": "0.02"}
+    window.updates.found = {"version": "0.02"}
     window._on_newer("0.02")
     until(lambda: window.prompt._slide.state() == window.prompt._slide.State.Stopped)
     QTest.mouseClick(window.prompt, LEFT, pos=window.prompt._cross().center().toPoint())
@@ -370,12 +387,28 @@ def test_put_the_new_version_away(window):
 
 
 def test_no_new_version_while_it_collects_data(window):
-    window._updates.found = {"version": "0.02"}
+    window.updates.found = {"version": "0.02"}
     window._on_newer("0.02")
     window._go()
     assert not window.prompt.button.isEnabled()
     window._on_finished("stopped", "Stopped.", "")
     assert window.prompt.button.isEnabled()
+
+
+def test_the_next_tabs_are_ready(window):
+    """Shortly after the start their first cards are drawn, so that they are there right away when you open them."""
+    window.your_stickers.put({"Book": {"Moai": 2}})
+    pages = window.combos, window.stickers, window.beequips, window.your_beequips, window.your_stickers
+    until(lambda: not window._ahead.isActive() and not any(page.grid._idle.isActive() for page in pages))
+    for page, tabs, number in zip(pages, [window.collectables.tabs] * 3 + [window.user.tabs] * 2, (0, 1, 2, 0, 1)):
+        before = dict(page.grid._drawn)
+        assert not page.grid.isVisible() and bool(before) == bool(page.grid.items) == (page is not window.your_beequips)
+        window.tabs.go(1 if tabs is window.collectables.tabs else 4)
+        tabs.go(number)
+        page.grid.grab()
+        seen = [i for i, place in enumerate(page.grid.places) if place.top() < page.grid.viewport().height()]
+        assert all(page.grid._drawn[page.grid.items[i], False] is before[page.grid.items[i], False] for i in seen)
+        window.tabs.go(0)
 
 
 def test_the_honey_graph(window, monkeypatch):
@@ -400,6 +433,36 @@ def test_the_honey_graph(window, monkeypatch):
     places = [graph.place(*point) for point in graph.points]
     assert all(b.y() < a.y() for a, b in zip(places[:59], places[1:60])) and places[60].y() > places[59].y()
     assert not [button for button in window.honey.findChildren(QPushButton) if button.isCheckable()]
+
+
+def test_the_times_of_the_honey_graph(window, monkeypatch):
+    """Every choice always shows that time: the last hour, today since midnight, 7 whole days, or everything since the first reading."""
+    now = time.mktime((2026, 12, 29, 15, 14, 0, 0, 0, -1))
+    first, written, graph = now - 41 * 3600, [], window.honey.graph
+    readings = [(first + i * 30, 10**9 + i * 10**6) for i in range(20)] + [(now - 5 * 3600 + i * 30, 2 * 10**9 + i * 10**6) for i in range(20)]
+    monkeypatch.setattr(time, "time", lambda: now)
+    window.honey._readings[:] = readings
+    window.resize(1360, 1000)
+    window.tabs.go(2)
+    monkeypatch.setattr(honey_tab, "write", lambda p, text, *_, **__: written.append(text))
+    days = ["Wed 23 Dec", "Thu 24 Dec", "Fri 25 Dec", "Sat 26 Dec", "Sun 27 Dec", "Mon 28 Dec", "Tue 29 Dec"]
+    midnight = now - 15 * 3600 - 14 * 60
+    for period, start, amount, below in ((0, now - 3600, 0, "14:20"), (1, midnight, 20, "10:00"), (2, midnight - 6 * 86400, 40, days), (3, first, 40, days[-3:])):
+        window.honey.periods.go(period)
+        window.honey.refresh()
+        written.clear()
+        window.grab()
+        assert (graph.start, graph.end, len(graph.points)) == (start, now, amount)
+        times = [text for text in written if ":" in text or "Dec" in text]
+        assert times[: len(days)] == below if isinstance(below, list) else below in times and not any("Dec" in text for text in times)
+        assert graph._runs[-1][-1] == (now, readings[-1][1]), "you still have it now"
+        assert graph._runs[0][0][0] == max(start, first), "the line comes in from the left"
+    for some in ([], [(now, 5)], [(now + 0.4, 5)], [(now - 1, 5), (now, 6)]):  # when you only just started
+        window.honey._readings[:] = some
+        for period in range(4):
+            window.honey.periods.go(period)
+            window.honey.refresh()
+            window.grab()
 
 
 def test_no_pictures_are_kept(window, make_window):

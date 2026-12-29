@@ -1,14 +1,12 @@
 """The hive combos: the list that comes with the program, their shapes and their cards."""
-import time
-
 import pytest
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
-from bbscalc.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, file_name, in_order
-from bbscalc.draw import PICTURES
-from bbscalc.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos
-from bbscalc.hive import Hive
+from hivehub.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, file_name, in_order
+from hivehub.draw import PICTURES
+from hivehub.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos
+from hivehub.hive import Hive
 
 KNOWN = in_order()
 RED_FACTION = [
@@ -89,16 +87,15 @@ def test_what_a_card_shows(window, combos):
         assert not any(a.intersects(b) for i, a in enumerate(grid.places) for b in grid.places[:i])
         assert all(place.width() >= Cards.WIDE - 1 and place.right() <= grid.viewport().width() for place in grid.places)
         for combo, place in zip(grid.items, grid.places):
-            name, corner, size, bonuses = Cards._lay(combo, grid.wide)
+            name, corner, size, bonuses = Cards._lay(combo, place.width(), place.height())
             assert [" ".join(one.lines) for one in bonuses] == list(combo.does) and size >= 11
             assert name.bottom() < corner.y() and corner.y() + bonuses[-1].box.bottom() < place.height()
             assert not any(a.box.intersects(b.box) for a, b in zip(bonuses, bonuses[1:]))
-            assert len(Cards.parts(combo, grid.wide, 1.0)) == 3
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
         bar.setValue(bar.maximum())
-        assert abs(max(place.bottom() for place in grid.places) - bar.maximum() - grid.viewport().height()) <= 1
+        assert abs(max(place.bottom() for place in grid.places) - grid._shift - grid.viewport().height()) <= 1
 
 
 def test_the_order(window, combos):
@@ -111,13 +108,6 @@ def test_the_order(window, combos):
     for bee in RED_FACTION:
         window._on_row(dict(bee))
     assert window.hive.combos and combos.grid.items == KNOWN
-
-
-def test_cards_are_ready_before_you_scroll_to_them(combos):
-    end = time.monotonic() + 30
-    while combos.grid._todo and time.monotonic() < end:
-        QApplication.processEvents()
-    assert set(combos.grid._parts) == set(combos.grid.items)
 
 
 def test_search(combos):

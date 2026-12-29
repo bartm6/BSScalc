@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const PROJECT_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const VERSION_FILE = 'app-version.json';
-const directoryRoots = ['bbscalc', 'macros', 'build', 'scripts'];
+const directoryRoots = ['hivehub', 'macros', 'build', 'scripts'];
 const rootFiles = [VERSION_FILE, 'package.json', 'requirements.txt'];
 
 /** "0.01" becomes [0, 1], so that 0.10 comes after 0.09 and 0.100 after 0.99. */

@@ -10,7 +10,7 @@ import ast
 import re
 from typing import Callable
 
-FIRST_LINE = "# BBScalc"
+FIRST_LINE = "# HiveHub"
 
 _PARTS = (
     ast.Module, ast.Expr, ast.Assign, ast.AugAssign, ast.If, ast.While, ast.For, ast.Break, ast.Continue, ast.Pass,
@@ -42,7 +42,7 @@ class Macro:
         """Checks the text. `words` are the names of everything in tools.py."""
         self.text = text.replace("\r\n", "\n").lstrip("\ufeff")
         if not self.text.startswith(FIRST_LINE):
-            raise NotAMacro("It isn't a macro for BBScalc.")
+            raise NotAMacro("It isn't a macro for HiveHub.")
         name = re.search(r"^# name: *(.+?) *$", self.text, re.M)
         self.name = name[1][:60] if name else "Macro"
         try:
@@ -99,7 +99,7 @@ def _check(tree: ast.Module, words: set[str]) -> None:
             known.add(node.arg)
     new = sorted(set(used) - known, key=used.get)
     if new:
-        raise NotAMacro(f"It needs a newer version of BBScalc ({', '.join(new[:3])}, line {used[new[0]]}).")
+        raise NotAMacro(f"It needs a newer version of HiveHub ({', '.join(new[:3])}, line {used[new[0]]}).")
 
 
 class _Stoppable(ast.NodeTransformer):

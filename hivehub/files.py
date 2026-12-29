@@ -8,26 +8,27 @@ import sys
 import time
 from pathlib import Path
 
-from . import NAME
+from . import NAME, OLD_NAME
 
 INSIDE = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 FOLDER = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / NAME
-OLD_FOLDER = FOLDER.with_name("Bee Macro data")  # the first name of the program
+OLD_FOLDERS = [FOLDER.with_name(name) for name in (OLD_NAME, "Bee Macro data")]  # what the program was called before
 BUILT_IN = INSIDE / "macros" / "Read my hive.txt"
 HONEY = FOLDER / "honey.txt"
 
 
-def bring_along() -> None:
-    """Take the hive and the honey over from when the program was called Bee Macro."""
-    if FOLDER.exists() or not OLD_FOLDER.is_dir():
-        return
-    try:
-        OLD_FOLDER.rename(FOLDER)
-    except OSError:  # something in it is still open
-        FOLDER.mkdir(parents=True, exist_ok=True)
-        for name in ("hive.json", "honey.txt"):
-            if (OLD_FOLDER / name).is_file():
-                shutil.copy2(OLD_FOLDER / name, FOLDER / name)
+def bring_along(patience: float = 5) -> None:
+    """Take your hive, stickers and honey over from when the program had another name."""
+    old, end = next((folder for folder in OLD_FOLDERS if folder.is_dir()), None), time.monotonic() + patience
+    while old and not FOLDER.exists():
+        try:
+            old.rename(FOLDER)
+        except OSError:  # right after an update the old program can still have something open in it
+            if time.monotonic() > end:
+                FOLDER.mkdir(parents=True, exist_ok=True)
+                for file in (*old.glob("*.json"), *old.glob("honey.txt")):
+                    shutil.copy2(file, FOLDER / file.name)
+            time.sleep(0.2)
 
 
 def forget_pictures() -> None:

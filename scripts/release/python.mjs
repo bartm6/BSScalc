@@ -2,8 +2,8 @@
  * The program itself is made with Python. This finds Python on your computer
  * and keeps the packages from requirements.txt in a folder of their own (.venv):
  *
- *   npm run dev      starts BBScalc from the source files
- *   npm run build    makes dist/BBScalc.exe
+ *   npm run dev      starts HiveHub from the source files
+ *   npm run build    makes dist/HiveHub.exe
  *   npm run lint     looks for mistakes in the code
  *   npm test         tries the parts of the program
  *
@@ -55,7 +55,7 @@ function preparePython() {
   if (!python) {
     throw new Error(`Install Python ${VERSIONS[0]} from python.org first, and tick "Add python.exe to PATH".`);
   }
-  console.log('Getting the packages for BBScalc (only the first time, and when they change)...');
+  console.log('Getting the packages for HiveHub (only the first time, and when they change)...');
   const steps = [
     existsSync(VENV_PYTHON) ? null : [python[0], [...python[1], '-m', 'venv', VENV]],
     // --no-deps: the lists have everything in them, so nothing else comes along.
@@ -69,9 +69,9 @@ function preparePython() {
 }
 
 const TASKS = {
-  dev: [['-m', 'bbscalc']],
+  dev: [['-m', 'hivehub']],
   build: [['build/build.py']],
-  lint: [['-m', 'ruff', 'check', 'bbscalc', 'build', 'tests']],
+  lint: [['-m', 'ruff', 'check', 'hivehub', 'build', 'tests']],
   test: [['-m', 'pytest', '-q', 'tests']],
 };
 

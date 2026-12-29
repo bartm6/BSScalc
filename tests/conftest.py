@@ -7,7 +7,7 @@ from pathlib import Path
 
 if sys.platform != "win32":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="bbscalc-")
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="hivehub-")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
@@ -15,8 +15,8 @@ import pytest
 import shiboken6
 from PySide6.QtWidgets import QApplication
 
-from bbscalc import files, theme
-from bbscalc import window as window_file
+from hivehub import files, theme
+from hivehub import window as window_file
 
 
 @pytest.fixture(scope="session")
@@ -72,7 +72,7 @@ def make_window(app, monkeypatch):
         monkeypatch.setattr(window_file.Runner, name, lambda self, *_: None)
     monkeypatch.setattr(window_file.Watch, "start", lambda self: None)
     monkeypatch.setattr(window_file, "colour_title", lambda *_: None)
-    for name in ("hive.json", "honey.txt"):
+    for name in ("hive.json", "honey.txt", "stickers.json"):
         (files.FOLDER / name).unlink(missing_ok=True)
     opened = []
 

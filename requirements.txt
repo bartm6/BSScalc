@@ -1,4 +1,4 @@
-# Everything that goes into BBScalc.exe, with the exact versions it was tested with.
+# Everything that goes into HiveHub.exe, with the exact versions it was tested with.
 # This list is complete, so it's installed with --no-deps (see scripts/release/python.mjs).
 
 # The window

@@ -1,4 +1,4 @@
-# BBScalc
+# HiveHub
 # name: Read my hive
 #
 # Closes the side panel, opens your hive and goes from bee to bee. It points at a bee, which shows its name, level, star,

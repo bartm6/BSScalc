@@ -2,11 +2,11 @@
 import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from bbscalc import cards
-from bbscalc.beequips import WIDTH, Cards
-from bbscalc.cards import BeequipCard, written
-from bbscalc.draw import picture
-from bbscalc.facts import BEEQUIPS, BEES, as_possible, changed, known_mutation
+from hivehub import cards
+from hivehub.beequips import WIDTH, Cards
+from hivehub.cards import BeequipCard, written
+from hivehub.draw import paper, picture
+from hivehub.facts import BEEQUIPS, BEES, as_possible, changed, known_mutation
 
 
 @pytest.fixture
@@ -152,11 +152,25 @@ def test_all_of_them_have_a_card(window, beequips):
         assert all(place.right() <= grid.viewport().width() for place in everything)
         for one, place in zip(grid.items, grid.places):
             rows = [row.box for row in Cards._rows(one)]
-            assert len(rows) == len(one.bonuses) and rows[-1].bottom() * place.width() / WIDTH < place.height(), one.name
-            assert not any(a.intersects(b) for a, b in zip(rows, rows[1:])), one.name
+            assert len(rows) == len(one.bonuses) and not any(a.intersects(b) for a, b in zip(rows, rows[1:])), one.name
+            assert place.width() == pytest.approx(WIDTH * Cards.SIZE, abs=1), "they are all equally big"
+            assert 15 < place.height() - rows[-1].bottom() * Cards.SIZE < 25, f"{one.name} ends right below its last bonus"
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
+
+
+def test_there_is_room_around_the_cards(beequips):
+    """They are smaller than their place, in the middle of that, and the ones next to each other start at the same height."""
+    grid, rows = beequips.grid, {}
+    for place in grid.places:
+        rows.setdefault(place.top(), []).append(place)
+    assert max(map(len, rows.values())) == 4
+    for row in rows.values():
+        assert all(38 < b.left() - a.right() < 60 for a, b in zip(row, row[1:]))
+        assert [place.center().x() for place in row] == pytest.approx([(grid.wide + Cards.GAP) * i + grid.wide / 2 for i in range(len(row))], abs=1)
+    tops = sorted(rows)
+    assert all(b - max(place.bottom() for place in rows[a]) > 38 for a, b in zip(tops, tops[1:]))
 
 
 def test_your_own_are_not_shown_in_another_way(window, beequips):
@@ -171,7 +185,9 @@ def test_only_a_caustic_wax_has_an_icon(app, monkeypatch):
     seen = []
     monkeypatch.setattr(cards, "picture", lambda kind, name: seen.append(name) if kind == "rewards" else picture(kind, name))
     for one in BEEQUIPS.values():
-        Cards.parts(one, 300, 1)
+        drawn, p = paper(*Cards.size(one, 300), 1)
+        Cards.draw(p, one, drawn.width(), drawn.height(), False)
+        p.end()
         assert seen == ["Caustic Wax"] * sum(bonus.only_caustic for bonus in one.bonuses), one.name
         seen.clear()
     assert {one.name for one in BEEQUIPS.values() if not any(bonus.only_caustic for bonus in one.bonuses)} > {"Pinecone", "Paper Angel"}

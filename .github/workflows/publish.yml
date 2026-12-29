@@ -1,8 +1,8 @@
 name: 'app/publish'
 
 # Every push gets checked. After npm run deploy (a commit "Deploy v0.05" on
-# main) this also makes BBScalc.exe, tries it and puts it on the releases page.
-# That is where every BBScalc looks for updates.
+# main) this also makes HiveHub.exe, tries it and puts it on the releases page.
+# That is where every HiveHub looks for updates.
 
 on:
   push:
@@ -67,7 +67,7 @@ jobs:
           retention-days: 1
 
   publish:
-    name: Make BBScalc.exe, try it and publish it
+    name: Make HiveHub.exe, try it and publish it
     needs: verify
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Deploy v')
     runs-on: windows-latest
@@ -94,11 +94,11 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Install exact dependencies
         run: pip install --quiet --no-deps -r requirements.txt -r requirements-dev.txt
-      - name: Make BBScalc.exe and try it
+      - name: Make HiveHub.exe and try it
         shell: bash
         run: |
           npm run build 2>&1 | tee build.log || {
-            node scripts/release/activity-log.mjs note "BBScalc.exe could not be made" --details build.log
+            node scripts/release/activity-log.mjs note "HiveHub.exe could not be made" --details build.log
             exit 1
           }
           node scripts/release/activity-log.mjs note "$(tail -n 1 build.log)"
@@ -108,7 +108,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           node scripts/release/publish.mjs 2>&1 | tee publish.log || {
-            node scripts/release/activity-log.mjs note "BBScalc.exe could not be published" --details publish.log
+            node scripts/release/activity-log.mjs note "HiveHub.exe could not be published" --details publish.log
             exit 1
           }
           node scripts/release/activity-log.mjs note "$(tail -n 1 publish.log)"

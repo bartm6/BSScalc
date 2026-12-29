@@ -1,6 +1,6 @@
 /*
  * npm run deploy: one command that saves a new version on GitHub. GitHub then
- * makes BBScalc.exe, tries it and publishes it, and every BBScalc finds that
+ * makes HiveHub.exe, tries it and publishes it, and every HiveHub finds that
  * update by itself.
  */
 import { readFile, stat, writeFile } from 'node:fs/promises';
@@ -13,11 +13,12 @@ import { VERSION_FILE as VERSION_NAME, parts } from './app-version.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VERSION_FILE = join(ROOT, VERSION_NAME);
-export const REPOSITORY = 'bartm6/bsscalc';
-const ADDRESS = 'https://github.com/bartm6/BSScalc';
+const ADDRESS = 'https://github.com/bartm6/HiveHub';
+const OLD_ADDRESS = 'https://github.com/bartm6/BSScalc'; // GitHub sends everything from here on to the new one
+const OLD_FILES = ['bbscalc', 'build/BBScalc.spec']; // these have another name since 0.10
 const MAX_NORMAL_GIT_FILE = 95 * 1024 * 1024;
 const PATIENCE = 40 * 60; // the most seconds to wait for GitHub
-const PAUSE = Number(process.env.BBSCALC_PAUSE ?? 10); // seconds between two looks
+const PAUSE = Number(process.env.HIVEHUB_PAUSE ?? 10); // seconds between two looks
 
 function invoke(program, args, { capture = false, allowFailure = false } = {}) {
   const isWindowsNpm = process.platform === 'win32' && program === 'npm';
@@ -56,6 +57,10 @@ export function normalizedGithubRemote(url) {
   const match =
     /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(trimmed);
   return match ? match[1].toLowerCase() : null;
+}
+/** Under its new name or the old one. */
+export function isOwnRepository(url) {
+  return [ADDRESS, OLD_ADDRESS].map(normalizedGithubRemote).includes(normalizedGithubRemote(url));
 }
 export function pendingDeployVersion(subject, version) {
   return subject.trim() === `Deploy v${version}`;
@@ -121,6 +126,16 @@ async function validateStaged() {
   console.log(`Git: ${staged.length} added/modified file(s) staged for this version.`);
 }
 
+/** Without the new name on GitHub, the new version couldn't find any version after it. */
+async function ensureRenamed() {
+  const page = await fetch(ADDRESS, { method: 'HEAD' }).catch(() => null);
+  if (page?.status === 404) {
+    throw new Error(
+      `Give the repository its new name first. Open ${OLD_ADDRESS}/settings, change the name to HiveHub and click Rename. Then run npm run deploy again.`,
+    );
+  }
+}
+
 /** The first time: turn this folder into your copy of the repository. Nothing that is on GitHub gets lost. */
 function connectToGithub() {
   if (!existsSync(join(ROOT, '.git'))) {
@@ -129,7 +144,7 @@ function connectToGithub() {
   }
   if (!gitMaybe('config', '--get', 'remote.origin.url').ok) git('remote', 'add', 'origin', `${ADDRESS}.git`);
   const remote = gitText('config', '--get', 'remote.origin.url');
-  if (normalizedGithubRemote(remote) !== REPOSITORY) {
+  if (!isOwnRepository(remote)) {
     throw new Error(`Git origin must point to ${ADDRESS} (found ${remote}).`);
   }
   if (gitMaybe('rev-parse', '--verify', '--quiet', 'HEAD').ok) return;
@@ -219,7 +234,9 @@ async function waitForGithub(tag, commit, since = Date.now()) {
 }
 
 async function main() {
+  await ensureRenamed();
   ensureGitReady();
+  gitMaybe('rm', '-r', '--quiet', '--ignore-unmatch', '--', ...OLD_FILES);
   const version = await readVersion();
   const currentTag = `v${version}`;
   if (pendingDeployVersion(commitTitle(), version) && !tagExists(currentTag) && isOnGithub()) {
@@ -286,7 +303,7 @@ async function main() {
   git('push', '--quiet', '--set-upstream', 'origin', 'main');
   activity.note(`Pushed ${tag} to GitHub main (${commit.slice(0, 7)})`);
 
-  console.log('\n[4/5] GitHub checks the code, makes BBScalc.exe and tries it (this takes some minutes)');
+  console.log('\n[4/5] GitHub checks the code, makes HiveHub.exe and tries it (this takes some minutes)');
   console.log(`  You can follow it here: ${ADDRESS}/actions`);
   console.log('  You can also close this window. GitHub finishes it anyway.');
   const { result, entry, said } = await waitForGithub(tag, commit);
@@ -302,7 +319,7 @@ async function main() {
   git('fetch', '--quiet', '--force', '--tags', 'origin');
   activity.note(`GitHub published ${tag}`);
   console.log(`\n[5/5] Published: ${ADDRESS}/releases/tag/${tag}`);
-  console.log(`Done. Every BBScalc finds ${tag} by itself within half an hour, or when it starts.`);
+  console.log(`Done. Every HiveHub finds ${tag} by itself within half an hour, or when it starts.`);
 }
 
 /** Add this deploy to the activity log; a logging problem never fails the deploy. */
@@ -315,7 +332,7 @@ function recordDeploy(result) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (!readdirSync(ROOT).includes(VERSION_NAME)) throw new Error('Run this in the folder of BBScalc.');
+  if (!readdirSync(ROOT).includes(VERSION_NAME)) throw new Error('Run this in the folder of HiveHub.');
   activity.start();
   main()
     .then(() => recordDeploy('success'))

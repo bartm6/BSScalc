@@ -9,15 +9,14 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtGui import QPainter
 
 from . import theme
 from .cards import INK, LIGHT, blend, draw_caustic, fill_box, framed, row_about, written
-from .draw import draw_tag, lines_of, paper, picture, put_picture, write
+from .draw import draw_tag, lines_of, picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Bonus
-from .grid import Grid, Group
-from .widgets import Panel, Search, wide_of
+from .grid import Grid, Group, Page
+from .widgets import wide_of
 
 WIDTH = 461  # of the screen in the game
 VIEW = QRectF(33, 99, 210, 121)  # the picture
@@ -37,6 +36,7 @@ class Row(NamedTuple):
 
 class Cards:
     WIDE, GAP = 290, 12
+    SIZE = 0.6  # of a card, when that screen in the game is 1. It's smaller than its place, so there is some room around it
 
     @staticmethod
     def _tops(one: Beequip) -> tuple[float, float]:
@@ -63,26 +63,24 @@ class Cards:
         return 374 - 36 * bonus.only_caustic
 
     @classmethod
+    def _high(cls, one: Beequip) -> float:
+        """It ends right below the last bonus."""
+        return cls._rows(one)[-1].box.bottom() + 14 + 18 + 3
+
+    @classmethod
     def height(cls, one: Beequip, wide: float) -> float:
-        return (cls._rows(one)[-1].box.bottom() + 14 + 18 + 3) * wide / WIDTH
+        return cls._high(one) * wide / WIDTH
 
     @classmethod
-    def boxes(cls, p: QPainter, one: Beequip, place: QRectF, _) -> None:
-        """Only the ones that get higher when another card in the same row is higher. The others are on the picture of parts()."""
-        k, top = place.width() / WIDTH, cls._tops(one)[1]
-        high = place.height() / k
-        p.save()
-        p.translate(place.topLeft())
-        p.scale(k, k)
+    def size(cls, one: Beequip, _) -> tuple[float, float]:
+        return WIDTH * cls.SIZE, cls._high(one) * cls.SIZE
+
+    @classmethod
+    def draw(cls, p: QPainter, one: Beequip, wide: float, high: float, _) -> None:
+        needs, top = cls._tops(one)
+        p.scale(wide / WIDTH, wide / WIDTH)
+        high *= WIDTH / wide
         framed(p, QRectF(0, 0, WIDTH, high), "#86939C", "#A8B8C3")
-        fill_box(p, QRectF(20, top, 421, high - 21 - top), LIGHT, 18)
-        p.restore()
-
-    @classmethod
-    def parts(cls, one: Beequip, wide: float, ratio: float) -> list[tuple[QPointF, QPixmap]]:
-        k, needs = wide / WIDTH, cls._tops(one)[0]
-        drawn, p = paper(wide, cls.height(one, wide), ratio)
-        p.scale(k, k)
         fill_box(p, QRectF(3, 3, WIDTH - 6, 65), LIGHT)
         write(p, one.name, WIDTH / 2, 36, 38.6, INK, room=WIDTH - 40)
         fill_box(p, QRectF(20, 86, 421, needs - 18 - 86), LIGHT, 18)
@@ -94,6 +92,7 @@ class Cards:
             draw_tag(p, QPointF(32, VIEW.bottom() + 10), "Beesmas")
         fill_box(p, QRectF(20, needs, 421, NEEDS), "#8F9DA5", 18)
         cls._draw_needs(p, one, needs + NEEDS / 2)
+        fill_box(p, QRectF(20, top, 421, high - 21 - top), LIGHT, 18)
         rows = cls._rows(one)
         for i, row in enumerate(rows):
             if i:
@@ -106,8 +105,6 @@ class Cards:
                 write(p, text, 46, y, row.size, row.colour, "bold", "left", room=cls._room(bonus), edge=row.edge, thick=3)
             if bonus.only_caustic:
                 draw_caustic(p, QPointF(406, middle), 28)
-        p.end()
-        return [(QPointF(0, 0), drawn)]
 
     @staticmethod
     def _draw_needs(p: QPainter, one: Beequip, y: float) -> None:
@@ -130,21 +127,15 @@ class Cards:
             write(p, one.needs, left, y, 22.2, INK, side="left", room=426 - left)
 
 
-class Beequips(QWidget):
-    def __init__(self) -> None:
-        super().__init__()
-        self.search = Search("Search a beequip or a bee")
-        self.search.changed.connect(self._refresh)
-        self.grid = Grid(Cards, theme.SLATE)
-        self.panel = Panel(self.grid, 14, theme.SLATE)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.addWidget(self.panel)
+def by_event(found: list) -> list[Group]:
+    """First the ones that you can always get and then those of Beesmas, both from the lowest level to the highest one."""
+    found = sorted(found, key=lambda one: (one.level, one.name))
+    return [Group([one for one in found if one.beesmas == beesmas], name) for name, beesmas in (("Non-event", False), ("Beesmas", True))]
 
-    def show_cards(self) -> None:
-        """The first time that you look at them."""
-        if not self.grid.items:
-            self._refresh()
+
+class Beequips(Page):
+    def __init__(self) -> None:
+        super().__init__("Search a beequip or a bee", Grid(Cards, theme.SLATE), theme.SLATE)
 
     @staticmethod
     def _fits(one: Beequip, words: list[str]) -> bool:
@@ -152,9 +143,5 @@ class Beequips(QWidget):
         everything = " ".join([*about, *(bonus.text() + " Caustic Wax" * bonus.only_caustic for bonus in one.bonuses)]).lower()
         return all(word in everything for word in words)
 
-    def _refresh(self, _=None) -> None:
-        """First the ones that you can always get and then those of Beesmas, both from the lowest level to the highest one."""
-        words = self.search.entry.text().lower().split()
-        found = sorted((one for one in BEEQUIPS.values() if self._fits(one, words)), key=lambda one: (one.level, one.name))
-        groups = [Group([one for one in found if one.beesmas == beesmas], name) for name, beesmas in (("Non-event", False), ("Beesmas", True))]
-        self.grid.put(groups, f"Nothing found for \u201c{' '.join(words)}\u201d.")
+    def groups(self, words: list[str]) -> list[Group]:
+        return by_event([one for one in BEEQUIPS.values() if self._fits(one, words)])

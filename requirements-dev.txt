@@ -1,4 +1,4 @@
-# What it takes to check the code and to make BBScalc.exe. Not in the program itself.
+# What it takes to check the code and to make HiveHub.exe. Not in the program itself.
 
 # Checks
 pytest==9.2.0
@@ -8,7 +8,7 @@ Pygments==2.21.1
 colorama==0.4.6
 ruff==0.17.8
 
-# Makes BBScalc.exe
+# Makes HiveHub.exe
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
 altgraph==0.17.5

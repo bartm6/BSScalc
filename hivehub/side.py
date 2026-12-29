@@ -115,12 +115,12 @@ class Side(QWidget):
         self.refresh()
 
     def _arrange(self, shown: list[Card]) -> None:
-        """The cards start right below the button in the corner. The beequip is next to the bee, at the same height. Only in a
-        window that is too narrow for that it's below the bee."""
+        """The cards start right below the button in the corner, and below them is at least as much room as above them. The
+        beequip is next to the bee, at the same height. Only in a window that is too narrow for that it's below the bee."""
         if not shown:
             return
         top = self.corner.height() + BELOW
-        width, height = self.width() - 2, self.height() - 1 - top
+        width, height = self.width() - 2, self.height() - 2 * top
         wide = [card.room()[0] for card in shown]
         beside = min(FULL, width / (sum(wide) + GAP * (len(shown) - 1)))
         sizes = [min(beside, height / card.room(height / beside)[1]) for card in shown]

@@ -1,4 +1,4 @@
-"""BBScalc.exe --check tries whether the finished program has everything it needs. GitHub does that before it publishes one."""
+"""HiveHub.exe --check tries whether the finished program has everything it needs. GitHub does that before it publishes one."""
 from __future__ import annotations
 
 import logging
@@ -49,7 +49,7 @@ def _try_everything(window) -> None:
     assert shown.width() > 900 and shown.pixelColor(QPoint(200, 4)) == QColor(theme.YELLOW), "the window looks wrong"
     window.hive.put({"Column": 1, "Row": 1, "Bee": "Spicy", "Level": 15})
     window.side.open((0, 0))
-    for tab in range(4):  # they all need files of their own
+    for tab in range(len(window.tabs.names)):  # they all need files of their own
         window.tabs.go(tab)
         window.grab()
 

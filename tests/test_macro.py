@@ -6,9 +6,9 @@ import cv2
 import numpy as np
 import pytest
 
-from bbscalc import files
-from bbscalc.macro import Macro, NotAMacro
-from bbscalc.tools import Finished, Stopped, Tools
+from hivehub import files
+from hivehub.macro import Macro, NotAMacro
+from hivehub.tools import Finished, Stopped, Tools
 
 
 def test_the_macro_is_fine():
@@ -18,7 +18,7 @@ def test_the_macro_is_fine():
 @pytest.mark.parametrize("line", ["import os", "open('a')", "().__class__", "look().pixels", "unknown_word()", "while"])
 def test_a_macro_can_only_use_its_own_words(line):
     with pytest.raises(NotAMacro):
-        Macro(f"# BBScalc\n{line}\n", Tools.names())
+        Macro(f"# HiveHub\n{line}\n", Tools.names())
 
 
 def test_another_file_is_not_a_macro():
@@ -150,7 +150,7 @@ def test_pictures_are_read_while_it_goes_on():
     """In the order in which they were made, by another thread that can't touch the game."""
     told, game = [], Picture(np.zeros((1080, 1920, 3), np.uint8))
     tools = Tools(game, game, None, threading.Event(), lambda name, **details: told.append((details["values"], threading.current_thread().name)))
-    macro = "# BBScalc\nfor i in range(20):\n    later(lambda i=i: add(Number=i))\nlater(lambda: look())\nlater(lambda: add(Number=20))\nwhile to_read():\n    wait(0.01)\n"
+    macro = "# HiveHub\nfor i in range(20):\n    later(lambda i=i: add(Number=i))\nlater(lambda: look())\nlater(lambda: add(Number=20))\nwhile to_read():\n    wait(0.01)\n"
     Macro(macro, Tools.names()).play(tools.words(), lambda: tools.wait(0))
     assert [values["Number"] for values, _ in told] == list(range(21)) and {name for _, name in told} == {"read pictures"}
     assert tools.mishaps == 1  # look() can't be used there
@@ -196,7 +196,7 @@ def test_pictures_are_gone_when_it_ends(ending, problem):
             seen.append(weakref.ref(picture))
             return picture
 
-        macro = """# BBScalc
+        macro = """# HiveHub
 last = None
 def remember():
     global last

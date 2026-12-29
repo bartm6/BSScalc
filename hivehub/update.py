@@ -20,11 +20,11 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from . import NAME
+from . import NAME, OLD_NAME
 
 log = logging.getLogger(__name__)
 
-RELEASES = os.environ.get("BBSCALC_RELEASES", "https://github.com/bartm6/BSScalc/releases")
+RELEASES = os.environ.get("HIVEHUB_RELEASES", "https://github.com/bartm6/HiveHub/releases")
 NEWEST = RELEASES + "/latest/download/version.json"
 
 
@@ -106,13 +106,25 @@ def replace(old: Path, new: Path) -> None:
         raise
 
 
+def take_new_name() -> None:
+    """An update puts the new program in the place of the old one. So after the update that changed its name, it's still in a
+    file with the old one. This is for when the program stops, because it can't go on after it."""
+    here = program()
+    if here and here.stem == OLD_NAME and not here.with_stem(NAME).exists():
+        try:
+            here.rename(here.with_stem(NAME))
+        except OSError:
+            log.exception("The program couldn't get its new name")  # so the next time
+
+
 def clean_up() -> None:
     """Throw away what an update left behind. The old program needs a moment to close."""
     here = program()
 
     def later():
         for _ in range(30):
-            left = [one for one in here.parent.glob(here.stem + ".*") if re.fullmatch(r"\.(old\d*|new)", one.suffix)]
+            names = here.stem, OLD_NAME
+            left = [one for one in here.parent.glob("*.*") if one.stem in names and re.fullmatch(r"\.(old\d*|new)", one.suffix)]
             for one in left:
                 try:
                     one.unlink()
@@ -146,6 +158,7 @@ class Updates:
         self.found: dict | None = None  # the newer version
         self.looked: float | None = None  # when the last search worked
         self.busy = False
+        self.done = False  # whether the newer version is in place
         self._tried = 0.0  # when the last search was, also when that one didn't work
         self._stop = threading.Event()
         self._hurry = threading.Event()  # don't wait any longer
@@ -212,6 +225,7 @@ class Updates:
             why = "The download didn't work. Try again later." if not isinstance(problem, urllib.error.HTTPError) else f"GitHub said: {problem}"
         else:
             log.info("Version %s is in place", self.found["version"])
+            self.done = True
             self._tell("updated")
             return
         try:

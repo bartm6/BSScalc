@@ -1,14 +1,14 @@
 /*
- * GitHub runs this after npm run deploy, when BBScalc.exe is made and works
+ * GitHub runs this after npm run deploy, when HiveHub.exe is made and works
  * (.github/workflows/publish.yml). It puts the program on the releases page,
- * together with version.json. Every BBScalc reads that file to see whether
- * there is something newer (bbscalc/update.py).
+ * together with version.json. Every HiveHub reads that file to see whether
+ * there is something newer (hivehub/update.py).
  *
  * The version tag comes last, so a version with a tag is always complete.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROJECT_ROOT, getAppVersion } from './app-version.mjs';
@@ -41,8 +41,11 @@ async function main() {
   if (!pendingDeployVersion(run('git', ['log', '-1', '--format=%s']).text, about.version)) {
     throw new Error(`The last commit isn't "Deploy ${tag}". Use npm run deploy.`);
   }
-  const program = await readFile(join(FOLDER, 'BBScalc.exe'));
+  const program = await readFile(join(FOLDER, 'HiveHub.exe'));
   await writeFile(join(FOLDER, 'version.json'), `${JSON.stringify(describe(program, about), null, 2)}\n`);
+
+  // Before version 0.10 it was called BBScalc, and those versions look for a program with that name.
+  await copyFile(join(FOLDER, 'HiveHub.exe'), join(FOLDER, 'BBScalc.exe'));
 
   // An earlier try can have left a release behind that never got published.
   const earlier = run('gh', ['release', 'view', tag, '--json', 'isDraft', '--jq', '.isDraft'], { allowFailure: true });
@@ -53,18 +56,19 @@ async function main() {
     'release',
     'create',
     tag,
-    'dist/BBScalc.zip',
+    'dist/HiveHub.zip',
+    'dist/HiveHub.exe',
     'dist/BBScalc.exe',
     'dist/version.json',
     '--title',
-    `BBScalc ${tag}`,
+    `HiveHub ${tag}`,
     '--notes',
-    'New here? Download **BBScalc.zip**, open it and start BBScalc.exe.\n\nDo you have BBScalc already? Then it finds this version by itself.',
+    'New here? Download **HiveHub.zip**, open it and start HiveHub.exe.\n\nDo you have HiveHub already? Then it finds this version by itself.',
     '--target',
     run('git', ['rev-parse', 'HEAD']).text,
     '--latest',
   ]);
-  console.log(`Published ${tag} with BBScalc.exe (${(program.length / 1e6).toFixed(0)} MB)`);
+  console.log(`Published ${tag} with HiveHub.exe (${(program.length / 1e6).toFixed(0)} MB)`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

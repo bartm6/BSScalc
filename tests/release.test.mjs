@@ -6,6 +6,7 @@ import { withNewEntry } from '../scripts/release/activity-log.mjs';
 import { getAppVersion, nextVersion, parts } from '../scripts/release/app-version.mjs';
 import {
   alreadyDeployedAndUnchanged,
+  isOwnRepository,
   normalizedGithubRemote,
   pendingDeployVersion,
   resultInLog,
@@ -31,21 +32,23 @@ test('app-version.json has a version and a date', async () => {
 
 test('only the own repository counts', () => {
   for (const url of [
-    'https://github.com/bartm6/BSScalc',
-    'https://github.com/bartm6/BSScalc.git',
-    'https://bartm6@github.com/bartm6/BSScalc.git',
-    'git@github.com:bartm6/BSScalc.git',
+    'https://github.com/bartm6/HiveHub',
+    'https://github.com/bartm6/HiveHub.git',
+    'https://bartm6@github.com/bartm6/HiveHub.git',
+    'git@github.com:bartm6/HiveHub.git',
   ]) {
-    assert.equal(normalizedGithubRemote(url), 'bartm6/bsscalc');
+    assert.equal(normalizedGithubRemote(url), 'bartm6/hivehub');
+    assert.ok(isOwnRepository(url) && isOwnRepository(url.replace('HiveHub', 'BSScalc')), 'the old name is fine too');
   }
-  assert.equal(normalizedGithubRemote('https://example.com/bartm6/BSScalc'), null);
+  assert.equal(normalizedGithubRemote('https://example.com/bartm6/HiveHub'), null);
+  for (const url of ['https://github.com/bartm6/website', 'https://github.com/other/HiveHub', '']) assert.ok(!isOwnRepository(url));
 });
 
 test('private and generated files never go to GitHub', () => {
-  for (const path of ['.env', 'a/.env.local', 'dist/BBScalc.exe', 'BBScalc.zip', '.venv/x.py', 'secrets.json', 'log.log', 'a\\b.pem']) {
+  for (const path of ['.env', 'a/.env.local', 'dist/HiveHub.exe', 'HiveHub.zip', '.venv/x.py', 'secrets.json', 'log.log', 'a\\b.pem']) {
     assert.ok(unsafeStagedPath(path), path);
   }
-  for (const path of ['bbscalc/window.py', 'macros/Read my hive.txt', 'build/icon.ico', '.github/workflows/publish.yml']) {
+  for (const path of ['hivehub/window.py', 'macros/Read my hive.txt', 'build/icon.ico', '.github/workflows/publish.yml']) {
     assert.ok(!unsafeStagedPath(path), path);
   }
 });
@@ -98,12 +101,14 @@ test('version.json tells what the program needs to update', () => {
 
 test('the files that belong together agree', async () => {
   const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-  const [workflow, update, scripts] = await Promise.all([
+  const [workflow, update, publish, scripts] = await Promise.all([
     read('.github/workflows/publish.yml'),
-    read('bbscalc/update.py'),
+    read('hivehub/update.py'),
+    read('scripts/release/publish.mjs'),
     read('package.json').then((text) => JSON.parse(text).scripts),
   ]);
-  assert.match(update, /https:\/\/github\.com\/bartm6\/BSScalc\/releases/);
+  assert.match(update, /https:\/\/github\.com\/bartm6\/HiveHub\/releases/);
+  for (const file of ['HiveHub.zip', 'HiveHub.exe', 'BBScalc.exe', 'version.json']) assert.ok(publish.includes(`'dist/${file}'`), file);
   assert.match(workflow, /^name: 'app\//m);
   for (const command of ['dev', 'build', 'check', 'deploy', 'return']) assert.ok(scripts[command], command);
 });

@@ -30,6 +30,7 @@ def main() -> int:
     if sys.platform != "win32":
         print(f"{NAME} only works on Windows.")
         return 1
+    sys.setswitchinterval(0.0005)  # so the window never has to wait for what goes on in the background
     bring_along()
     forget_pictures()
     _write_a_log()
@@ -50,7 +51,10 @@ def main() -> int:
         return run(app, window)
     update.clean_up()
     window.show()
-    return app.exec()
+    result = app.exec()
+    if not window.updates.done:  # otherwise that file is the newer version, and it's starting now
+        update.take_new_name()
+    return result
 
 
 if __name__ == "__main__":

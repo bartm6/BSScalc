@@ -3,10 +3,10 @@ import cv2
 import numpy as np
 import pytest
 
-from bbscalc import comb
-from bbscalc.check import _drawn
-from bbscalc.draw import PICTURES
-from bbscalc.reader import Reader
+from hivehub import comb
+from hivehub.check import _drawn
+from hivehub.draw import PICTURES
+from hivehub.reader import Reader
 
 
 def test_words(app):

@@ -4,9 +4,12 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import (
+    QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRawFont, QTextLayout, QTransform,
+)  # fmt: skip
 
 from .theme import game_font
 
@@ -32,18 +35,66 @@ def put_picture(p: QPainter, found: QPixmap | None, middle: QPointF, width: floa
     return found is not None
 
 
-def paper(wide: float, high: float, ratio: float) -> tuple[QPixmap, QPainter]:
-    """Something to draw a part of a card on, so that it only has to be drawn once. `ratio` is the display scaling."""
+def paper(wide: float, high: float, ratio: float, back: QColor | Qt.GlobalColor = Qt.GlobalColor.transparent) -> tuple[QPixmap, QPainter]:
+    """Something to draw a card on, or a part of it, so that it only has to be drawn once. `ratio` is the display scaling."""
     drawn = QPixmap(max(1, round(wide * ratio)), max(1, round(high * ratio)))
     drawn.setDevicePixelRatio(ratio)
-    drawn.fill(Qt.GlobalColor.transparent)
+    drawn.fill(back)
     p = QPainter(drawn)
     p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
     return drawn, p
 
 
+def put_sharp(p: QPainter, drawn: QPixmap, middle: QPointF) -> None:
+    """Draw a picture that already has the right size. On whole pixels, so that it stays sharp."""
+    ratio = drawn.devicePixelRatio()
+    corner = middle * ratio - QPointF(drawn.width(), drawn.height()) / 2
+    p.drawPixmap(QPointF(round(corner.x()), round(corner.y())) / ratio, drawn)
+
+
 def round_pen(colour: QColor | str, width: float) -> QPen:
     return QPen(QColor(colour), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+
+
+class _Letters(NamedTuple):
+    """A text with letters of 100 pixels."""
+
+    wide: float
+    places: list[tuple[tuple, int, float]]  # the font and the number of every letter, and how far it is from the start
+
+
+@lru_cache(maxsize=100)
+def _big(font: str, spacing: float) -> tuple[QFont, QFontMetricsF]:
+    """Letters are made big first, because fonts only come in whole pixels."""
+    letters = game_font(font, 100)
+    letters.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+    letters.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    return letters, QFontMetricsF(letters)
+
+
+_fonts: dict[tuple, QRawFont] = {}  # the ones that were used, by their name
+
+
+@lru_cache(maxsize=5000)
+def _spread(text: str, font: str, spacing: float) -> _Letters:
+    letters, metrics = _big(font, spacing)
+    layout, places = QTextLayout(text, letters), []
+    layout.beginLayout()
+    layout.createLine()
+    layout.endLayout()
+    for run in layout.glyphRuns():  # a sign that isn't in the font comes from another one
+        raw = run.rawFont()
+        name = raw.familyName(), raw.styleName(), raw.weight()
+        _fonts.setdefault(name, raw)
+        places += [(name, number, at.x()) for number, at in zip(run.glyphIndexes(), run.positions())]
+    return _Letters(max(1.0, metrics.horizontalAdvance(text) - spacing), places)
+
+
+@lru_cache(maxsize=5000)
+def _shape(font: tuple, number: int, thick: float) -> QPainterPath:
+    """A letter, or the edge around it when that is `thick`."""
+    path = _fonts[font].pathForGlyph(number)
+    return QPainterPathStroker(round_pen("black", thick)).createStroke(path) if thick else path
 
 
 def write(
@@ -53,23 +104,28 @@ def write(
     """One line of text, with an edge around the letters if you want.
 
     y is the middle of the capital letters, and side says whether x is the left, the middle or the right
-    of the text. When the text is wider than the room it gets smaller.
+    of the text. When the text is wider than the room it gets smaller. It goes letter by letter, because that is
+    five times as fast as the shape of a whole text.
     """
-    fine = 100 / size  # the letters are made big first, because fonts only come in whole pixels
-    letters = game_font(font, 100)
-    letters.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing * fine)
-    letters.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
-    metrics = QFontMetricsF(letters)
-    wide = max(1.0, metrics.horizontalAdvance(text) - spacing * fine)
+    fine = 100 / size
+    wide, letters = _spread(text, font, spacing * fine)
     k = min(1.0, room / (wide / fine)) / fine if room else 1 / fine
-    path = QPainterPath()
-    path.addText(0, 0, letters, text)
     p.save()
-    p.translate(x - wide * k * {"left": 0, "middle": 0.5, "right": 1}[side], y + metrics.capHeight() / 2 * k)
+    p.translate(x - wide * k * {"left": 0, "middle": 0.5, "right": 1}[side], y + _big(font, spacing * fine)[1].capHeight() / 2 * k)
     p.scale(k, k)
-    if edge:
-        p.strokePath(path, round_pen(edge, thick * fine))
-    p.fillPath(path, QColor(colour))
+    start = p.transform()
+    for paint, width in ((QColor(edge), round(thick * fine, 2)), (QColor(colour), 0)) if edge else ((QColor(colour), 0),):
+        if width and paint.alpha() < 255:  # it can't get darker where the edges of two letters are on top of each other
+            whole = QPainterPath()
+            whole.setFillRule(Qt.FillRule.WindingFill)
+            for name, number, left in letters:
+                whole.addPath(_shape(name, number, width).translated(left, 0))
+            p.setTransform(start)
+            p.fillPath(whole, paint)
+            continue
+        for name, number, left in letters:
+            p.setTransform(QTransform(start).translate(left, 0))
+            p.fillPath(_shape(name, number, width), paint)
     p.restore()
 
 

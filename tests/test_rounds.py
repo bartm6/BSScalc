@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 from test_macro import Picture
 
-from bbscalc import files
-from bbscalc.macro import Macro
-from bbscalc.tools import Finished, Tools
+from hivehub import files
+from hivehub.macro import Macro
+from hivehub.tools import Finished, Tools
 
 # In place of everything that needs the real game. Only the lowest two slots of each column are unlocked. What is in them
 # is in `bees`: [name, beequip and mutation next to the hive, and on its panel, how often its panel doesn't open].

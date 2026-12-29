@@ -9,7 +9,7 @@ import re
 from functools import lru_cache
 from typing import NamedTuple
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF, QTransform
 from PySide6.QtWidgets import QLineEdit, QScrollBar, QWidget
 
@@ -317,8 +317,9 @@ class BeeCard(Card):
             f"QScrollBar:vertical {{ background: {FRAME}; border: 0; width: 6px; margin: 0; }}"
             f"QScrollBar::handle:vertical {{ background: {CELL}; border-radius: 3px; min-height: 24px; margin: 0; }}"
         )
-        self._bar.valueChanged.connect(lambda _: self.update())
+        self._bar.valueChanged.connect(lambda _: self.update(self._where))
         self._glide = Glide(self._bar)
+        self._where = QRect()  # the abilities, on the screen
 
     def put(self, values: dict) -> None:
         if values.get("Bee") != self.values.get("Bee"):
@@ -346,13 +347,15 @@ class BeeCard(Card):
     def fit(self, k: float, x: float, y: float, most: float = math.inf) -> None:
         super().fit(k, x, y, most)
         view, wide = self._list()
-        more = round((_abilities(self.get("Bee"), wide).high - view.height()) * k)
+        ratio = self._glide.fine = self.devicePixelRatioF()
+        on_screen = lambda box: QRectF((self.X + 3 + box.x()) * k, box.y() * k, box.width() * k, box.height() * k)
+        self._where = on_screen(QRectF(view.x(), view.y(), wide, view.height())).toAlignedRect()
+        more = math.ceil((_abilities(self.get("Bee"), wide).high - view.height()) * k * ratio)  # it goes in pixels of the screen
         self._bar.setVisible(more > 0 and not self.changing)
         self._bar.setRange(0, max(0, more))
-        self._bar.setPageStep(round(view.height() * k))
-        self._bar.setSingleStep(round(30 * k))
-        left, top = round((self.X + 3 + view.right() - 11) * k), round(view.top() * k)
-        self._bar.setGeometry(left, top, round((self.X + 3 + view.right()) * k) - left, round(view.bottom() * k) - top)
+        self._bar.setPageStep(round(view.height() * k * ratio))
+        self._bar.setSingleStep(round(Glide.NOTCH / 3 * ratio))
+        self._bar.setGeometry(on_screen(QRectF(view.right() - 11, view.y(), 11, view.height())).toRect())
 
     def _list(self) -> tuple[QRectF, float]:
         """Where the abilities show, and how wide they are. When they scroll, there is a bar next to them."""
@@ -364,6 +367,16 @@ class BeeCard(Card):
             self._glide.turn(event)
 
     # ---------------------------------------------------------- drawing
+
+    def paintEvent(self, event) -> None:
+        if self.changing or not self._where.contains(event.rect()):
+            super().paintEvent(event)
+            return
+        p = QPainter(self)  # it scrolls, so only the abilities are different
+        p.fillRect(event.rect(), QColor(BODY))
+        p.scale(self._k, self._k)
+        p.translate(self.X + 3, 0)
+        self._draw_list(p)
 
     def draw(self, p: QPainter) -> None:
         get, high = self.get, self._high(self._most)
@@ -446,7 +459,7 @@ class BeeCard(Card):
         p.save()
         p.setClipRect(view, Qt.ClipOperation.IntersectClip)
         p.resetTransform()  # it already has the right size, so on whole pixels it stays sharp
-        p.drawPixmap(QPointF(round(corner.x() * ratio) / ratio, round((corner.y() - self._bar.value()) * ratio) / ratio), drawn)
+        p.drawPixmap(QPointF(round(corner.x() * ratio), round(corner.y() * ratio) - self._bar.value()) / ratio, drawn)
         p.restore()
 
     def _draw_changes(self, p: QPainter) -> None:
@@ -562,7 +575,8 @@ class Row(NamedTuple):
 
 
 class BeequipCard(Card):
-    """A beequip. While you change it, there are buttons to change its bonuses and to add the ones that it can have."""
+    """A beequip. While you change it, there are buttons to change its bonuses and to add the ones that it can have. In the tab
+    User it says which bee wears it, instead of the ones that can."""
 
     WIDTH = 461
     changing = False
@@ -600,7 +614,9 @@ class BeequipCard(Card):
         """Where each box starts. A box without anything to show isn't there."""
         tops, y = {}, 92.0
         tops["about"], y = y, y + (240 if self.values.get("BeequipTag") else 192) + 24
-        if self.values.get("OnlyFor"):
+        if self.values.get("WornBy"):
+            tops["worn"], y = y, y + 64 + 24
+        elif self.values.get("OnlyFor"):
             tops["only"], y = y, y + 64 + 48.6 * ((len(self.values["OnlyFor"]) - 1) // 6) + 24
         elif self.values.get("Needs"):
             tops["needs"], y = y, y + 58 + 24
@@ -622,8 +638,12 @@ class BeequipCard(Card):
         get, tops = self.get, self._tops()
         framed(p, QRectF(0, 0, self.WIDTH, tops["end"]), "#86939C", "#A8B8C3")
         fill_box(p, QRectF(3, 3, self.WIDTH - 6, 65), LIGHT)
-        write(p, get("Beequip"), 199, 36, 38.6, INK, room=370)
-        self.cross(p, 400)
+        if "worn" in tops:
+            write(p, get("Beequip"), self.WIDTH / 2, 36, 38.6, INK, room=self.WIDTH - 40)
+            self._draw_worn_by(p, tops["worn"])
+        else:
+            write(p, get("Beequip"), 199, 36, 38.6, INK, room=370)
+            self.cross(p, 400)
         self._draw_about(p, tops["about"])
         if "only" in tops:
             self._draw_only_for(p, tops["only"])
@@ -658,6 +678,13 @@ class BeequipCard(Card):
             draw_star(p, QPointF(367 + 12.9 * i, middle + 2), 7.4 if over else 6.6, INK, i < stars)
         if get("BeequipTag"):
             draw_tag(p, QPointF(32, y + 190), get("BeequipTag"))
+
+    def _draw_worn_by(self, p: QPainter, y: float) -> None:
+        bee = self.get("WornBy")
+        fill_box(p, QRectF(20, y, 421, 64), "#8F9DA5", 18)
+        write(p, "Worn by:", 35, y + 32, 22.2, INK, side="left")
+        put_picture(p, picture("faces", bee), QPointF(159.5, y + 32), 39)
+        write(p, f"{bee} Bee", 190, y + 32, 22.2, INK, side="left", room=236)
 
     def _draw_only_for(self, p: QPainter, y: float) -> None:
         bees = self.values["OnlyFor"]

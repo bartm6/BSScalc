@@ -1,0 +1,277 @@
+"""Cards in straight rows, and a page for them with a field to search in. They can be in groups with a bar above them.
+
+Every card is drawn once, and then stays in memory as a picture. So scrolling only has to put pictures in their place, and
+can go as fast as the screen shows them. The cards that you can't see yet are drawn when there is nothing else to do, so that
+they are ready before you get there. Of a page that you haven't opened yet, those are only the first ones.
+"""
+from __future__ import annotations
+
+import math
+import time
+from typing import NamedTuple
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QVBoxLayout, QWidget
+
+from . import theme
+from .draw import paper, round_pen, write
+from .widgets import Glide, Panel, Search
+
+BETWEEN = 40  # the room between two groups
+BAR = 38  # how high the bar with the name of a group is
+
+
+class Group(NamedTuple):
+    """Cards that belong together. With a name there is a bar above them."""
+
+    items: list
+    name: str = ""
+
+
+class Grid(QAbstractScrollArea):
+    """`cards` knows how a card looks:
+
+    WIDE, GAP: the smallest width of a column, and the room between two of them
+    height(item, wide): how high the place for a card is. A row is as high as its highest place
+    size(item, wide): how big the card itself is. It hangs in the middle of that place
+    draw(p, item, wide, high, over): draws a card of that size. `over` is whether the mouse is on it
+    """
+
+    EDGE = 4  # the room around cards that you can click, for the white line around the chosen one
+
+    picked = Signal(object)  # the item that you clicked, or None next to them
+
+    def __init__(self, cards, back: str, choosing: bool = False) -> None:
+        """With `choosing` you can click on the cards."""
+        super().__init__()
+        self.cards, self.back = cards, QColor(back)
+        self.items: list = []
+        self.words = ""  # what it says when there are no cards
+        self.places: list[QRectF] = []  # where every card is, from the top of the list
+        self.bars: list[tuple[QRectF, Group]] = []  # the names of the groups
+        self.wide, self._ratio = 0.0, 1.0  # how wide a column is, and the display scaling
+        self._groups: list[Group] = []
+        self.chosen = None  # the item that you clicked last
+        self._over = -1  # the number of the card below the mouse
+        self._mouse: QPointF | None = None
+        self._drawn: dict = {}  # the pictures of the cards and the bars
+        self._todo: list[int] = []
+        self._idle = QTimer(self, interval=0)
+        self._idle.timeout.connect(self._draw_ahead)
+
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self._bar = self.verticalScrollBar()  # it goes in pixels of the screen, so that it never has to be rounded
+        self._glide = Glide(self._bar)
+        self._choosing = choosing
+        self.viewport().setMouseTracking(choosing)
+
+    # ---------------------------------------------------------- where everything is
+
+    def put(self, groups: list[Group], words: str) -> None:
+        """Show these cards. `words` is what it says when there are none."""
+        self._groups, self.words = [group for group in groups if group.items], words
+        self.items = [item for group in self._groups for item in group.items]
+        self._glide.stop()
+        self._arrange()
+        self._bar.setValue(0)
+
+    def resizeEvent(self, _) -> None:
+        self._arrange()
+
+    def showEvent(self, _) -> None:
+        self._idle.start()
+
+    def _arrange(self) -> None:
+        """In rows from left to right."""
+        edge, gap = self.EDGE if self._choosing else 0, self.cards.GAP
+        self._ratio = self._glide.fine = ratio = self.devicePixelRatioF()
+        room = self.width() - self._bar.sizeHint().width() - 2 * edge  # also without a bar
+        across = max(1, int((room + gap) // (self.cards.WIDE + gap)))
+        self.wide = wide = math.floor((room - gap * (across - 1)) / across * ratio) / ratio
+        lefts = [edge + i * (wide + gap) for i in range(across)]
+        top, self.places, self.bars, self._over = float(edge), [], [], -1
+        for group in self._groups:
+            top += BETWEEN - gap if self.places else 0
+            if group.name:
+                self.bars.append((self._snap(QRectF(edge, top, lefts[-1] + wide - edge, BAR)), group))
+                top += BAR + 10
+            for first in range(0, len(group.items), across):
+                row = group.items[first : first + across]
+                for left, item in zip(lefts, row):
+                    size = self.cards.size(item, wide)
+                    self.places.append(self._snap(QRectF(left + (wide - size[0]) / 2, top, *size)))
+                top += max(self.cards.height(item, wide) for item in row) + gap
+        high = self.viewport().height()
+        self._bar.setPageStep(round(high * ratio))
+        self._bar.setSingleStep(round(Glide.NOTCH / 3 * ratio))
+        self._bar.setRange(0, max(0, math.ceil((top - gap + edge - high) * ratio)))
+        self._todo = list(range(len(self.items)))[::-1]
+        self._idle.start()
+        self.viewport().update()
+
+    def _snap(self, place: QRectF) -> QRectF:
+        """On whole pixels of the screen, so that everything stays sharp."""
+        whole = lambda n: math.floor(n * self._ratio + 0.5) / self._ratio
+        return QRectF(whole(place.x()), whole(place.y()), whole(place.width()), whole(place.height()))
+
+    @property
+    def _shift(self) -> float:
+        """How far it's scrolled."""
+        return self._bar.value() / self._ratio
+
+    # ---------------------------------------------------------- scrolling
+
+    def wheelEvent(self, event) -> None:
+        self._glide.turn(event)
+
+    def scrollContentsBy(self, _, __) -> None:
+        self._look_below_mouse()
+        self.viewport().update()
+
+    # ---------------------------------------------------------- the mouse
+
+    def choose(self, item) -> None:
+        """Mark one of the cards, or none of them."""
+        for one in (self.chosen, item):
+            self._refresh(self.items.index(one) if one in self.items else -1)
+        self.chosen = item
+
+    def _refresh(self, number: int) -> None:
+        """Draw one card again."""
+        if 0 <= number < len(self.places):
+            self.viewport().update(self.places[number].translated(0, -self._shift).adjusted(-3, -3, 3, 3).toAlignedRect())
+
+    def _at(self, place: QPointF) -> int:
+        """The number of the card there."""
+        place = place + QPointF(0, self._shift)
+        return next((i for i, box in enumerate(self.places) if box.contains(place)), -1)
+
+    def _look_below_mouse(self) -> None:
+        number = self._at(self._mouse) if self._choosing and self._mouse else -1
+        if number != self._over:
+            self._refresh(self._over)
+            self._refresh(number)
+            self._over = number
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if number >= 0 else Qt.CursorShape.ArrowCursor)
+
+    def mouseMoveEvent(self, event) -> None:
+        self._mouse = event.position()
+        self._look_below_mouse()
+
+    def leaveEvent(self, _) -> None:
+        self._mouse = None
+        self._look_below_mouse()
+
+    def mousePressEvent(self, event) -> None:
+        if self._choosing and event.button() == Qt.MouseButton.LeftButton:
+            number = self._at(event.position())
+            self.picked.emit(self.items[number] if number >= 0 else None)
+
+    # ---------------------------------------------------------- drawing
+
+    def _picture(self, key, place: QRectF, draw) -> QPixmap:
+        """What draw(p) draws at this size, together with what is behind it. That goes a lot faster than something see-through."""
+        found, wide, high = self._drawn.get(key), round(place.width() * self._ratio), round(place.height() * self._ratio)
+        if found is None or (found.width(), found.height(), found.devicePixelRatio()) != (wide, high, self._ratio):
+            found, p = paper(place.width(), place.height(), self._ratio, self.back)
+            draw(p)
+            p.end()
+            self._drawn[key] = found
+        return found
+
+    def _card(self, number: int, over: bool = False) -> QPixmap:
+        item, place = self.items[number], self.places[number]
+        return self._picture((item, over), place, lambda p: self.cards.draw(p, item, place.width(), place.height(), over))
+
+    def _draw_ahead(self) -> None:
+        until = time.perf_counter() + 0.004
+        far = math.inf if self.isVisible() else self.viewport().height()
+        while self._todo and self.places[self._todo[-1]].top() < far:
+            self._card(self._todo.pop())
+            if time.perf_counter() > until:
+                return
+        self._idle.stop()
+
+    def paintEvent(self, event) -> None:
+        if self.devicePixelRatioF() != self._ratio:  # it went to another screen
+            self._arrange()
+        p, seen = QPainter(self.viewport()), QRectF(event.rect()).translated(0, self._shift)
+        p.fillRect(event.rect(), self.back)
+        if not self.items:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            write(p, self.words, self.viewport().width() / 2, self.viewport().height() / 2, 21, theme.SOFT, room=self.viewport().width() - 20)
+            return
+        corner = p.deviceTransform().map(QPointF(0, 0))  # with a scaling of 125% this can be half a pixel
+        p.translate((round(corner.x()) - corner.x()) / self._ratio, (round(corner.y()) - corner.y()) / self._ratio - self._shift)
+        for place, group in self.bars:
+            if place.intersects(seen):
+                p.drawPixmap(place.topLeft(), self._picture(group.name, place, lambda q, group=group, place=place: self._draw_bar(q, place, group)))
+        for number, place in enumerate(self.places):
+            if place.intersects(seen):
+                p.drawPixmap(place.topLeft(), self._card(number, number == self._over))
+        if self.chosen in self.items:
+            self._draw_line(p, self.places[self.items.index(self.chosen)])
+
+    @staticmethod
+    def _draw_line(p: QPainter, place: QRectF) -> None:
+        """Around the chosen card, like around the bee that you clicked in the hive."""
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for colour, width in ((theme.INK, 5), ("white", 3)):
+            p.setPen(round_pen(colour, width))
+            p.drawRoundedRect(place.adjusted(1, 1, -1, -1), 5, 5)
+
+    @staticmethod
+    def _draw_bar(p: QPainter, place: QRectF, group: Group) -> None:
+        """The name of a group, like Cub Skins and Hive Skins in the Sticker Index of the game."""
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.GROUP))
+        p.drawRoundedRect(QRectF(0, 0, place.width(), place.height()), 6, 6)
+        x, y, room = place.width() / 2, place.height() / 2, place.width() - 40
+        write(p, group.name, x, y + 1.5, 24, theme.INK, room=room, edge=theme.INK, thick=5.5)  # its shadow
+        write(p, group.name, x, y, 24, "white", room=room, edge=theme.INK, thick=5)
+
+
+class Page(QWidget):
+    """A page with cards. The field to search in them is next to the tabs, see Section."""
+
+    NOTHING = ""  # what it says when there is nothing to search in
+
+    def __init__(self, hint: str, grid: Grid, fill: str, inside: QWidget | None = None) -> None:
+        """`inside` is what is on the page, when that is more than only the cards."""
+        super().__init__()
+        self.grid = grid
+        self.search = Search(hint)
+        self.search.changed.connect(self.refresh)
+        self.panel = Panel(inside or grid, 14, fill)
+        self._old = True  # whether it has to be filled again before you see it
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(self.panel)
+
+    def groups(self, words: list[str]) -> list[Group]:
+        """The cards with all of these words."""
+        raise NotImplementedError
+
+    def showEvent(self, _) -> None:
+        self.prepare()
+
+    def prepare(self) -> None:
+        """Before you open it, so that its first cards are already there then."""
+        if self._old:
+            self.refresh()
+
+    def renew(self) -> None:
+        """There is something else to show."""
+        self._old = True
+        if self.isVisible():
+            self.refresh()
+
+    def refresh(self) -> None:
+        self._old = False
+        words = self.search.entry.text().lower().split()
+        self.grid.put(self.groups(words), f"Nothing found for \u201c{' '.join(words)}\u201d." if words else self.NOTHING)

@@ -4,15 +4,15 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QFontInfo, QRawFont, QWheelEvent
+from PySide6.QtGui import QColor, QFontInfo, QPixmap, QRawFont, QRegion, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from bbscalc import cards, theme
-from bbscalc.cards import KINDS, BeeCard
-from bbscalc.draw import picture
-from bbscalc.facts import BEES, kinds_of_bees
-from bbscalc.widgets import wide_of
+from hivehub import cards, theme
+from hivehub.cards import KINDS, BeeCard
+from hivehub.draw import picture
+from hivehub.facts import BEES, kinds_of_bees
+from hivehub.widgets import Glide, wide_of
 
 
 @pytest.fixture
@@ -76,15 +76,23 @@ def test_the_abilities_scroll_when_they_dont_fit(card):
     card.put({"Bee": "Digital", "Level": 15, "Type": "Event"})
     card.fit(0.6, 0, 0, 700)
     middle = QPointF(card.rect().center())
-    for turn, there in ((-120, 110), (-1200, bar.maximum()), (2400, 0)):
+    for turn, there in ((-120, Glide.NOTCH), (-1200, bar.maximum()), (2400, 0)):
         QApplication.sendEvent(
             card, QWheelEvent(middle, card.mapToGlobal(middle), QPoint(), QPoint(0, turn), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
         )  # fmt: skip
         end = time.monotonic() + 10
-        while card._glide.state() != card._glide.State.Stopped:  # it goes there smoothly
+        while card._glide.moving:
             assert time.monotonic() < end
             QTest.qWait(10)
         assert bar.value() == there
+    for there in (0, 33, bar.maximum()):  # while it scrolls only the abilities are drawn again, and that gives the same picture
+        bar.setValue(there)
+        QApplication.processEvents()
+        some, whole = QPixmap(card.size()), QPixmap(card.size())
+        for drawn, part in ((some, card._where), (whole, None)):
+            drawn.fill(QColor("white"))
+            card.render(drawn, card._where.topLeft() if part else QPoint(), QRegion(part) if part else QRegion())
+        assert some.copy(card._where).toImage() == whole.copy(card._where).toImage()
     bar.setValue(40)
     card.put(card.values | {"Level": 16})
     assert bar.value() == 40, "another level doesn't move it"

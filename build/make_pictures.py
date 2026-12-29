@@ -12,7 +12,7 @@ from PIL import Image
 RED = set("Rad Rascal Fire Rage Riley Demon Shy Precise Spicy Crimson Festive".split())
 BLUE = set("Bumble Cool Bubble Bucko Frosty Diamond Ninja Buoyant Tadpole Cobalt Vicious".split())
 WHITE_EYES = {"Carpenter", "Looker"}  # here the black part is white in the game, and the grey part is black
-OUT = Path(__file__).resolve().parent.parent / "bbscalc" / "pictures"
+OUT = Path(__file__).resolve().parent.parent / "hivehub" / "pictures"
 
 for kind in ("bees", "beequips", "models", "faces"):
     (OUT / kind).mkdir(parents=True, exist_ok=True)

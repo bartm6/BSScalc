@@ -30,7 +30,7 @@ desktop.ini
 *.p12
 *.pfx
 
-# Your own hive, honey and settings are in %LOCALAPPDATA%\BBScalc, never in here.
+# Your own hive, honey and settings are in %LOCALAPPDATA%\HiveHub, never in here.
 hive.json
 honey.txt
 settings.json

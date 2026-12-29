@@ -11,4 +11,4 @@ if (process.argv[2] !== 'same') config.version = nextVersion(config.version);
 config.updatedAt = new Date().toISOString();
 await writeFile(path, `${JSON.stringify(config, null, 2)}\n`);
 const { version, revision } = await getAppVersion();
-console.log(`BBScalc is now v${version} · ${revision}`);
+console.log(`HiveHub is now v${version} · ${revision}`);
