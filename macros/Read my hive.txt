@@ -1,9 +1,11 @@
 # BBScalc
 # name: Read my hive
 #
-# Closes the side panel, opens your hive and goes from bee to bee. It points at a bee, which shows its name, level, star,
-# mutation, beequip and hive combo next to the hive. Then it clicks on it for the numbers, and opens its beequip. Every
-# picture is read right away while it goes on, and is gone after that. In the end it closes everything that it opened.
+# Closes the side panel, opens your hive and goes over it in two fast rounds. In the first one it only points at every bee,
+# which shows its name, level, star, mutation, beequip and hive combo next to the hive. In the second one it clicks on every
+# bee for its numbers, and opens its beequip. What didn't work is done once more. Every picture is read right away while it
+# goes on, and is gone after that. Then it goes through your Sticker Book and the Index in there. In the end it closes
+# everything that it opened.
 
 s = scale()  # 1.5 when Windows is set to 150%
 u = s / 1.5  # one pixel of a screen with 150%, for sizes that were measured on such a screen
@@ -663,6 +665,7 @@ sides = [-1, -1, -1, 1, 1]  # where the text shows up for each of the 5 columns,
 flight = []  # how the first texts fly to their place, for the log
 places = []  # where the texts were, for the log
 last_text = None  # the text of the last bee, because the game can still show that one
+no_panel = False  # whether it saw that no panel is open, since the last click on a bee
 nudge = int(s) + 1  # the smallest movement that the game always notices, which is too small to see
 
 def same_text(a, b):
@@ -715,7 +718,7 @@ def point_at(column, row, seconds):
     # Points at a bee, and gives a picture of the text about it, or None when there is none. That text is next to the hive,
     # left or right of the bee. For a bee in a hive combo it's next to one of the other bees of that combo. It has to look
     # the same twice, because first it flies to its place.
-    global last_text
+    global last_text, no_panel
     x, y = place_of(column, row)
     mouse(x, y)
     start = nudged = clock()
@@ -724,19 +727,18 @@ def point_at(column, row, seconds):
     top, bottom = [min(heights) - 90 * s, max(heights) + 330 * s] if heights else [y - 75 * s, y + 75 * s]
     exactly = None if heights else y
     side = sides[column]
-    sure = False  # whether the last panel is gone, because the game shows no texts while it's there
     before = since = None
     while clock() - start < seconds:
         passed = clock() - start
-        if not sure and clock() - shut_at > 0.35:
-            sure = True
-            if panel_top() is not None:
+        if not no_panel and clock() - shut_at > 0.35:
+            no_panel = True
+            if panel_top() is not None:  # the game shows no texts while it's there
                 close_panel(True)
                 mouse(x, y)
                 start = nudged = clock()
                 passed = 0
-        if exactly is not None and not before and passed > 0.55:
-            top, bottom, exactly = 0, height(), None  # it isn't next to its bee, so it looks everywhere next to the hive
+        if bottom - top < height() and not before and passed > 0.55:
+            top, bottom, exactly = 0, height(), None  # it isn't where it should be, so it looks everywhere next to the hive
         text = find_text(side, top, bottom, exactly)
         if not text and (heights or passed > 0.35):
             text = find_text(-side, top, bottom, exactly)
@@ -822,6 +824,8 @@ quick = True  # quick clicks are enough, until the game misses too many of them
 missed_clicks = 0
 too_soon = 0  # how often a click on the red X didn't work, because the panel was only just there
 shut_at = 0  # when it clicked the red X for the last time
+rest = 0  # how long the game needs after a panel before it notices a click on the next bee. This goes up when it misses one
+shows_up = []  # after how many seconds the panels showed up, to know when the game missed a click
 moves = []  # how the first panel slides in, for the log
 
 def close_panel(sure=False):
@@ -881,26 +885,33 @@ def numbers_of(bee, seconds):
     # which bee it is, the panel does.
     global rest_y
     start = seen_at = clock()
-    before = checked = title = since = still = None
+    before = checked = title = since = still = other_tab = None
     shown = False
+    patience = min(seconds / 2, max(0.25, 2.5 * max(shows_up))) if len(shows_up) > 2 else seconds / 2
     while clock() - start < seconds or since is not None:
         p = see_panel()
         if p:
-            shown = True
+            if not shown:
+                shown = True
+                shows_up.append(clock() - start)
             if len(moves) < 40 and last_numbers is None:
                 moves.append([round(clock() - start, 2), p.y])
             if not still or abs(p.y - still[0]) > 1 or clock() - seen_at > 0.08:
                 still = [p.y, clock()]
             seen_at = clock()
-        elif not shown and clock() - start > seconds / 2:
+        elif not shown and clock() - start > patience:
             break  # the game missed the click
         at_rest = p and (rest_y is not None and abs(p.y - rest_y) <= 1 or clock() - still[1] > 0.14)
         if at_rest and before and abs(p.y - before.y) <= 1:
             if like(colour(p, panel_left + 20 * u, p.y + 577 * u), [143, 132, 68], 16):
-                click(panel_left + 116 * u, p.y + 591 * u)  # the tab Stats, because the other one was open
+                other_tab = other_tab or clock()  # it can also look like that for a moment, while the panel pops up
+                if clock() - other_tab > 0.12:
+                    click(panel_left + 116 * u, p.y + 591 * u)  # the tab Stats, because the other one is open
+                    other_tab = None
                 before = None
                 wait(0.03)
                 continue
+            other_tab = None
             name = part(p, panel_left + 70 * u, p.y, 388 * u, 57 * u)
             if not checked or alike(checked, name, 12) < 0.995:
                 checked = name
@@ -915,7 +926,8 @@ def numbers_of(bee, seconds):
                 if since is None:
                     since = clock()
                 steady = same(before, p, [[0, 0], [2, 5]])  # the energy can change all the time
-                if steady and (not old or clock() - since > 0.8) or clock() - since > 1.2:
+                fresh = not old or clock() - start > 0.85 and clock() - since > 0.3
+                if steady and fresh or clock() - since > 1.2:
                     rest_y = p.y
                     if not bee["name"]:
                         bee["name"], bee["level"] = title
@@ -926,13 +938,14 @@ def numbers_of(bee, seconds):
         wait(0.004)
     return None
 
-def open_bee(bee):
-    # Gives a picture of the panel of a bee. The first click on it already happened.
-    global quick, missed_clicks, last_numbers, stray
-    for tries in range(4):
+def open_bee(bee, most):
+    # Gives a picture of the panel of a bee. The first click on it already happened. It clicks at most so many times.
+    global quick, missed_clicks, last_numbers, stray, rest
+    for tries in range(most):
         if tries and panel_top() is None:  # otherwise the game was only a bit late
             missed_clicks += 1
-            quick = quick and missed_clicks < 4
+            quick = quick and missed_clicks < 6
+            rest = min(0.4, rest + 0.1)
             mouse(bee["x"], bee["y"])
             wait(0.1)
             click(quick=False)
@@ -1192,6 +1205,238 @@ def add_beequip(column, row, p):
     )
 
 
+# ---------- the Sticker Book
+
+# There are also buttons in the Sticker Book that cost tickets, or that take all stickers off your hive. So it never clicks
+# there, except on the button Index, and only when it can read that word on it.
+
+paper = [217, 205, 67]  # around the stickers
+yellow_bar = [255, 249, 64]  # at the top, behind the words Sticker Book
+list_bottom = 0
+
+def button(x, y, w, h, words):
+    # clicks on a button at the left, but only when it says this
+    if not has(words, read(look(x * s, y * s, w * s, h * s))):
+        return False
+    click((x + w / 2) * s, (y + h / 2) * s)
+    return True
+
+def on_the_list():
+    mouse(4 * s, 500 * s)  # the list only scrolls when the mouse is on it, and here are no stickers
+
+def book_is_open():
+    return red_cross() and like(colour(look(6 * s, 176 * s, 3 * s, 3 * s), 7 * s, 177 * s), yellow_bar)
+
+def open_book():
+    # the icon at the top left, and then the button Sticker Book above your items
+    global list_bottom
+    for tries in range(4):
+        close_side_panel()
+        click(icons[0] * s, icons_y)
+        on_the_list()
+        start = clock()
+        while open_tab() != icons[0] and clock() - start < 0.6:
+            wait(0.02)
+        wait(0.1)
+        if tries:
+            scroll(40)  # that button is all the way at the top
+            wait(0.2)
+        if button(35, 215, 121, 40, "Sticker Book"):
+            on_the_list()
+            start = clock()
+            while clock() - start < 1.2:
+                if book_is_open():
+                    wait(0.1)
+                    p = look(2 * s, 169 * s, 5 * s, height() - 169 * s)
+                    list_bottom = p.y + p.h
+                    while list_bottom > p.y + 1 and not like(colour(p, 4 * s, list_bottom - 1), paper, 8):
+                        list_bottom -= 1
+                    return list_bottom - p.y > 150 * s
+                wait(0.02)
+    return False
+
+def the_list():
+    return look(0, 169 * s, 306 * s, list_bottom - 169 * s)
+
+def not_moved(a, b):
+    # whether two pictures of the list are the same. A strip of it is enough to see that
+    one, other = [part(p, 40 * s, p.y, 60 * s, p.h) for p in [a, b]]
+    return alike(one, other, 6) > 0.999
+
+reaction = 0.2  # seconds between a turn of the mouse wheel and what it does to the list. A slow computer needs more time
+
+def settled(before=None):
+    # a picture of the list once it stands still. With `before` it first gives it time to become something else than that
+    global reaction
+    start = clock()
+    changed = before is None
+    patience = 0.2 + 4 * reaction
+    last = the_list()
+    while clock() - start < patience + 1:
+        wait(0.03)
+        p = the_list()
+        if not changed and not not_moved(before, p):
+            changed = True
+            reaction = max(0.7 * reaction, clock() - start)
+        if not_moved(last, p) and (changed or clock() - start > patience):
+            return p
+        last = p
+    return last
+
+came_down = 0  # how many notches of the mouse wheel it went down
+
+def to_the_top(sure=False):
+    # Back up as far as it came down. With sure=True it goes on until the list really doesn't move anymore.
+    global came_down
+    on_the_list()
+    p = settled()
+    notches = came_down + 2
+    known = came_down > 0 and not sure
+    came_down = 0
+    for tries in range(20):
+        scroll(notches)
+        new = settled(p)
+        if known or not_moved(p, new):
+            return new
+        p, notches = new, 15
+    return p
+
+def go_through(job, second):
+    # From the top to the bottom of the list. Every picture of it goes to job(), with how far it was scrolled by then. It works
+    # out how far one notch of the mouse wheel goes. The second time it first makes sure that it's at the top, and takes
+    # smaller steps.
+    global came_down
+    most = 0.3 if second else 0.6  # which part of the list it goes at once
+    on_the_list()
+    p = to_the_top(True) if second else settled()
+    later(lambda p=p: job(p, 0))
+    far = ends = lost = step_size = 0
+    notches = 1
+    while ends < 2 and lost < 5:
+        scroll(-notches)
+        came_down += notches
+        new = settled(p)
+        gone = moved(p, new)
+        if gone is None:  # too far to know what comes after what
+            lost += 1
+            scroll(notches)
+            back = settled(new)
+            above = moved(back, p)
+            if above is None:
+                return False
+            far -= above
+            p = back
+            notches = max(1, notches // 2)
+        elif gone < 3:
+            ends += 1  # it's at the bottom, or the game missed it
+        else:
+            ends = 1 if gone < 0.8 * notches * step_size else 0  # not as far as it should, so it's almost sure that this is the bottom
+            step_size = step_size or gone / notches
+            far += gone
+            notches = max(1, int(most * new.h / step_size))
+            p = new
+            later(lambda p=p, far=far: job(p, far))
+    return lost < 5
+
+def remember(found, p, far):
+    # adds the stickers on this picture of the list. One can be on two pictures, and then it's at the same place
+    for one in stickers(p):
+        y = one.y + far
+        if not any(abs(y - other[1]) < 20 * s and abs(one.x - other[2]) < 20 * s for other in found):
+            found.append([one.name, y, one.x, one.stacked])
+
+def counts_on(p):
+    # Above every part of the Index the game says "You have 84/259 Hive Stickers types in your Sticker Book", and the same for your
+    # Sticker Stack. Those are to check whether everything was found.
+    for l in read(p, 230 * s, 320 * s):
+        one = match("([0-9O]+) ?/ ?[0-9O]+ (.+) types? in your Sticker (Book|Stack)", l.text)
+        if one:
+            told[one[2] + " " + one[1].replace(" ", "")] = int(number(one[0]) or 0)  # sometimes it reads "Vou chers"
+
+def told_in(place):
+    # how many different ones the game says that you have there, or None when it couldn't read all four of those lines
+    counts = [told[name] for name in told if name.startswith(place)]
+    return sum(counts) if len(counts) == 4 else None
+
+told = {}
+
+def everything_read():
+    while to_read():
+        wait(0.01)
+
+def slots_filled():
+    # How many stickers the game says that you have, at the top of the Sticker Book: "97/" with "104" below it. That slash
+    # often looks like a 1. Gives None when it isn't sure.
+    text = " ".join([l.text for l in read(look(12 * s, 284 * s, 84 * s, 34 * s))]).replace("O", "0")
+    found = match("([0-9]+) *(/?)[^F]*Filled[^0-9]*([0-9]+)", text)
+    if not found:
+        return None
+    filled, slash, most = found
+    if not slash and (filled.startswith("0") or int(filled) > int(most)):
+        filled = filled[:-1]
+    elif not slash and filled.endswith("1"):
+        return None
+    return int(filled or 0)
+
+def collect_stickers():
+    # Which stickers you have and how many, and which ones are in the Sticker Stack. Gives whether that worked.
+    global came_down
+    start = clock()
+    if not open_book():
+        note(f"the Sticker Book didn't open, tab: {open_tab()}, red X: {red_cross()}")
+        close_side_panel()
+        return False
+    filled = slots_filled()
+    in_book = []
+    for second in [False, True]:
+        again = []
+        go_through(lambda p, far: remember(again, p, far), second)
+        everything_read()
+        if len(again) > len(in_book):
+            in_book = again
+        note(f"stickers in the book: {len(again)}, and the game says {filled}. Not known: {len([one for one in again if not one[0]])}")
+        if filled is None or len(in_book) >= filled:
+            break
+    amounts = {}
+    for name, y, x, stacked in in_book:
+        if name:
+            amounts[name] = amounts.get(name, 0) + 1
+
+    index = []
+    for tries in range(5):  # until the button works. That one is at the top, but maybe that part doesn't scroll away
+        before = the_list()
+        if button(217, 251, 74, 25, "Index"):
+            on_the_list()
+            new = settled(before)
+            if alike(before, new, 16) < 0.8 or any(one.w < 57 * s for one in stickers(new)):  # five next to each other, instead of four
+                came_down = 0
+                for second in [False, True]:
+                    again = []
+                    go_through(lambda p, far: remember(again, p, far) or far < 1100 * s and counts_on(p), second)
+                    everything_read()
+                    if len(again) >= len(index):
+                        index = again
+                    checks = len([one for one in index if one[3]])
+                    if len(index) > 285 and told_in("Stack") in [None, checks]:  # there are 291, or more when the game has new ones
+                        break
+                break
+        to_the_top(tries > 0)
+    in_stack = {}
+    for name, y, x, stacked in index:
+        if name:
+            in_stack[name] = stacked
+    note(f"stickers in the Index: {len(index)}, not known: {len(index) - len(in_stack)}, in the stack: {sum(in_stack.values())}, took {clock() - start:.1f} s")
+    note(f"different ones in the book: {len(amounts)}. The game says {told_in('Book')} there, and {told_in('Stack')} in the stack: {told}")
+    if amounts or filled == 0:
+        add(Book=amounts)
+    if in_stack:
+        add(Stack=in_stack)
+    if not open_tab():
+        to_the_top()  # because the red X is there
+    close_side_panel()
+    return len(index) > 200 and (filled is None or len(in_book) >= filled)
+
+
 # ---------- what it does
 
 step("Opening your hive")
@@ -1213,8 +1458,8 @@ started = clock()
 seen = {}  # every bee, as [bee, whether its numbers are there, whether its beequip is there]
 times = []  # for the log
 failed = 0  # the bees after each other that didn't open
-strange = 0  # goes up with every slot where a text should be, but isn't
-blanks = []  # the slots that aren't plain, but where it couldn't read anything, as [column, row]
+strange = 0  # the slots that aren't plain, but where no text showed up
+blanks = []  # those slots, as [column, row]
 clicked_at = 0  # when it clicked on a bee for the last time
 
 def add_bee(bee):
@@ -1229,45 +1474,6 @@ def add_bee(bee):
         Mutation=bee["mutation"], Beequip=bee["beequip"].strip("?"), Combo=bee["combos"], ComboText=texts,
         ComboColor=f"#{around[0]:02x}{around[1]:02x}{around[2]:02x}" if around and bee["combos"] else "",
     )
-
-def numbers_and_beequip(bee, known_already):
-    # Its numbers, from the panel that is opening now, and its beequip. Gives whether those are there. When it isn't known
-    # already, because the text about it couldn't be read, its name, level and mutation come from that panel too.
-    p = open_bee(bee)
-    if not p:
-        return [False, False]
-    tags = tags_beside_panel()
-    more = [tag for tag in tags if not bee[tag]]
-    if "mutation" in more:
-        bee["mutation"] = mutation_on_tag()
-    if "beequip" in more:
-        bee["beequip"] = "?"  # the screen that opens tells which one
-    if more or not known_already:
-        note(f"{bee['name']} at {bee['column'] + 1}-{bee['row'] + 1} has {tags}, and on its panel was more than next to the hive")
-        add_bee(bee)
-    later(lambda: read_panel(bee["column"], bee["row"], p))
-    screen = look_at_beequip(bee) if bee["beequip"] else None
-    if screen:
-        if bee["beequip"] != name_on_screen:
-            bee["beequip"] = name_on_screen
-            add_bee(bee)
-        later(lambda: add_beequip(bee["column"], bee["row"], screen))
-    close_panel()
-    return [True, screen is not None]
-
-def click_on_bee(column, row):
-    # Never while a beequip is open, because then the game could do something else with a click on a bee.
-    global clicked_at, not_closed_yet
-    if failed < 4:
-        if not_closed_yet and beequip_is_open():
-            note("the last beequip was still open")
-            close_side_panel()
-            x, y = place_of(column, row)
-            mouse(x, y)
-            wait(0.1)
-        not_closed_yet = False
-        click(quick=quick)
-        clicked_at = clock()
 
 def hive_is_there():
     # whether the lowest cells still look like they did at the start
@@ -1287,16 +1493,12 @@ def start_over(column, row):
     mouse(hive_edge(sides[column]) + sides[column] * 30 * s, middle_of(column, row)[1])  # next to the hive, so that the bee gets a new chance
     wait(0.1)
 
-def do_bee(column, row):
-    # Points at a bee for its name, star, mutation, beequip and combo, and clicks it for its numbers.
-    # Says whether there is a bee.
-    global failed, strange
-    start = clock()
-    x, y = place_of(column, row)
-    while behind_panel(x, y) and panel_top() is not None and clock() - start < 0.5:
-        wait(0.005)  # the panel of the last bee is still closing
+def text_of(column, row):
+    # Points at a slot. Gives a picture of the text about its bee, and whether there is a bee. When no text shows up, it tries
+    # that once more.
+    global strange
     plain = is_plain(column, row)
-    text = point_at(column, row, 0.5 if plain or seen_before(column, row) else 0.9)
+    text = point_at(column, row, 0.4 if plain or seen_before(column, row) else 0.9)
     there = text is not None
     if not text and not plain:
         there = combos[column][row] is not None or has_level(column, row)
@@ -1304,58 +1506,95 @@ def do_bee(column, row):
         start_over(column, row)
         text = point_at(column, row, 0.9 if there else 1.5)
         there = there or text is not None  # with only its panel it knows everything too
-        if not there and len(without_text) < 5:
-            without_text.append(inside_of(column, row))
-    if there:
-        click_on_bee(column, row)
-    pointed = clock()
+        if not there:
+            strange += 1
+            blanks.append([column, row])
+            if len(without_text) < 5:
+                without_text.append(inside_of(column, row))
+    return [text, there]
+
+def meet(column, row, text):
+    # Reads the text about a bee. When there is none, or when it can't be read, the panel of the bee tells everything.
     bee = read_text(text, column, row) if text else None
-    known_already = bee is not None
     if not bee:
         bee = {"name": "", "level": 0, "mutation": "", "beequip": "", "combos": [], "gifted": lit(hive, [size, right_by, down_by], column, row)}
-    bee["row"], bee["column"], bee["x"], bee["y"] = row, column, x, y
-    if known_already:
+    bee["row"], bee["column"] = row, column
+    bee["x"], bee["y"] = place_of(column, row)
+    old = seen.get((column, row), [bee, False, False])
+    seen[(column, row)] = [bee, old[1], old[2] and old[0]["beequip"] == bee["beequip"]]
+    if bee["name"]:
         fill_in(bee)
+        in_its_combo(bee)
         add_bee(bee)
-    opened, equipped = numbers_and_beequip(bee, known_already) if there and failed < 4 else [False, False]
-    if there:
-        failed = 0 if opened else failed + 1
-    if not bee["name"]:
-        if not plain:
-            blanks.append([column, row])
-            strange += 2 if there else 1
-        return False
-    title, expected = in_combo.get((column, row), ["", ""])
+
+def in_its_combo(bee):
+    # whether another bee already told that this one is in a hive combo, and it didn't know that yet
+    title, expected = in_combo.get((bee["column"], bee["row"]), ["", ""])
     if title and not bee["combos"] and expected.split()[-1] == bee["name"]:
         bee["combos"] = [title]
+        return True
+    return False
+
+def click_on_bee(bee):
+    # Not while the last panel is there, because then the game can miss it. And never while a beequip is open, because then
+    # the game could do something else with it.
+    global clicked_at, not_closed_yet, no_panel, too_soon
+    mouse(bee["x"], bee["y"])
+    start = clock()
+    while clock() - start < 0.4 and (panel_top() is not None or not_closed_yet and beequip_is_open()):
+        wait(0.005)
+    if clock() - start < 0.4:
+        too_soon = max(0, too_soon - 0.1)  # the red X worked, so after a while it tries to be faster again
+    else:
+        close_panel(True)
+        if not_closed_yet and beequip_is_open():
+            note("the last beequip was still open")
+            close_side_panel()
+        mouse(bee["x"], bee["y"])
+        wait(0.1)
+    not_closed_yet = no_panel = False
+    wait(rest)
+    click(bee["x"] + nudge, bee["y"], quick=quick)  # with a movement, because it didn't notice the mouse while the panel was closing
+    clicked_at = clock()
+
+def open_up(column, row, most):
+    # Clicks on a bee for its numbers, and on its beequip. When the text about it couldn't be read, or when that was too soon to
+    # be complete, its panel tells the rest too.
+    global failed
+    start = clock()
+    one = seen[(column, row)]
+    bee = one[0]
+    known_already = bee["name"] != ""
+    click_on_bee(bee)
+    p = open_bee(bee, most)
+    failed = 0 if p else failed + 1
+    if not p:
+        return
+    one[1] = True
+    tags = tags_beside_panel()
+    more = [tag for tag in tags if not bee[tag]]
+    if "mutation" in more:
+        bee["mutation"] = mutation_on_tag()
+    if "beequip" in more:
+        bee["beequip"] = "?"  # the screen that opens tells which one
+    if in_its_combo(bee) or more or not known_already:
+        note(f"{bee['name']} at {column + 1}-{row + 1} has {tags}, and on its panel was more than next to the hive")
         add_bee(bee)
-    old = seen.get((column, row), [bee, False, False])
-    seen[(column, row)] = [bee, opened or old[1], equipped or old[2] and old[0]["beequip"] == bee["beequip"]]
-    times.append(f"{pointed - start:.2f}+{clock() - pointed:.2f}")
-    return True
+    later(lambda: read_panel(column, row, p))
+    screen = look_at_beequip(bee) if bee["beequip"] else None
+    if screen:
+        one[2] = True
+        if bee["beequip"] != name_on_screen:
+            bee["beequip"] = name_on_screen
+            add_bee(bee)
+        later(lambda: add_beequip(column, row, screen))
+    close_panel()
+    times.append(round(clock() - start, 2))
 
 def looks_like_no_other(column, row):
     # Slots without a bee all look the same. So one without a text that looks like no other one has a bee after all.
     p = inside_of(column, row)
     return not any(alike(p, inside_of(c, r), 30) > 0.85 for c, r in blanks if c != column or r != row)
-
-total = sum(slots)
-number_now = 0
-for column in range(5):
-    failed = min(failed, 3)  # every column gets another chance
-    for row in range(10 - slots[column]):
-        add(Row=row + 1, Column=column + 1, Locked="yes")
-    if column in [2, 4]:  # about every 20 seconds
-        add(Honey=honey())
-    for row in range(10 - slots[column], 10):
-        step("Collecting hive data", f"{number_now} / {total}", number_now / total)
-        do_bee(column, row)
-        number_now += 1
-        if strange >= 6 and not seen:
-            fail("Couldn't read your bees.", "Your hive is open, but no text showed up next to it.")
-    note(f"seconds per bee in column {column + 1}: {times}")
-    times = []
-step("Collecting hive data", f"{total} / {total}", 1)
 
 def look_up_combos():
     # A hive combo can also be found by its bees, because no two combos have the same bees in the same shape.
@@ -1372,33 +1611,71 @@ def look_up_combos():
                 add_bee(bee)
 
 def incomplete(place):
-    # whether something of this bee is still missing: its numbers, its beequip or its combo
+    # whether something of this bee is still missing: its name, its numbers, its beequip or its combo
     bee, opened, equipped = seen[place]
-    return not opened or bee["beequip"] and not equipped or combos[place[0]][place[1]] and not bee["combos"]
+    return not bee["name"] or not opened or bee["beequip"] and not equipped or combos[place[0]][place[1]] and not bee["combos"]
+
+# the first round: point at every bee, and read the text about it while the mouse is already on its way to the next one
+total = sum(slots)
+done_now = 0
+for column in range(5):
+    for row in range(10 - slots[column]):
+        add(Row=row + 1, Column=column + 1, Locked="yes")
+    for row in range(10 - slots[column], 10):
+        step("Looking at your bees", f"{done_now} / {total}", done_now / total)
+        text, there = text_of(column, row)
+        if there:
+            later(lambda column=column, row=row, text=text: meet(column, row, text))
+        done_now += 1
+        if strange >= 6 and strange == done_now:
+            fail("Couldn't read your bees.", "Your hive is open, but no text showed up next to it.")
+everything_read()
+note(f"the first round took {clock() - started:.1f} s for {len(seen)} bees, without a name: {len([1 for one in seen.values() if not one[0]['name']])}")
+
+# the second round: click on every bee for its numbers and its beequip
+second = clock()
+done_now = 0
+last_column = None
+for column, row in list(seen):
+    if column != last_column:
+        last_column = column
+        failed = min(failed, 3)  # every column gets another chance
+        if column in [0, 2, 4]:  # about every 15 seconds
+            add(Honey=honey())
+    step("Reading their numbers", f"{done_now} / {len(seen)}", done_now / len(seen))
+    if failed < 4:
+        open_up(column, row, 2)
+    done_now += 1
+note(f"the second round took {clock() - second:.1f} s, seconds per bee: {times}")
 
 # everything that didn't work is done once more
 look_up_combos()
 failed = 0
 ended = clock()
-not_read = [[column, row] for column, row in blanks if looks_like_no_other(column, row)]
-again = [place for place in seen if incomplete(place)]
 unread = 0
-for column, row in not_read:
-    if clock() - ended > 20 or not do_bee(column, row):
+again = [[column, row] for column, row in blanks if looks_like_no_other(column, row)] + [[column, row] for column, row in seen if incomplete((column, row))]
+for column, row in again:
+    if clock() - ended < 40:
+        step("Looking once more", f"{column + 1}-{row + 1}")
+        start_over(column, row)
+        text, there = text_of(column, row)
+        if there:
+            meet(column, row, text)
+            open_up(column, row, 4)
+    if (column, row) not in seen or not seen[(column, row)][0]["name"]:
         unread += 1
         add(Row=row + 1, Column=column + 1, Bee="?")
-for column, row in again:
-    if clock() - ended < 30:
-        start_over(column, row)
-        do_bee(column, row)
 look_up_combos()
 beequips = len([one for one in seen.values() if one[0]["beequip"]])
-note(f"looked at {len(seen)} bees and {beequips} beequips in {clock() - started:.1f} s, once more: {len(not_read)} and {len(again)}, missed clicks: {missed_clicks}, X too soon: {too_soon}")
+note(f"looked at {len(seen)} bees and {beequips} beequips in {clock() - started:.1f} s, once more: {len(again)}, missed clicks: {missed_clicks}, rest: {rest:.1f}, X too soon: {too_soon:.1f}")
+note(f"the panels showed up after {[round(one, 2) for one in shows_up]}")
 note(f"the first panel: {moves}")
 note(f"the first texts, as [seconds, from the edge, too high, height of the name]: {flight}")
 note(f"where the texts were: {places}")
 
 close_panel(True)
+step("Collecting stickers", "Going through your Sticker Book")
+stickers_read = collect_stickers()
 close_side_panel()
 off_the_hive()
 free()  # from here on it only reads the last pictures
@@ -1407,11 +1684,13 @@ while to_read():
     if clock() - waiting > 0.3:
         step("Reading the last numbers")
     wait(0.02)
-missed = len([one for one in seen.values() if not one[1] or one[0]["beequip"] and not one[2]])  # its combo can be a new one
+missed = len([one for one in seen.values() if one[0]["name"] and (not one[1] or one[0]["beequip"] and not one[2])])  # its combo can be a new one
 problems = []
 if unread:
     problems.append(f"{unread} couldn't be read, see the ?")
 if missed:
     problems.append("1 isn't complete" if missed == 1 else f"{missed} aren't complete")
+if not stickers_read:
+    problems.append("not all stickers could be read")
 note(f"{len(seen)} bees read, {beequips} of them have a beequip")
 done("Finished collecting data", ", ".join(problems))

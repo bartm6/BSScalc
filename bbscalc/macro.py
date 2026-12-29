@@ -29,7 +29,7 @@ _PLAIN = {
 }  # fmt: skip
 _AFTER_A_DOT = set(
     "text x y w h lower upper title strip split splitlines startswith endswith replace find count join append extend "
-    "insert pop remove index sort reverse copy get items keys values update isdigit".split()
+    "insert pop remove index sort reverse copy get items keys values update isdigit name stacked".split()
 )
 
 

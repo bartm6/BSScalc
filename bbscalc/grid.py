@@ -1,4 +1,4 @@
-"""Cards next to each other, each as high as it has to be, with a gap between two groups.
+"""Cards in straight rows, in groups that each have a bar with their name above them. Every card in a row is equally high.
 
 Scrolling only has to put pictures in their place: the parts of a card are drawn once and stay in memory. The cards that
 you can't see yet are drawn when there is nothing else to do, so that they are ready before you get there.
@@ -7,16 +7,27 @@ from __future__ import annotations
 
 import math
 import time
+from typing import NamedTuple
 
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame
 
 from . import theme
-from .draw import write
+from .draw import draw_tag, write
 
-GAP, BETWEEN = 10, 46  # the room between two cards, and between two groups
+GAP, BETWEEN = 10, 40  # the room between two cards, and between two groups
+BAR = 38  # how high the bar with the name of a group is
 NOTCH = 110  # so far it scrolls for one notch of the mouse wheel
+
+
+class Group(NamedTuple):
+    """Cards that belong together, with a bar above them. The ones that you use in your own hive have their own colour."""
+
+    name: str
+    items: list
+    yours: bool = False
+    tag: str = ""  # a label at the left side of that bar
 
 
 def paper(wide: float, high: float, ratio: float) -> tuple[QPixmap, QPainter]:
@@ -40,20 +51,21 @@ class Grid(QAbstractScrollArea):
     """`cards` knows how a card looks:
 
     WIDE: the smallest width of a card
-    height(item, wide): how high it is
-    boxes(p, item, place): draws the boxes of a card
+    height(item, wide): how high it has to be
+    boxes(p, item, place, yours): draws the boxes of a card
     parts(item, wide, ratio): the pictures on them, each with its place on the card. `ratio` is the display scaling
     """
 
     def __init__(self, cards, back: str) -> None:
         super().__init__()
-        self._cards, self._back = cards, QColor(back)
+        self.cards, self.back = cards, QColor(back)
         self.items: list = []
         self.words = ""  # what it says when there are no cards
         self.places: list[QRectF] = []  # where every card is, from the top of the list
-        self._groups: list[list] = []
-        self._lines: list[float] = []  # how high the lines between the groups are
-        self._wide, self._ratio = 0.0, 0.0
+        self.bars: list[tuple[QRectF, Group]] = []  # the names of the groups
+        self.wide, self._ratio = 0.0, 0.0
+        self._groups: list[Group] = []
+        self._yours = 0  # so many of the cards are your own. Those come first
         self._parts: dict = {}
         self._todo: list = []
         self._idle = QTimer(self, interval=0)
@@ -70,10 +82,11 @@ class Grid(QAbstractScrollArea):
 
     # ---------------------------------------------------------- where everything is
 
-    def put(self, groups: list[list], words: str) -> None:
-        """Show these cards. There is a gap between two groups."""
-        self._groups, self.words = [group for group in groups if group], words
-        self.items = [item for group in self._groups for item in group]
+    def put(self, groups: list[Group], words: str) -> None:
+        """Show these cards. `words` is what it says when there are none."""
+        self._groups, self.words = [group for group in groups if group.items], words
+        self.items = [item for group in self._groups for item in group.items]
+        self._yours = sum(len(group.items) for group in self._groups if group.yours)
         self._glide.stop()
         self._arrange()
         self._bar.setValue(0)
@@ -88,24 +101,24 @@ class Grid(QAbstractScrollArea):
         self._idle.stop()  # the page that you look at now goes first
 
     def _arrange(self) -> None:
-        """Every next card goes where there is room first, so that there are no holes between high and low ones."""
+        """In rows from left to right. A row is as high as its highest card."""
         ratio, room = self.devicePixelRatioF(), self.width() - self._bar.sizeHint().width()  # also when there is no bar
-        across = max(1, int((room + GAP) // (self._cards.WIDE + GAP)))
+        across = max(1, int((room + GAP) // (self.cards.WIDE + GAP)))
         wide = math.floor((room - GAP * (across - 1)) / across * ratio) / ratio
-        if (wide, ratio) != (self._wide, self._ratio):
-            self._wide, self._ratio = wide, ratio
+        if (wide, ratio) != (self.wide, self._ratio):
+            self.wide, self._ratio = wide, ratio
             self._parts.clear()
-        top, self.places, self._lines = 0.0, [], []
+        columns = [self._snap(i * (wide + GAP)) for i in range(across)]
+        top, self.places, self.bars = 0.0, [], []
         for group in self._groups:
-            if self.places:
-                self._lines.append(top + BETWEEN / 2 - GAP)
-                top += BETWEEN - GAP
-            lowest = [top] * across
-            for item in group:
-                column, high = lowest.index(min(lowest)), self._cards.height(item, wide)
-                self.places.append(QRectF(self._snap(column * (wide + GAP)), self._snap(lowest[column]), wide, self._snap(high)))
-                lowest[column] += high + GAP
-            top = max(lowest)
+            top += BETWEEN - GAP if self.bars else 0
+            self.bars.append((QRectF(0, self._snap(top), columns[-1] + wide, BAR), group))
+            top += BAR + GAP
+            for first in range(0, len(group.items), across):
+                row = group.items[first : first + across]
+                high = max(self.cards.height(item, wide) for item in row)
+                self.places += [QRectF(left, self._snap(top), wide, self._snap(high)) for left, _ in zip(columns, row)]
+                top += high + GAP
         self._bar.setPageStep(self.viewport().height())
         self._bar.setRange(0, max(0, math.ceil(top - GAP) - self.viewport().height()))
         self._todo = [item for item in reversed(self.items) if item not in self._parts]
@@ -147,7 +160,7 @@ class Grid(QAbstractScrollArea):
 
     def _parts_of(self, item) -> list[tuple[QPointF, QPixmap]]:
         if item not in self._parts:
-            self._parts[item] = self._cards.parts(item, self._wide, self._ratio)
+            self._parts[item] = self.cards.parts(item, self.wide, self._ratio)
         return self._parts[item]
 
     def _draw_ahead(self) -> None:
@@ -161,17 +174,30 @@ class Grid(QAbstractScrollArea):
         if self.devicePixelRatioF() != self._ratio:  # it went to another screen
             self._arrange()
         p, seen = QPainter(self.viewport()), QRectF(event.rect()).translated(0, self._shift)
-        p.fillRect(event.rect(), self._back)
+        p.fillRect(event.rect(), self.back)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if not self.items:
             write(p, self.words, self.viewport().width() / 2, self.viewport().height() / 2, 21, theme.SOFT, room=self.viewport().width() - 20)
             return
         corner = p.deviceTransform().map(QPointF(0, 0))  # with a scaling of 125% this can be half a pixel
         p.translate((round(corner.x()) - corner.x()) / self._ratio, (round(corner.y()) - corner.y()) / self._ratio - self._shift)
-        for y in self._lines:
-            p.fillRect(QRectF(0, self._snap(y), self.viewport().width(), 2), self._back.darker(120))
-        for item, place in zip(self.items, self.places):
+        for place, group in self.bars:
             if place.intersects(seen):
-                self._cards.boxes(p, item, place)
+                self._draw_bar(p, place, group)
+        for i, (item, place) in enumerate(zip(self.items, self.places)):
+            if place.intersects(seen):
+                self.cards.boxes(p, item, place, i < self._yours)
                 for at, part in self._parts_of(item):
                     p.drawPixmap(place.topLeft() + at, part)
+
+    def _draw_bar(self, p: QPainter, place: QRectF, group: Group) -> None:
+        """The name of a group, like Cub Skins and Hive Skins in the Sticker Index of the game."""
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.YOURS if group.yours else theme.OTHERS))
+        p.drawRoundedRect(place, 6, 6)
+        middle, room = place.center(), place.width() - 300
+        write(p, group.name, middle.x(), middle.y() + 1.5, 24, theme.INK, room=room, edge=theme.INK, thick=5.5)  # its shadow
+        write(p, group.name, middle.x(), middle.y(), 24, "white", room=room, edge=theme.INK, thick=5)
+        write(p, str(len(group.items)), place.right() - 16, middle.y(), 18, theme.INK, side="right")
+        if group.tag:
+            draw_tag(p, QPointF(place.left() + 11, middle.y() - 12), group.tag, 0.72)

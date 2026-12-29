@@ -340,10 +340,11 @@ def test_the_honey_graph(window, monkeypatch):
         graph._look(50)
         window.grab()
         assert [one for _, one in graph.points] == honey
-        assert graph.steps[0] <= min(honey) and graph.steps[-1] > max(honey) and graph.steps[0] > 0
-        assert graph.place(*max(graph.points, key=lambda point: point[1])).y() > graph._plot().top() + 15
+        assert graph.steps[0] == 0 and graph.steps[-1] == 350_000_000_000
+        assert graph.place(graph.points[0][0], 0).y() == graph._plot().bottom(), "it always starts at 0"
+        assert graph.place(*max(graph.points, key=lambda point: point[1])).y() > graph._plot().top() + 10
     places = [graph.place(*point) for point in graph.points]
-    assert all(b.y() < a.y() for a, b in zip(places[:59], places[1:60])) and places[60].y() > places[59].y() + 100
+    assert all(b.y() < a.y() for a, b in zip(places[:59], places[1:60])) and places[60].y() > places[59].y()
     assert not [button for button in window.honey.findChildren(QPushButton) if button.isCheckable()]
 
 
@@ -355,9 +356,9 @@ def test_no_pictures_are_kept(window, make_window):
     bee = window.hive.cells[3, 6]
     assert bee["OnlyFor"] == ["Basic", "Rad", "Exhausted", "Frosty", "Shy"]
     window._save_hive()
-    assert "Hard Wax, failed" in files.hive()
+    assert "Hard Wax, failed" in files.saved("hive")
     window.close()
-    files.write_hive(json.dumps([scarf | {"OnlyFor": ["Basic", {"png": "iVBO"}], "Waxes": 1, "WaxPictures": [{"png": "iVBO"}]}]))
+    files.save("hive", json.dumps([scarf | {"OnlyFor": ["Basic", {"png": "iVBO"}], "Waxes": 1, "WaxPictures": [{"png": "iVBO"}]}]))
     again = make_window()
     assert again.hive.cells[3, 6]["OnlyFor"] == bee["OnlyFor"] and "WaxPictures" not in again.hive.cells[3, 6]
     click_cell(again, 3, 6)
@@ -365,7 +366,7 @@ def test_no_pictures_are_kept(window, make_window):
     again.hive.change((3, 6), WaxKinds=["Soft Wax", "Hard Wax, failed", "Swirled Wax", "Caustic Wax", "Wax"], Waxes=5)
     again.grab()
     again._save_hive()
-    assert "png" not in files.hive()
+    assert "png" not in files.saved("hive")
     folder = files.FOLDER / "photos"
     folder.mkdir(exist_ok=True)
     (folder / "nothing at 3-8.png").write_bytes(b"picture")
@@ -377,6 +378,6 @@ def test_no_pictures_are_kept(window, make_window):
 def test_only_beequips_that_exist(window, make_window):
     window._on_row(PUPPY | {"Beequip": "Energy"})
     assert not window.hive.cells[1, 8]["Beequip"]
-    files.write_hive(json.dumps([PUPPY | {"Beequip": "Energy"}, PUPPY | {"Row": 10}]))
+    files.save("hive", json.dumps([PUPPY | {"Beequip": "Energy"}, PUPPY | {"Row": 10}]))
     again = make_window()
     assert not again.hive.cells[1, 8]["Beequip"] and again.hive.cells[1, 9]["Beequip"] == "Reindeer Antlers"

@@ -15,7 +15,7 @@ from .widgets import Choices, Counters, Panel, frame, wide_of
 
 PERIODS = (("Last hour", 3600), ("Today", 0), ("7 days", 7 * 86400), ("Everything", 1e12))
 APART = 600  # with more seconds between two readings you weren't playing
-ABOVE = 0.4  # at least so much of a step is above the highest point
+ABOVE = 0.15  # at least so much of a step is above the highest point
 _NAMES = ("", "K", "M", "B", "T", "Qa", "Qi", "Sx")
 
 
@@ -34,20 +34,12 @@ def on_side(steps: list[float]) -> list[str]:
     return [f"{step / 1000**power:,.{decimals}f}{_NAMES[power]}" if step else "0" for step in steps]
 
 
-def _steps(low: float, high: float, about: int = 4) -> list[float]:
-    """Round numbers for the side of the graph, from at most `low` to well above `high`, so that the line never touches the top."""
-    rough = max(1.0, (high - low) / about)
-    size = 10 ** math.floor(math.log10(rough))
-    step = next(m * size for m in (1, 2, 2.5, 5, 10) if m * size >= rough * 0.999)
-    return [i * step for i in range(math.floor(low / step + 1e-9), math.ceil(high / step + ABOVE - 1e-9) + 1)]
-
-
-def _between(low: int, high: int) -> tuple[float, float]:
-    """What the graph shows. Not always from 0, because then you can't see what you made on top of a lot of honey."""
-    if low < high * 0.2 or high < 100:
-        return 0, max(high, 100)
-    more = max(0, high * 0.0005 - (high - low)) / 2  # a tiny difference doesn't look like a big one
-    return low - more, high + more
+def _steps(high: float, about: int = 7) -> list[float]:
+    """Round numbers for the side of the graph, from 0 to a bit above `high`, so that the line never touches the top."""
+    high = max(100, high)
+    size = 10 ** math.floor(math.log10(high / about))
+    step = next(m * size for m in (1, 2, 2.5, 5, 10) if m * size >= high / about * 0.999)
+    return [i * step for i in range(math.ceil(high / step + ABOVE - 1e-9) + 1)]
 
 
 def _moments(start: float, end: float, about: int) -> list[tuple[float, str]]:
@@ -105,8 +97,7 @@ class Graph(QWidget):
     def put(self, readings: list[tuple[float, int]]) -> None:
         self.points, self._runs = readings, runs_of(readings)
         if readings:
-            honey = [one for _, one in readings]
-            self.steps = _steps(*_between(min(honey), max(honey)))
+            self.steps = _steps(max(honey for _, honey in readings))
             self._names = on_side(self.steps)
             self._left = max(wide_of(name, 15) for name in self._names) + 30
         if self._at is not None and self._at >= len(readings):
@@ -122,8 +113,7 @@ class Graph(QWidget):
 
     def place(self, at: float, honey: float) -> QPointF:
         plot, start, end = self._plot(), self.points[0][0], self.points[-1][0]
-        low, high = self.steps[0], self.steps[-1]
-        return QPointF(plot.left() + (at - start) / max(1, end - start) * plot.width(), plot.bottom() - (honey - low) / (high - low) * plot.height())
+        return QPointF(plot.left() + (at - start) / max(1, end - start) * plot.width(), plot.bottom() - honey / self.steps[-1] * plot.height())
 
     def mouseMoveEvent(self, event) -> None:
         if len(self.points) > 1:
@@ -166,22 +156,21 @@ class Graph(QWidget):
             p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, words)
             return
         start, end = points[0][0], points[-1][0]
-        for step, name in zip(self.steps, self._names):
-            y = round(self.place(start, step).y()) + 0.5
-            p.setPen(QPen(QColor(theme.INK if step == 0 else theme.STRIPE), 2 if step == 0 else 1.5))
-            p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
-            write(p, name, self._left - 12, y, 15, theme.SOFT, side="right")
-        for at, words in _moments(start, end, max(2, int(plot.width() // 110))):
-            write(p, words, self.place(at, 0).x(), plot.bottom() + 20, 15, theme.SOFT)
-
         self._lines = self._lines or [[self.place(*one) for one in _thin(run, (end - start) / max(1, plot.width()))] for run in self._runs]
         lines = self._lines
         below = QLinearGradient(plot.topLeft(), plot.bottomLeft())
         below.setColorAt(0, QColor("#FFD84A"))
-        below.setColorAt(1, QColor("#FFF3C4" if self.steps[0] else "#FFD84A"))  # it fades when the bottom isn't 0
+        below.setColorAt(1, QColor("#FFF0BC"))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(below)
         p.drawPolygon(QPolygonF([QPointF(plot.left(), plot.bottom()), *(spot for line in lines for spot in line), QPointF(plot.right(), plot.bottom())]))
+        for step, name in zip(self.steps, self._names):
+            y = round(self.place(start, step).y()) + 0.5
+            p.setPen(QPen(QColor(theme.INK if step == 0 else "#241B2A35"), 2 if step == 0 else 1.5))
+            p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
+            write(p, name, self._left - 12, y, 15, theme.SOFT, side="right")
+        for at, words in _moments(start, end, max(2, int(plot.width() // 110))):
+            write(p, words, self.place(at, 0).x(), plot.bottom() + 20, 15, theme.SOFT)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor(theme.SOFT), 2, Qt.PenStyle.DotLine, Qt.PenCapStyle.RoundCap))  # when you weren't playing
         for before, after in zip(lines, lines[1:]):

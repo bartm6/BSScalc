@@ -52,20 +52,25 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 | bbscalc/cards.py | The card of a bee and of the beequip that it wears |
 | bbscalc/pickers.py | The lists of bees, mutations and beequips |
 | bbscalc/combos.py | Collectables > Hive combos: how a card of a combo looks |
+| bbscalc/stickers.py | Collectables > Stickers: how a card of a sticker looks |
 | bbscalc/beequips.py | Collectables > Beequips: how a card of a beequip looks |
-| bbscalc/grid.py | Many cards next to each other, with fast scrolling |
+| bbscalc/grid.py | Cards in straight rows, with a bar above every group and fast scrolling |
 | bbscalc/combos.json | All hive combos: name, bees and where those are, mutation, what they do and the reward |
+| bbscalc/beequips.json | All beequips: level, color, limit, who can wear it, and everything that it can roll |
+| bbscalc/stickers.json | All stickers in the order of the Index: what they give and where they're from |
+| bbscalc/pictures/stickers/ | The pictures of the stickers. The macro also recognises them with these |
 | bbscalc/pictures/combos/ | The icons of the hive combos |
 | bbscalc/pictures/rewards/ | The icons of the rewards |
 | bbscalc/honey_tab.py | Character > Honey |
 | bbscalc/honey.py | Reads your honey and keeps the readings |
 | bbscalc/overlay.py | What you see on top of the game while the macro runs |
-| bbscalc/facts.py | What the program knows about bees, mutations, beequips and hive combos |
+| bbscalc/facts.py | What the program knows about bees, mutations, beequips, hive combos and stickers |
 | bbscalc/runner.py | Plays the macro in the background |
 | bbscalc/macro.py | Checks the macro and runs it |
 | bbscalc/tools.py | Every word a macro can use |
 | bbscalc/reader.py | Reads text, faces and waxes from the screen |
 | bbscalc/comb.py | Finds the hive on the screen, and which slots are unlocked |
+| bbscalc/book.py | Recognises the stickers in the Sticker Book and in the Index |
 | bbscalc/game.py | The Roblox window, keys and mouse |
 | bbscalc/update.py | Finds and installs a newer version |
 | macros/ | The macro |
@@ -73,7 +78,7 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 | scripts/release/ | The commands deploy and return, and the activity log |
 | tests/ | What gets checked before a version is published |
 
-What it remembers is in `%LOCALAPPDATA%\BBScalc`: your hive, your honey and log.txt. None of that is in this
+What it remembers is in `%LOCALAPPDATA%\BBScalc`: your hive, your stickers, your honey and log.txt. None of that is in this
 repository. Pictures of the game are only in the memory, and gone as soon as they were read.
 
 
@@ -95,7 +100,52 @@ The icons are png files with the name of the combo or the reward, but without si
 the bees are equally big on every card.
 
 
+## Beequips
+
+One beequip in beequips.json looks like this. `limit` is how many you can wear, `needs` is what the bee needs, and with
+`beesmas` you can only get it during that event.
+
+```json
+{"name": "Thimble", "level": 3, "color": "Any", "limit": 3, "bees": [], "needs": "", "beesmas": false, "bonuses": [
+  {"text": "+{}% Convert Amount", "roll": [1, 5], "chance": [100, 100], "wax": [1, 1], "times": 5, "odds": 37.0096},
+  {"text": "[Hive Bonus] x{} Convert Rate", "wax": [0.01, 0.01], "times": 1, "odds": 0.074, "caustic": true}
+]}
+```
+
+| For a bonus | What it is |
+| --- | --- |
+| `text` | What the game calls it, with `{}` at the place of the number |
+| `roll` | The lowest and highest that it can roll. Left out when it only comes from wax |
+| `chance` | The chance that it has it, in percents. For a few the game takes a random one between two numbers |
+| `wax` | What one wax point adds to it, the lowest and highest |
+| `times` | How many wax points can go to it |
+| `odds` | The chance that a wax point goes to it, in percents |
+| `caustic` | Only a Caustic Wax can add to it |
+
+The chances and odds are for a beequip without stars. A Soft Wax gives 1 wax point, a Hard Wax 2 and a Caustic Wax 4.
+These numbers come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/wiki/Beequip) (CC BY-SA).
+
+
+## Stickers
+
+One sticker in stickers.json looks like this. `kind` can also be Hive Skin, Cub Skin or Voucher. The ones of Beesmas
+and the ones that you can't get anymore also have an `event`: Beesmas or Limited.
+
+```json
+{"name": "Shy Brown Bear", "kind": "Sticker", "boost": "+0.25% Bee Ability Pollen", "reward": "5 Royal Jellies",
+ "from": ["Completing 123 Brown Bear Quests", "Sticker Printer (Gold Egg)"]}
+```
+
+Its picture is `Shy Brown Bear.png`, with nothing behind it. With a new sticker in the list and its picture in the
+folder, the macro knows it too. These facts come from the
+[Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/wiki/Sticker) (CC BY-SA).
+
+
 ## The macro
 
 `macros/Read my hive.txt` looks like Python, but only has the words from tools.py. It can press keys, move the
 mouse and look at the Roblox window, and nothing else. It can't save pictures.
+
+It goes over the hive in two fast rounds. In the first one it only points at every bee, which shows its name, level,
+star, mutation, beequip and combo. In the second one it clicks on every bee for its numbers and its beequip. What didn't
+work is done once more. After that it reads the Sticker Book and the Index.

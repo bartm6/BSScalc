@@ -23,8 +23,9 @@ from .macro import Macro
 from .overlay import Overlay
 from .runner import Runner
 from .side import Side
+from .stickers import Stickers
 from .tools import Tools
-from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Search, Section, Tabs, wide_of
+from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Section, Tabs, wide_of
 
 log = logging.getLogger(__name__)
 HIVE, COLLECTABLES, CHARACTER, UPGRADES = range(4)
@@ -139,12 +140,12 @@ class Window(QWidget):
 
         self.hive = Hive()
         self.side = Side(self.hive)
-        self.combos, self.beequips = Combos(), Beequips()
+        self.combos, self.stickers, self.beequips = Combos(), Stickers(), Beequips()
         self.honey = HoneyTab(self._diary.readings)
         self.overlay = Overlay(game)
         self.collectables = Section(
             ("Hive combos", self.combos, self.combos.search),
-            ("Stickers", Empty("The stickers come here.", theme.SAND), Search("Search a sticker")),
+            ("Stickers", self.stickers, self.stickers.search),
             ("Beequips", self.beequips, self.beequips.search),
         )
         self.character = Section(
@@ -155,7 +156,7 @@ class Window(QWidget):
         self.pages = QStackedWidget()
         for page in (_Board(self.hive, self.side, self.undo, self.reset), self.collectables, self.character, Empty("The upgrades that give you the most honey come here.")):
             self.pages.addWidget(page)
-        self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], list(theme.TABS), 23, 48, behind=theme.OLIVE)
+        self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], list(theme.TABS), 23, 48, behind=theme.YELLOW)
 
         self._soon = QTimer(self, interval=round(WAIT * 1000), singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._soon.timeout.connect(self._start)
@@ -192,6 +193,7 @@ class Window(QWidget):
         self.setMinimumSize(940, 600)
         self._size_for_the_screen()
         self._load_hive()
+        self.stickers.load(files.saved("stickers"))
         self._show_tab(HIVE)
         self._runner.warm_up()
         self._watch.start()
@@ -231,6 +233,7 @@ class Window(QWidget):
     def _put_collectables(self) -> None:
         self.combos.put(self.hive.combos, self.hive.cells)
         self.beequips.put(self.hive.cells)
+        self.stickers.show_cards()
 
     def _show_buttons(self) -> None:
         """In the corner of the hive is Reset, and after that Undo."""
@@ -320,6 +323,8 @@ class Window(QWidget):
                 self.side.open(None)
                 self.hive.fill({})
             self.hive.put(values)
+        elif self.stickers.put(values):
+            self._save("stickers", self.stickers.saved())
         elif isinstance(values.get("Honey"), int) and self._diary.add(values["Honey"]):
             self._on_honey()
 
@@ -370,15 +375,18 @@ class Window(QWidget):
         """The hive is still there the next time."""
         bees = [bee | {"Column": c + 1, "Row": r + 1} for (c, r), bee in self.hive.cells.items()]
         bees += [{"Column": c + 1, "Row": r + 1, "Locked": "yes"} for c, r in sorted(self.hive.locked)]
+        self._save("hive", json.dumps(bees, ensure_ascii=False))
+
+    def _save(self, name: str, text: str) -> None:
         try:
-            files.write_hive(json.dumps(bees, ensure_ascii=False))
+            files.save(name, text)
         except OSError:
-            log.exception("The hive couldn't be saved")
+            log.exception("The %s couldn't be saved", name)
 
     def _load_hive(self) -> None:
         cells, locked = {}, set()
         try:
-            for bee in json.loads(files.hive() or "[]"):
+            for bee in json.loads(files.saved("hive") or "[]"):
                 if Hive.takes(bee) and bee.get("Locked"):
                     locked.add((bee["Column"] - 1, bee["Row"] - 1))
                 elif Hive.takes(bee):

@@ -14,7 +14,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import comb, facts
+from . import book, comb, facts
 from .honey import place as honey_place
 from .honey import read as read_honey
 from .reader import Reader, has_words, to_number
@@ -273,6 +273,15 @@ class Tools:
         """The name of the wax in a slot of a beequip. Empty when it is none of them."""
         return self._reader.wax(picture.pixels)
 
+    def stickers(self, picture: Picture) -> list[book.Sticker]:
+        """Everything that is completely on a picture of the Sticker Book or the Index: its name (empty when it isn't known), its
+        place, and whether it's in the Sticker Stack (stacked)."""
+        return [one._replace(x=one.x + picture.x, y=one.y + picture.y) for one in book.find(picture.pixels, self.scale())]
+
+    def moved(self, before: Picture, after: Picture) -> int | None:
+        """How many pixels a list was scrolled between two pictures of it. None when that was too far to tell."""
+        return book.moved(before.pixels, after.pixels)
+
     def find_hive(self, picture: Picture) -> list:
         """Where your open hive is on a picture of the whole game: [size, right, down, slots]. The game doesn't always show
         it at the same size. `slots` is how many slots are unlocked in each of the 5 columns, from the bottom to the top."""
@@ -342,14 +351,17 @@ class Tools:
         """Show a row of data in the window. The names become the columns of a table.
 
         With Row and Column (1 to 10 and 1 to 5) it becomes a cell of the hive instead. Adding the same
-        cell again adds to what is already there. A value can be a list, but never a picture.
+        cell again adds to what is already there. Book is how many you have of each sticker, and Stack is for each
+        sticker whether it's in the Sticker Stack. A value can be a list, but never a picture.
         """
         log.info("Row %s", values)
         self._tell("row", values={k: self._simple(v) for k, v in values.items()})
 
     def _simple(self, value):
+        if isinstance(value, dict):
+            return {str(k)[:100]: self._simple(v) for k, v in list(value.items())[:500]}
         if isinstance(value, (list, tuple)):
-            return [self._simple(one) for one in value[:50]]
+            return [self._simple(one) for one in value[:500]]
         return value if isinstance(value, (int, float)) else str(value)[:300]
 
     def done(self, title: str, detail: str = "") -> None:

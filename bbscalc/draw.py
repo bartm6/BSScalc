@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 from .theme import game_font
 
@@ -116,3 +116,29 @@ def combo_box(p: QPainter | None, x: float, y: float, title: str, texts: tuple[s
             write(p, text, x + wide / 2, top + 17 + 27 * i, 22, "#FFE870", "bold", edge="#8C7A2E", thick=2.6)
         top += box.height() + 7
     return wide, high
+
+
+def draw_tag(p: QPainter, corner: QPointF, tag: str, size: float = 1) -> None:
+    """A label like the one below the picture of a beequip. In winter most of those have one that says Beesmas."""
+    festive = tag == "Beesmas"
+    wide = 117 if festive else min(210, 24 + 12 * len(tag))
+    p.save()
+    p.translate(corner)
+    p.scale(size, size)
+    p.setPen(Qt.PenStyle.NoPen)
+    for high, colour in ((34, "#813030" if festive else "#75828B"), (32, "#DC5C5C" if festive else "#8F9DA5")):
+        p.setBrush(QColor(colour))
+        p.drawRoundedRect(QRectF(0, 0, wide, high), 5, 5)
+    if festive:
+        write(p, tag, 26, 16.5, 18.2, "#6BF37F", side="left")
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#6B4226"))
+        p.drawRect(QRectF(10, 22, 4, 5))
+        p.setBrush(QColor("#2F7D3B"))
+        for top, half, down in ((7, 4, 13), (10, 6, 18), (14, 8, 23)):
+            p.drawPolygon(QPolygonF([QPointF(12, top), QPointF(12 + half, down), QPointF(12 - half, down)]))
+        p.setBrush(QColor("#FFD84A"))
+        p.drawEllipse(QPointF(12, 7), 2, 2)
+    else:
+        write(p, tag, wide / 2, 16, 21, "white", room=wide - 16)
+    p.restore()

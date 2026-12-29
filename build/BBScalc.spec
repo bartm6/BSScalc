@@ -18,7 +18,7 @@ a = Analysis(
         (str(ROOT / "macros" / "*.txt"), "macros"),
         (str(ROOT / "bbscalc" / "fonts" / "*"), "bbscalc/fonts"),
         (str(ROOT / "bbscalc" / "pictures"), "bbscalc/pictures"),
-        (str(ROOT / "bbscalc" / "combos.json"), "bbscalc"),
+        (str(ROOT / "bbscalc" / "*.json"), "bbscalc"),
         *collect_data_files("rapidocr"),
     ],
     hiddenimports=collect_submodules("rapidocr", on_error="ignore"),

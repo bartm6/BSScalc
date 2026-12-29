@@ -1,4 +1,4 @@
-"""Where things are: the macro, your hive, your honey, the log and the number of this version."""
+"""Where things are: the macro, your hive, your stickers, your honey, the log and the number of this version."""
 from __future__ import annotations
 
 import json
@@ -55,23 +55,23 @@ def built_in() -> str:
     return BUILT_IN.read_text(encoding="utf-8")
 
 
-def hive() -> str | None:
-    """The hive as it was the last time."""
+def saved(name: str) -> str | None:
+    """The hive or the stickers as they were the last time."""
     try:
-        return (FOLDER / "hive.json").read_text(encoding="utf-8")
+        return (FOLDER / f"{name}.json").read_text(encoding="utf-8")
     except (OSError, ValueError):
         return None
 
 
-def write_hive(text: str) -> None:
+def save(name: str, text: str) -> None:
     FOLDER.mkdir(parents=True, exist_ok=True)
-    new = FOLDER / "hive.new"  # so that there is always a complete one
+    file, new = FOLDER / f"{name}.json", FOLDER / f"{name}.new"  # so that there is always a complete one
     new.write_text(text, encoding="utf-8")
     for tries in range(8):
         try:
-            new.replace(FOLDER / "hive.json")
+            new.replace(file)
             return
         except PermissionError:  # a virus scanner can keep a new file busy for a moment
             time.sleep(0.04)
-    (FOLDER / "hive.json").write_text(text, encoding="utf-8")
+    file.write_text(text, encoding="utf-8")
     new.unlink(missing_ok=True)

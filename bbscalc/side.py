@@ -207,8 +207,8 @@ class Side(QWidget):
         elif name == "type":
             self.beequip.ask(part, str(bonuses[int(rest.split(":")[1])]), 24)
         elif name == "add":
-            bonus = next(b for b in BEEQUIPS[self.values["Beequip"]].bonuses if b.title == rest)
-            self._change(Modifiers=bonuses + [bonus.text()])
+            bonus = next((b for b in BEEQUIPS[self.values["Beequip"]].bonuses if b.title == rest), None)
+            self._change(Modifiers=bonuses + [bonus.text() if bonus else rest])  # it can be one of several abilities
 
     def _on_bonus(self, part: str, text: str) -> None:
         bonuses, number = list(as_list(self.values.get("Modifiers"))), int(part.split(":")[2])

@@ -1,6 +1,6 @@
 """Reading the honey counter, and keeping the readings."""
 from bbscalc.honey import Diary, number_in, without_misreads
-from bbscalc.honey_tab import _between, _steps, _thin, on_side, runs_of
+from bbscalc.honey_tab import _steps, _thin, on_side, runs_of
 
 
 def test_numbers():
@@ -32,18 +32,18 @@ def test_misreads_are_left_out():
 
 
 def test_the_numbers_next_to_the_graph():
-    for low, high, names in (
-        (812_290_000_000, 813_075_000_000, ["812.2B", "812.4B", "812.6B", "812.8B", "813.0B", "813.2B"]),
-        (30_000_000_000, 610_000_000_000, ["0", "200B", "400B", "600B", "800B"]),
-        (362_600_000_000, 388_000_000_000, ["360B", "370B", "380B", "390B", "400B"]),
-        (0, 0, ["0", "25", "50", "75", "100", "125"]),
-        (900, 9_000, ["0", "2.5K", "5.0K", "7.5K", "10.0K"]),
+    for honey, names in (
+        (610_000_000_000, ["0", "100B", "200B", "300B", "400B", "500B", "600B", "700B"]),
+        (190_000_000_000, ["0", "50B", "100B", "150B", "200B"]),
+        (199_000_000_000, ["0", "50B", "100B", "150B", "200B", "250B"]),
+        (9_000, ["0", "2K", "4K", "6K", "8K", "10K"]),
+        (0, ["0", "20", "40", "60", "80", "100", "120"]),
     ):
-        assert on_side(_steps(*_between(low, high))) == names
+        assert on_side(_steps(honey)) == names, honey
     for honey in (1, 99, 10_000, 1_234_567, 246_813_579_024, 9_999_999_999_999, 3 * 10**15):
-        steps = _steps(*_between(honey, honey))
-        assert steps[0] <= honey <= steps[-1] and 2 <= len(steps) <= 8 and len(set(on_side(steps))) == len(steps)
-        assert steps[-1] - honey > 0.39 * (steps[1] - steps[0])  # the line never touches the top
+        steps = _steps(honey)
+        assert steps[0] == 0 and 4 <= len(steps) <= 9 and len(set(on_side(steps))) == len(steps)
+        assert steps[-1] - honey > 0.14 * steps[1]  # the line never touches the top
 
 
 def test_when_you_were_not_playing():

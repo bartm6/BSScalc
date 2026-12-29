@@ -8,10 +8,10 @@ import math
 import re
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPolygonF, QTransform
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from .draw import as_list, combo_box, lines_of, picture, put_picture, round_pen, write
+from .draw import as_list, combo_box, draw_tag, lines_of, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, without_amount
 from .theme import game_font
 
@@ -405,15 +405,23 @@ class BeequipCard(Card):
         """The bonuses that this beequip can have, but doesn't have yet."""
         known = BEEQUIPS.get(self.get("Beequip"))
         have = {without_amount(b) for b in as_list(self.values.get("Modifiers"))}
-        return [b.title for b in known.bonuses if without_amount(b.text()) not in have] if known and self.changing else []
+        missing = [b for b in known.bonuses if not have & set(map(without_amount, b.texts))] if known and self.changing else []
+        return [title for b in missing for title in (b.texts if b.one_of else (b.title,))]
 
-    def _bonuses(self) -> list[tuple[list[str], float]]:
-        """The text of every bonus in lines, and how high its stripe is."""
+    def _by_caustic(self, bonus: str) -> bool:
+        """Whether you only get this bonus with a Caustic Wax."""
+        known = BEEQUIPS.get(self.get("Beequip"))
+        found = known and known.bonus(bonus)
+        return bool(found and found.only_caustic)
+
+    def _bonuses(self) -> list[tuple[list[str], float, bool]]:
+        """The text of every bonus in lines, how high its stripe is, and whether it's from a Caustic Wax."""
         room, found = 268 if self.changing else 370, []
         for bonus in map(str, as_list(self.values.get("Modifiers"))):
             _, _, size, _, step = written(bonus)
-            lines = lines_of(bonus, size, room)
-            found.append((lines, 39.0 + (step if self.changing else 39.0) * (len(lines) - 1)))
+            caustic = self._by_caustic(bonus)
+            lines = lines_of(bonus, size, room - 34 * caustic)
+            found.append((lines, 39.0 + (step if self.changing else 39.0) * (len(lines) - 1), caustic))
         return found
 
     def _tops(self) -> dict[str, float]:
@@ -425,7 +433,7 @@ class BeequipCard(Card):
         elif self.values.get("Needs"):
             tops["needs"], y = y, y + 58 + 24
         if self.values.get("Modifiers"):
-            tops["bonuses"], y = y, y + 21 + sum(high + 6.4 for _, high in self._bonuses()) + 24
+            tops["bonuses"], y = y, y + 21 + sum(high + 6.4 for _, high, _ in self._bonuses()) + 24
         if self._to_add():
             tops["add"], y = y, y + 50 + 34 * ((len(self._to_add()) + 1) // 2) + 14 + 24
         if "Waxes" in self.values:
@@ -480,7 +488,7 @@ class BeequipCard(Card):
             over = self.changing and self.spot(p, f"stars:{i + 1}", box)
             self._draw_star(p, QPointF(367 + 12.9 * i, middle + 2), 7.4 if over else 6.6, i < stars)
         if get("BeequipTag"):
-            self.draw_tag(p, y + 190, get("BeequipTag"))
+            draw_tag(p, QPointF(32, y + 190), get("BeequipTag"))
 
     def _draw_only_for(self, p: QPainter, y: float) -> None:
         bees = self.values["OnlyFor"]
@@ -494,9 +502,9 @@ class BeequipCard(Card):
 
     def _draw_bonuses(self, p: QPainter, y: float) -> None:
         rows = self._bonuses()
-        fill_box(p, QRectF(20, y, 421, 21 + sum(high + 6.4 for _, high in rows)), LIGHT, 18)
+        fill_box(p, QRectF(20, y, 421, 21 + sum(high + 6.4 for _, high, _ in rows)), LIGHT, 18)
         top = y + 14
-        for i, (lines, high) in enumerate(rows):
+        for i, (lines, high, caustic) in enumerate(rows):
             stripe = QRectF(35, top, 391, high)
             if i:
                 fill_box(p, QRectF(42, top - 8, 377, 10), "#96A5AD")
@@ -508,6 +516,10 @@ class BeequipCard(Card):
                     p, text, 47, top + first + step * j, size, colour, "bold", "left",
                     room=268 if self.changing else 370, edge=edge, thick=3.2,
                 )  # fmt: skip
+            if caustic:
+                long = QFontMetricsF(game_font("bold", 100)).horizontalAdvance(lines[-1]) * size / 100
+                middle = QPointF(47 + min(long, 268 if self.changing else 370) + 20, top + first + step * (len(lines) - 1))
+                put_picture(p, picture("rewards", "Caustic Wax"), middle, 27)
             if self.changing:
                 amount = "Ability:" not in lines[0]
                 for name, sign, x in ((f"-bonus:{i}", "\u2212", 322), (f"+bonus:{i}", "+", 356), (f"drop:{i}", "\u00d7", 390)):
@@ -557,23 +569,3 @@ class BeequipCard(Card):
         p.setPen(QColor(INK) if not full else Qt.PenStyle.NoPen)
         p.setBrush(QColor(INK) if full else Qt.BrushStyle.NoBrush)
         p.drawPolygon(QPolygonF(points))
-
-    @staticmethod
-    def draw_tag(p: QPainter, y: float, tag: str) -> None:
-        """The label below the picture. In winter most beequips have one that says Beesmas."""
-        festive = tag == "Beesmas"
-        width = 117 if festive else min(210, 24 + 12 * len(tag))
-        fill_box(p, QRectF(32, y, width, 34), "#813030" if festive else "#75828B", 5)
-        fill_box(p, QRectF(32, y, width, 32), "#DC5C5C" if festive else "#8F9DA5", 5)
-        if not festive:
-            write(p, tag, 32 + width / 2, y + 16, 21, "white", room=width - 16)
-            return
-        write(p, tag, 58, y + 16.5, 18.2, "#6BF37F", side="left")
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("#6B4226"))
-        p.drawRect(QRectF(42, y + 22, 4, 5))
-        p.setBrush(QColor("#2F7D3B"))
-        for top, half, down in ((7, 4, 13), (10, 6, 18), (14, 8, 23)):
-            p.drawPolygon(QPolygonF([QPointF(44, y + top), QPointF(44 + half, y + down), QPointF(44 - half, y + down)]))
-        p.setBrush(QColor("#FFD84A"))
-        p.drawEllipse(QPointF(44, y + 7), 2, 2)

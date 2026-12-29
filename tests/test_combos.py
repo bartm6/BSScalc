@@ -5,7 +5,7 @@ import pytest
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
-from bbscalc.combos import BEE, ICON, ON_ICON, SIDE, Cards, all_known, file_name
+from bbscalc.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, all_known, file_name
 from bbscalc.draw import PICTURES
 from bbscalc.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos
 from bbscalc.grid import BETWEEN
@@ -45,7 +45,7 @@ def test_the_icons(app):
     for entry in KNOWN:
         icon = QPixmap(str(PICTURES / "combos" / f"{file_name(entry.name)}.png"))
         assert not icon.isNull(), entry.name
-        assert icon.width() * BEE / ON_ICON <= Cards.WIDE - 2 * SIDE, entry.name
+        assert icon.width() * BEE / ON_ICON < BEES_WIDE, entry.name
         assert not QPixmap(str(PICTURES / "rewards" / f"{file_name(entry.reward)}.png")).isNull(), entry.reward
 
 
@@ -79,22 +79,22 @@ def test_one_bee_tells_where_the_others_are():
     assert len(combo_named("Anger Unmanagement").places("Rage", 2, 4)) == 2  # it has two of them
 
 
-def test_what_a_card_shows(combos):
-    """Its icon, the reward, its name and all that it does. Every card is as high as it has to be."""
+def test_what_a_card_shows(window, combos):
+    """Its icon, the reward, its name and all that it does. The cards are all equally big."""
     grid, bar = combos.grid, combos.grid.verticalScrollBar()
-    heights = {item.name: place.height() for item, place in zip(grid.items, grid.places)}
-    assert len({round(high) for high in heights.values()}) > 10
-    for entry in KNOWN:
-        lines = sum(len(box) for box in Cards.bonuses(entry, grid._wide))
-        assert lines >= len(entry.texts) and heights[entry.name] > ICON + 24 + 22 * lines
-        assert len(Cards.parts(entry, grid._wide, 1.0)) == 3 + len(entry.texts)
-    window = combos.window()
-    for wide, high in ((940, 600), (1387, 1040), (2400, 900)):
+    for wide, high in ((940, 600), (1360, 1040), (2400, 900)):
         window.resize(wide, high)
         QApplication.processEvents()
-        assert len(grid.places) == 204 and len({place.width() for place in grid.places}) == 1
+        assert len(grid.places) == 204 and len({round(place.width(), 2) for place in grid.places}) == 1
+        assert {round(place.height()) for place in grid.places} == {HIGH}
         assert not any(a.intersects(b) for i, a in enumerate(grid.places) for b in grid.places[:i])
         assert all(place.width() >= Cards.WIDE - 1 and place.right() <= grid.viewport().width() for place in grid.places)
+        for entry, place in zip(grid.items, grid.places):
+            name, corner, size, bonuses = Cards._lay(entry, grid.wide)
+            assert [" ".join(one.lines) for one in bonuses] == list(entry.texts) and size >= 11
+            assert name.bottom() < corner.y() and corner.y() + bonuses[-1].box.bottom() < place.height()
+            assert not any(a.box.intersects(b.box) for a, b in zip(bonuses, bonuses[1:]))
+            assert len(Cards.parts(entry, grid.wide, 1.0)) == 3
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
@@ -130,12 +130,15 @@ def test_search(combos):
 
 def test_your_own_are_on_top_with_a_gap(window, combos):
     grid = combos.grid
-    assert not grid._lines and names(grid).index("Red Faction") > 50
+    assert [(group.name, group.tag) for _, group in grid.bars] == [("Not used", f"{many} bees") for many in (3, 4, 5, 6)]
+    assert names(grid).index("Red Faction") > 50
     for bee in RED_FACTION:
         window._on_row(dict(bee))
     assert names(grid)[0] == "Red Faction" and len(grid.items) == len(set(names(grid))) == 204
-    assert grid.places[1].y() - grid.places[0].bottom() == BETWEEN and grid.places[1].x() == 0
-    assert grid.places[0].bottom() < grid._lines[0] < grid.places[1].y()
+    (yours, first), (others, second) = grid.bars[:2]
+    assert (first.name, first.yours, second.name, second.yours) == ("Used", True, "Not used", False)
+    assert yours.bottom() < grid.places[0].top() and grid.places[0].bottom() + BETWEEN == others.top() and others.bottom() < grid.places[1].top()
+    assert grid.places[1].x() == 0
     window.grab()
 
 

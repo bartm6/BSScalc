@@ -1,31 +1,32 @@
 """Hive combos, in the tab Collectables: a card for every combo like the ones in the game, and a field to search in them.
 
 All combos are in combos.json. Their icons are in pictures/combos, and those of the rewards in pictures/rewards. On every
-icon a bee is equally big.
+icon a bee is equally big, and all cards are equally big too.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from . import theme
+from .cards import fill_box
 from .draw import PICTURES, lines_of, picture, put_picture, write
 from .facts import HiveCombo, combo_named, hive_combos
-from .grid import Grid, around, paper
+from .grid import Grid, Group, around, paper
 from .hive import COMBO_COLOUR, PITCH, POINT, Combo, group_picture
-from .widgets import Panel, Search, wide_of
+from .theme import INK, SOFT
+from .widgets import Panel, Search
 
 BACK = "#C4C8CB"  # behind the cards
-CARD, BAR, BOX = "#E2E4E5", "#F8F8F9", "#BCC4C9"  # a card, the bar with its name, and the other boxes on it
+CARD, NAME, BOX = ("#E2E4E5", "#E9CE6E"), ("#F8F8F9", "#FFF3C2"), ("#BCC4C9", "#AE9B57")  # the second colour is for the ones that you use
 BEE, ON_ICON = 28, 64  # how high one bee is on a card, and in the files with the icons
-TOP, ICON = 10, 94  # above the icon, and the least room for it
-SIDE, ROOM = 68, 8  # how wide the part with the reward is, and the room at the sides of a card
-NAME, LINE = 24, 22  # the height of the bar with the name, and of a line of text
+HIGH, BEES, EDGE = 152, 142, 9  # how high a card is, how wide the part with the bees is, and the room around the boxes
+BAR, REWARD = 32, 34  # how high the bar with the name is, and the reward in it
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,7 @@ def _icon(entry: Entry, ratio: float) -> QPixmap | None:
     elif entry.cells:  # its own bees will have to do
         cells = {(c, r): {"Bee": bee} for c, r, bee in entry.cells}
         columns = [c for c, _ in cells]
-        high = min(BEE, (Cards.WIDE - 2 * SIDE - ROOM) / (PITCH * (max(columns) - min(columns) + 1) + POINT))
+        high = min(BEE, (BEES - 12) / (PITCH * (max(columns) - min(columns) + 1) + POINT))
         icon = group_picture(Combo(entry.name, entry.texts, entry.colour, frozenset(cells)), cells, high, ratio)
     return None if icon.isNull() else icon
 
@@ -102,96 +103,89 @@ def _icon(entry: Entry, ratio: float) -> QPixmap | None:
 @lru_cache(maxsize=100)
 def _reward(name: str, amount: int, ratio: float) -> QPixmap:
     """What you get for discovering it. As long as there is no icon of it, that is its name."""
-    drawn, p = paper(60, 80, ratio)
-    write(p, "Discovery", 30, 9, 13.5, theme.INK)
-    write(p, "Reward", 30, 23.5, 13.5, theme.INK)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(BOX))
-    p.drawRoundedRect(QRectF(8, 34.5, 44, 44), 5, 5)
+    drawn, p = paper(REWARD, REWARD, ratio)
     icon = picture("rewards", file_name(name))
     if icon:
-        put_picture(p, icon, QPointF(30, 56.5), min(38, 38 * icon.width() / icon.height()))
+        put_picture(p, icon, QPointF(REWARD / 2, REWARD / 2 - 1), min(28, 28 * icon.width() / icon.height()))
     else:
-        lines = lines_of(name, 11, 42)
-        for i, text in enumerate(lines):
-            write(p, text, 30, 48.5 + 11 * (i - (len(lines) - 1) / 2), 11, theme.SOFT, "bold", room=42)
-    write(p, f"x{amount}", 49, 70.5, 13.5, "white", "bold", side="right", edge=theme.INK, thick=2.6)
+        write(p, name, REWARD / 2, 12, 11, SOFT, "bold", room=REWARD)
+    write(p, f"x{amount}", REWARD - 1, REWARD - 6, 11, "white", "bold", side="right", edge=INK, thick=2.2)
     p.end()
     return drawn
 
 
-@lru_cache(maxsize=300)
-def _name(name: str, room: float, ratio: float) -> QPixmap:
-    wide = min(round(wide_of(f'"{name}"', 18)) + 4, room)
-    drawn, p = paper(wide, NAME, ratio)
-    write(p, f'"{name}"', wide / 2, NAME / 2 + 0.5, 18, theme.INK, room=wide)
-    p.end()
-    return drawn
+class Bonus(NamedTuple):
+    """One of the things that a combo does, on its card."""
 
-
-@lru_cache(maxsize=800)
-def _bonus(lines: tuple[str, ...], ratio: float) -> QPixmap:
-    wide = max(wide_of(text, 18, "bold") for text in lines) + 8
-    drawn, p = paper(wide, LINE * len(lines), ratio)
-    for i, text in enumerate(lines):
-        write(p, text, wide / 2, LINE * (i + 0.5), 18, "#FFEC89", "bold", edge="#7E7445", thick=2.2)
-    p.end()
-    return drawn
+    box: QRectF
+    lines: list[str]
 
 
 class Cards:
-    """How the card of a combo looks: its icon, the reward, its name and everything that it does."""
+    """A lying card in the look of the game: the bees, and next to them the name with the reward and everything that it does."""
 
-    WIDE = 279  # the widest icon has five bees next to each other
-
-    @staticmethod
-    @lru_cache(maxsize=300)
-    def bonuses(entry: Entry, wide: float) -> list[tuple[str, ...]]:
-        """The lines of every bonus."""
-        return [tuple(lines_of(f"[Hive Bonus] {text}", 18, wide - 2 * ROOM - 14)) for text in entry.texts]
+    WIDE = 400
 
     @staticmethod
-    @lru_cache(maxsize=300)
-    def _for_icon(entry: Entry) -> float:
-        """The room for the icon. Every bee is equally big, so more bees above each other need more of it."""
+    @lru_cache(maxsize=1000)
+    def _bonuses(texts: tuple[str, ...], wide: float, high: float) -> tuple[float, list[Bonus]]:
+        """The size of the letters, and where everything is that it does. The boxes always fill the same room, so that all cards
+        look the same. The letters are as big as they can be."""
+        if len(texts) > 5:  # these are all short, so there are two next to each other
+            rows, half = (len(texts) + 1) // 2, (wide - 4) / 2
+            each = (high - 3 * (rows - 1)) / rows
+            return 13, [Bonus(QRectF((half + 4) * (i % 2), (each + 3) * (i // 2), half, each), [text]) for i, text in enumerate(texts)]
+        for size in (16.5 - 0.5 * i for i in range(13)):
+            found = [lines_of(text, size, wide - 14) for text in texts]
+            line, more = size * 1.24, 2 * len(texts) + 3 * (len(texts) - 1)  # above and below the lines, and between the boxes
+            left = high - more - line * sum(map(len, found))
+            if left >= 0:
+                break
+        boxes, y = [], 0.0
+        for lines in found:
+            each = line * len(lines) + 2 + left / len(texts)
+            boxes.append(Bonus(QRectF(0, y, wide, each), lines))
+            y += each + 3
+        return size, boxes
+
+    @classmethod
+    def _lay(cls, entry: Entry, wide: float) -> tuple[QRectF, QPointF, float, list[Bonus]]:
+        """Where the bar with its name is, and the corner of the bonuses with the size of their letters."""
+        name = QRectF(BEES, EDGE, wide - BEES - EDGE, BAR)
+        corner = QPointF(BEES, name.bottom() + 5)
+        return name, corner, *cls._bonuses(entry.texts, name.width(), cls.height(entry, wide) - EDGE - corner.y())
+
+    @staticmethod
+    def height(entry: Entry, wide: float) -> float:
         icon = _icon(entry, 1.0)
-        return max(ICON, icon.height()) if icon else ICON
+        return max(HIGH, icon.height() + 6 if icon else 0)
 
     @classmethod
-    def height(cls, entry: Entry, wide: float) -> float:
-        return TOP + cls._for_icon(entry) + 3 + NAME + sum(12 + LINE * len(lines) for lines in cls.bonuses(entry, wide)) + ROOM
-
-    @classmethod
-    def boxes(cls, p: QPainter, entry: Entry, place: QRectF) -> None:
-        def box(top: float, high: float, colour: str) -> None:
-            p.setBrush(QColor(colour))
-            p.drawRoundedRect(QRectF(place.left() + ROOM, place.top() + top, place.width() - 2 * ROOM, high), 4, 4)
-
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(CARD))
-        p.drawRoundedRect(place, 6, 6)
-        y = TOP + cls._for_icon(entry) + 3
-        box(y, NAME, BAR)
-        y += NAME
-        for lines in cls.bonuses(entry, place.width()):
-            box(y + 4, 8 + LINE * len(lines), BOX)
-            y += 12 + LINE * len(lines)
+    def boxes(cls, p: QPainter, entry: Entry, place: QRectF, yours: bool) -> None:
+        name, corner, _, bonuses = cls._lay(entry, place.width())
+        fill_box(p, place, CARD[yours], 8)
+        fill_box(p, name.translated(place.topLeft()), NAME[yours], 5)
+        for bonus in bonuses:
+            fill_box(p, bonus.box.translated(place.topLeft() + corner), BOX[yours], 5)
 
     @classmethod
     def parts(cls, entry: Entry, wide: float, ratio: float) -> list[tuple[QPointF, QPixmap]]:
-        room = cls._for_icon(entry)
-        parts, y = [], TOP + room + 3
-        icon = _icon(entry, ratio)
+        high = cls.height(entry, wide)
+        name, corner, size, bonuses = cls._lay(entry, wide)
+        drawn, p = paper(name.width(), high, ratio)
+        p.translate(-name.left(), 0)
+        write(p, f'"{entry.name}"', name.left() + 9, name.center().y(), 17.5, INK, side="left", room=name.width() - 16 - (REWARD if entry.reward else 0))
+        for box, lines in bonuses:
+            middle = box.center() + corner
+            for i, text in enumerate(lines):
+                y = middle.y() + (i - (len(lines) - 1) / 2) * size * 1.24
+                write(p, text, middle.x(), y, size, "#FFEC89", "bold", room=box.width() - 10, edge="#7E7445", thick=2.4)
+        p.end()
+        parts, icon = [(name.topLeft() - QPointF(0, EDGE), drawn)], _icon(entry, ratio)
         if icon:
-            parts.append(around(QPointF(wide / 2, TOP + room / 2), icon))
+            parts.append(around(QPointF(BEES / 2, high / 2), icon))
         if entry.reward:
-            parts.append(around(QPointF(wide - SIDE / 2 - 5, TOP + room / 2 - 2), _reward(entry.reward, entry.amount, ratio)))
-        parts.append(around(QPointF(wide / 2, y + NAME / 2), _name(entry.name, wide - 2 * ROOM - 12, ratio)))
-        y += NAME
-        for lines in cls.bonuses(entry, wide):
-            high = 8 + LINE * len(lines)
-            parts.append(around(QPointF(wide / 2, y + 4 + high / 2), _bonus(lines, ratio)))
-            y += 4 + high
+            parts.append(around(QPointF(name.right() - REWARD / 2 - 3, name.center().y() + 1), _reward(entry.reward, entry.amount, ratio)))
         return parts
 
 
@@ -212,7 +206,7 @@ class Combos(QWidget):
         box.addWidget(self.panel)
 
     def put(self, combos: list[Combo], cells: dict) -> None:
-        """The combos of your own hive are at the top, apart from the others."""
+        """The ones that you use are at the top, apart from the others."""
         yours = of_your_hive(combos, cells)
         if yours != self._yours or not self.grid.items:
             self._yours = yours
@@ -220,5 +214,8 @@ class Combos(QWidget):
 
     def _refresh(self, _=None) -> None:
         words, yours = self.search.entry.text().lower().split(), {entry.name for entry in self._yours}
-        groups = self._yours, [entry for entry in self.known if entry.name not in yours]
-        self.grid.put([[entry for entry in group if entry.fits(words)] for group in groups], f"Nothing found for \u201c{' '.join(words)}\u201d.")
+        groups = [Group("Used", [entry for entry in self._yours if entry.fits(words)], True)]
+        others = [entry for entry in self.known if entry.name not in yours and entry.fits(words)]
+        for many in sorted({len(entry.bees) for entry in others}):
+            groups.append(Group("Not used", [entry for entry in others if len(entry.bees) == many], tag=f"{many} bees"))
+        self.grid.put(groups, f"Nothing found for \u201c{' '.join(words)}\u201d.")
