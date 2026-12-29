@@ -5,13 +5,12 @@ import pytest
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
-from bbscalc.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, all_known, file_name
+from bbscalc.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, file_name, in_order
 from bbscalc.draw import PICTURES
 from bbscalc.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos
-from bbscalc.grid import BETWEEN
-from bbscalc.hive import Combo, Hive
+from bbscalc.hive import Hive
 
-KNOWN = all_known()
+KNOWN = in_order()
 RED_FACTION = [
     {"Column": 3, "Row": 7, "Bee": "Riley", "Combo": ["Red Faction"]},
     {"Column": 3, "Row": 8, "Bee": "Precise", "Combo": ["Red Faction"]},
@@ -32,21 +31,21 @@ def names(grid):
 
 
 def test_the_list():
-    assert len(KNOWN) == len({file_name(entry.name).lower() for entry in KNOWN}) == 204
+    assert len(KNOWN) == len({file_name(combo.name).lower() for combo in KNOWN}) == 204
     mutations = {bonus.after.strip(" %") for bonus in MUTATIONS} | {""}
-    for entry in KNOWN:
-        assert 3 <= len(entry.bees) <= 6 and {bee.removeprefix("Gifted ") for bee in entry.bees} <= set(BEES), entry.name
-        assert entry.mutation in mutations and entry.reward and entry.amount > 0, entry.name
-        assert entry.texts and not any("Hive Bonus" in text for text in entry.texts), entry.name
+    for combo in KNOWN:
+        assert 3 <= len(combo.bees) <= 6 and {bee.removeprefix("Gifted ") for bee in combo.bees} <= set(BEES), combo.name
+        assert combo.mutation in mutations and combo.reward and combo.amount > 0, combo.name
+        assert combo.does and not any("Hive Bonus" in text for text in combo.does), combo.name
 
 
 def test_the_icons(app):
     """There is one for every combo and every reward, and they fit on a card."""
-    for entry in KNOWN:
-        icon = QPixmap(str(PICTURES / "combos" / f"{file_name(entry.name)}.png"))
-        assert not icon.isNull(), entry.name
-        assert icon.width() * BEE / ON_ICON < BEES_WIDE, entry.name
-        assert not QPixmap(str(PICTURES / "rewards" / f"{file_name(entry.reward)}.png")).isNull(), entry.reward
+    for combo in KNOWN:
+        icon = QPixmap(str(PICTURES / "combos" / f"{file_name(combo.name)}.png"))
+        assert not icon.isNull(), combo.name
+        assert icon.width() * BEE / ON_ICON < BEES_WIDE, combo.name
+        assert not QPixmap(str(PICTURES / "rewards" / f"{file_name(combo.reward)}.png")).isNull(), combo.reward
 
 
 def test_every_combo_has_its_own_shape():
@@ -89,12 +88,12 @@ def test_what_a_card_shows(window, combos):
         assert {round(place.height()) for place in grid.places} == {HIGH}
         assert not any(a.intersects(b) for i, a in enumerate(grid.places) for b in grid.places[:i])
         assert all(place.width() >= Cards.WIDE - 1 and place.right() <= grid.viewport().width() for place in grid.places)
-        for entry, place in zip(grid.items, grid.places):
-            name, corner, size, bonuses = Cards._lay(entry, grid.wide)
-            assert [" ".join(one.lines) for one in bonuses] == list(entry.texts) and size >= 11
+        for combo, place in zip(grid.items, grid.places):
+            name, corner, size, bonuses = Cards._lay(combo, grid.wide)
+            assert [" ".join(one.lines) for one in bonuses] == list(combo.does) and size >= 11
             assert name.bottom() < corner.y() and corner.y() + bonuses[-1].box.bottom() < place.height()
             assert not any(a.box.intersects(b.box) for a, b in zip(bonuses, bonuses[1:]))
-            assert len(Cards.parts(entry, grid.wide, 1.0)) == 3
+            assert len(Cards.parts(combo, grid.wide, 1.0)) == 3
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
@@ -102,12 +101,16 @@ def test_what_a_card_shows(window, combos):
         assert abs(max(place.bottom() for place in grid.places) - bar.maximum() - grid.viewport().height()) <= 1
 
 
-def test_first_the_ones_with_the_fewest_bees(combos):
-    entries = combos.grid.items
-    assert [len(entry.bees) for entry in entries] == sorted(len(entry.bees) for entry in entries)
+def test_the_order(window, combos):
+    """First the ones with the fewest bees, and those by their name. Without bars, and the ones of your own hive aren't different."""
+    shown = combos.grid.items
+    assert [len(combo.bees) for combo in shown] == sorted(len(combo.bees) for combo in shown) and not combos.grid.bars
     for many in (3, 4, 5, 6):
-        some = [entry.name.lower().replace("'", "") for entry in entries if len(entry.bees) == many]
+        some = [combo.name.lower().replace("'", "") for combo in shown if len(combo.bees) == many]
         assert some == sorted(some) and some
+    for bee in RED_FACTION:
+        window._on_row(dict(bee))
+    assert window.hive.combos and combos.grid.items == KNOWN
 
 
 def test_cards_are_ready_before_you_scroll_to_them(combos):
@@ -127,26 +130,3 @@ def test_search(combos):
     grid.grab()
     assert len(found("")) == 204
 
-
-def test_your_own_are_on_top_with_a_gap(window, combos):
-    grid = combos.grid
-    assert [(group.name, group.tag) for _, group in grid.bars] == [("Not used", f"{many} bees") for many in (3, 4, 5, 6)]
-    assert names(grid).index("Red Faction") > 50
-    for bee in RED_FACTION:
-        window._on_row(dict(bee))
-    assert names(grid)[0] == "Red Faction" and len(grid.items) == len(set(names(grid))) == 204
-    (yours, first), (others, second) = grid.bars[:2]
-    assert (first.name, first.yours, second.name, second.yours) == ("Used", True, "Not used", False)
-    assert yours.bottom() < grid.places[0].top() and grid.places[0].bottom() + BETWEEN == others.top() and others.bottom() < grid.places[1].top()
-    assert grid.places[1].x() == 0
-    window.grab()
-
-
-def test_a_misread_name_and_a_new_combo(window, combos):
-    cells = {(1, 2): {"Bee": "Puppy"}, (1, 3): {"Bee": "Riley"}, (2, 3): {"Bee": "Rad"}}
-    combos.put([Combo("Red Factlon", ("[Hive Bonus] +1 Max Red Boost Stacks",), "#FFFA62", frozenset(cells))], cells)
-    assert combos.grid.items[0].name == "Red Faction" and combos.grid.items[0].reward == "Red Extract"
-    combos.put([Combo("Something New", ("[Hive Bonus] +5% Pollen",), "#FFFA62", frozenset(cells))], cells)
-    new = combos.grid.items[0]
-    assert (new.name, new.texts, new.reward) == ("Something New", ("+5% Pollen",), "") and len(combos.grid.items) == 205
-    window.grab()

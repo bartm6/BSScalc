@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QScrollBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from . import icons, theme
 from .draw import lines_of, write
@@ -19,6 +19,30 @@ def frame(p: QPainter, box: QRectF, fill: str, edge: str = theme.EDGE) -> None:
     """A box with a line around it, like the panel of a bee."""
     p.fillRect(box, QColor(edge))
     p.fillRect(box.adjusted(LINE, LINE, -LINE, -LINE), QColor(fill))
+
+
+class Glide(QPropertyAnimation):
+    """Makes a scroll bar go smoothly to a place, instead of in steps."""
+
+    NOTCH = 110  # so far it goes for one notch of the mouse wheel
+
+    def __init__(self, bar: QScrollBar) -> None:
+        super().__init__(bar, b"value", bar, duration=190, easingCurve=QEasingCurve.Type.OutCubic)
+        self._bar = bar
+        bar.sliderPressed.connect(self.stop)
+
+    def turn(self, event) -> None:
+        """The mouse wheel turned."""
+        moved, bar = event.pixelDelta().y(), self._bar
+        value = self.endValue() if self.state() == self.State.Running else bar.value()
+        self.stop()
+        event.accept()
+        if moved:  # a touchpad already goes smoothly
+            bar.setValue(bar.value() - moved)
+            return
+        self.setStartValue(bar.value())
+        self.setEndValue(round(min(bar.maximum(), max(0, value - event.angleDelta().y() / 120 * self.NOTCH))))
+        self.start()
 
 
 class Panel(QWidget):

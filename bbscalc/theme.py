@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 INK = "#1B2A35"  # text
 YELLOW, BODY = "#FFE85D", "#FFEA6D"  # the title of a bee panel, and the rest of it
 TABS = "#FFEA6D", "#FFD884", "#DDE79A", "#FFCBA0"  # the tabs Hive, Collectables, Character and Upgrades, and their pages
-ALBUM, MOSS, SLATE = "#B5AB38", "#BECBAE", "#8B9EAB"  # the tabs Stickers, Equipment and Beequips
+ALBUM, MOSS, SLATE = "#D9CD43", "#BECBAE", "#8B9EAB"  # the tabs Stickers, Equipment and Beequips
 EDGE = "#615833"  # the lines around everything
 OLIVE = "#8F8343"  # a tab that isn't open, and behind what you can change of a bee
 OLIVE_EDGE = "#3A3620"  # around white letters on it
@@ -19,7 +19,7 @@ MENU, MENU_EDGE = "#A8B8C3", "#7E8D98"  # the menus at the left side of the game
 BOX, STRIPE = "#D2E6F3", "#B2C5D0"  # the light boxes in a menu, and the darker stripes in those
 SOFT = "#44545F"  # quieter text in a box
 BOARD = "#9BCDD1"  # behind the hive
-YOURS, OTHERS = "#FFE85D", "#F5F3D8"  # the bar above the cards that you use, and above the others
+GROUP = "#F5F3D8"  # the bar above cards that belong together
 GOLD, GOLD_DEEP = "#F2A50F", "#B9730A"  # the wood of the hive
 FAINT = "#8C9AA4"  # can't be used right now
 RED, BLUE = "#C8372D", "#3B82DC"  # the messages of the game
@@ -29,14 +29,14 @@ def font(size: float) -> QFont:
     return game_font("title", size)
 
 
-GAME = {"title": "Bee Overpass", "code": "Bee Inconsolata", "plain": "Source Sans Pro", "bold": "Source Sans Pro"}
+GAME = {"title": "Bee Overpass", "code": "Bee Inconsolata", "plain": "Source Sans Pro", "bold": "Source Sans Pro", "text": "Bee Sans"}
 
 
 def game_font(kind: str, size: float) -> QFont:
     """The fonts that look like the ones in the game."""
     f = QFont(GAME[kind])
     f.setPixelSize(max(1, round(size)))
-    f.setBold(kind == "bold")
+    f.setBold(kind in ("bold", "text"))
     return f
 
 

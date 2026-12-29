@@ -7,7 +7,7 @@ import sys
 
 import numpy as np
 from PySide6.QtCore import QPoint
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QFontInfo, QImage, QPainter
 
 from . import files, theme
 from .draw import picture, write
@@ -41,10 +41,17 @@ def _try_everything(window) -> None:
         assert found.replace(" ", "") == text.replace(" ", ""), f"{text!r} was read as {found!r}"
     for name in ("Spicy", "Photon", "Tadpole"):
         assert picture("bees", name), f"the picture of {name} is missing"
+    for kind, family in theme.GAME.items():
+        assert QFontInfo(theme.game_font(kind, 20)).family() == family, f"the font {family} is missing"
     ssl.create_default_context()
     window.show()
     shown = window.grab().toImage()
     assert shown.width() > 900 and shown.pixelColor(QPoint(200, 4)) == QColor(theme.YELLOW), "the window looks wrong"
+    window.hive.put({"Column": 1, "Row": 1, "Bee": "Spicy", "Level": 15})
+    window.side.open((0, 0))
+    for tab in range(4):  # they all need files of their own
+        window.tabs.go(tab)
+        window.grab()
 
 
 def run(app, window) -> int:

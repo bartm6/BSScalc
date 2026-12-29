@@ -1,6 +1,7 @@
 """What the program knows about the game: its bees, mutations, beequips, hive combos and stickers.
 
-The lists come from the Bee Swarm Simulator wiki (December 2026). What the macro reads in your own game always goes first.
+What a bee gives and does comes from the game itself, and the other lists from the Bee Swarm Simulator wiki (December
+2026). What the macro reads in your own game always goes first.
 """
 from __future__ import annotations
 
@@ -43,6 +44,21 @@ def rarity(bee: str) -> str:
 def by_rarity() -> list[str]:
     """All bees, from common to event."""
     return sorted(BEES, key=lambda bee: (list(RARITIES).index(rarity(bee)), bee))
+
+
+@dataclass(frozen=True)
+class KindOfBee:
+    """What the game says about a bee. All of them are in bees.json."""
+
+    bonus: str  # what a gifted one gives to the whole hive
+    abilities: tuple[tuple[str, str], ...]  # their names, such as "Passive: Sniper", and what they do
+
+
+@lru_cache(maxsize=1)
+def kinds_of_bees() -> dict[str, KindOfBee]:
+    known = json.loads(Path(__file__).with_name("bees.json").read_text(encoding="utf-8"))
+    does = lambda name: known["abilities"][name.split(": ")[-1]]  # some have the same one, but only when they're gifted
+    return {bee: KindOfBee(one["bonus"], tuple((name, does(name)) for name in one["abilities"])) for bee, one in known["bees"].items()}
 
 
 def between(low: float, high: float) -> str:
@@ -107,7 +123,7 @@ class Bonus:
     @property
     def possible(self) -> str:
         """The bonus with all that it can be: "+15–20% Energy". What only comes from wax starts at one wax point."""
-        return f"{self.rolls or self.adds} {self.what}" if self.has_amount else self.before + self.after
+        return f"{'[Hive Bonus] ' * self.for_all}{self.rolls or self.adds} {self.what}" if self.has_amount else self.before + self.after
 
     @property
     def always(self) -> bool:

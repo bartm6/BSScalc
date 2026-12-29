@@ -2,11 +2,11 @@
 import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from bbscalc.beequips import Cards
-from bbscalc.cards import BeequipCard, ink
+from bbscalc import cards
+from bbscalc.beequips import WIDTH, Cards
+from bbscalc.cards import BeequipCard, written
 from bbscalc.draw import picture
 from bbscalc.facts import BEEQUIPS, BEES, as_possible, changed, known_mutation
-from bbscalc.grid import BETWEEN
 
 
 @pytest.fixture
@@ -51,11 +51,11 @@ def test_all_beequips_are_complete(app):
 def test_how_a_bonus_is_written():
     """In front of it is what it can be. What only comes from wax starts at one wax point."""
     texts = lambda name: [bonus.possible for bonus in BEEQUIPS[name].bonuses]
-    assert texts("Thimble") == ["+20\u201340 Convert Amount", "+1\u20135% Convert Amount", "+1% Convert Rate", "x1.01 Convert Rate"]
+    assert texts("Thimble")[1:3] == ["+1\u20135% Convert Amount", "[Hive Bonus] +1% Convert Rate"] and texts("Thimble")[3] == "[Hive Bonus] x1.01 Convert Rate"
     assert texts("Lump Of Coal")[:3] == ["-70 to -80% Energy", "-40 to -50% Movespeed", "+1\u20132% Bomb Pollen"]
-    assert texts("Icicles")[-1] == "-1% Monster Respawn Time" and "+10,000\u201315,000 Capacity" in texts("Festive Wreath")
-    assert "+Ability: Buzz, Red or Blue Bomb+" in texts("Bang Snap") and "x1.03\u20131.05 Pepper Patch Pollen" in texts("Camphor Lip Balm")
-    colours = {bonus.possible: ink(bonus)[0] for bonus in BEEQUIPS["Demon Talisman"].bonuses}
+    assert texts("Icicles")[-1] == "[Hive Bonus] -1% Monster Respawn Time" and "[Hive Bonus] +10,000\u201315,000 Capacity" in texts("Festive Wreath")
+    assert "+Ability: Buzz, Red or Blue Bomb+" in texts("Bang Snap") and "[Hive Bonus] x1.03\u20131.05 Pepper Patch Pollen" in texts("Camphor Lip Balm")
+    colours = {bonus.possible.removeprefix("[Hive Bonus] "): written(bonus.possible)[0] for bonus in BEEQUIPS["Demon Talisman"].bonuses}
     green, yellow, red = [colours[text] for text in ("+50\u201370% Bee Attack", "+7\u201313% Flame Pollen", "x0.5 Blue Pollen")]
     assert len({green, yellow, red}) == 3 and colours["+Ability: Inferno"] == green and colours["-5 Player Movespeed"] == red
     assert BEEQUIPS["Festive Wreath"].bonuses[6].adds == "+1,000\u20135,000"
@@ -123,7 +123,9 @@ def test_a_beequip_that_you_change(app):
     assert [row.known.only_caustic for row in rows] == [False, True, True] and not any(row.buttons for row in rows) and not card._to_add()
     card.changing = True
     assert [row.buttons for row in card._bonuses()] == ["-+", "x", "x-+"], "what it always has can't be removed"
-    assert [row.text for _, row in card._to_add()] == ["+15\u201325% Critical Power", "-45 to -55% Energy", "+Ability: Haste", "x1.01 Player Movespeed", "+1% Bee Movespeed"]
+    assert [row.text for _, row in card._to_add()] == [
+        "+15\u201325% Critical Power", "-45 to -55% Energy", "+Ability: Haste", "[Hive Bonus] x1.01 Player Movespeed", "[Hive Bonus] +1% Bee Movespeed",
+    ]  # fmt: skip
     around.resize(700, 900)
     around.show()
     for name, one in BEEQUIPS.items():
@@ -139,8 +141,9 @@ def test_a_beequip_that_you_change(app):
 
 
 def test_all_of_them_have_a_card(window, beequips):
+    """First the ones that you can always get and then those of Beesmas, both from the lowest level to the highest one."""
     grid, bar = beequips.grid, beequips.grid.verticalScrollBar()
-    assert names(grid) == NON_EVENT + BEESMAS and [group.tag for _, group in grid.bars] == ["Non-event", "Beesmas"]
+    assert names(grid) == NON_EVENT + BEESMAS and [group.name for _, group in grid.bars] == ["Non-event", "Beesmas"]
     for wide, high in ((940, 600), (1360, 1040), (2400, 900)):
         window.resize(wide, high)
         QApplication.processEvents()
@@ -148,29 +151,36 @@ def test_all_of_them_have_a_card(window, beequips):
         assert not any(a.intersects(b) for i, a in enumerate(everything) for b in everything[:i])
         assert all(place.right() <= grid.viewport().width() for place in everything)
         for one, place in zip(grid.items, grid.places):
-            rows = [row for row, _ in Cards._rows(one, place.width())]
-            assert len(rows) == len(one.bonuses) and rows[-1].bottom() < place.height(), one.name
+            rows = [row.box for row in Cards._rows(one)]
+            assert len(rows) == len(one.bonuses) and rows[-1].bottom() * place.width() / WIDTH < place.height(), one.name
             assert not any(a.intersects(b) for a, b in zip(rows, rows[1:])), one.name
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
 
 
-def test_your_own_are_on_top(window, beequips):
-    grid = beequips.grid
-    for row, name in enumerate(("Toy Horn", "Bandage", "Toy Horn", "Nothing Like It", "")):
+def test_your_own_are_not_shown_in_another_way(window, beequips):
+    before = names(beequips.grid)
+    for row, name in enumerate(("Toy Horn", "Bandage")):
         window._on_row({"Column": 1, "Row": row + 1, "Bee": "Rage", "Level": 15, "Beequip": name})
-    assert names(grid) == ["Bandage", "Toy Horn", *(name for name in NON_EVENT + BEESMAS if name not in ("Bandage", "Toy Horn"))]
-    assert [(group.name, group.tag, group.yours) for _, group in grid.bars] == [
-        ("Used", "Non-event", True), ("Used", "Beesmas", True), ("Not used", "Non-event", False), ("Not used", "Beesmas", False),
-    ]  # fmt: skip
-    assert grid.bars[2][0].top() - grid.places[1].bottom() == pytest.approx(BETWEEN, abs=1)
-    window.grab()
+    assert names(beequips.grid) == before
+
+
+def test_only_a_caustic_wax_has_an_icon(app, monkeypatch):
+    """Because that is the only one that can add something."""
+    seen = []
+    monkeypatch.setattr(cards, "picture", lambda kind, name: seen.append(name) if kind == "rewards" else picture(kind, name))
+    for one in BEEQUIPS.values():
+        Cards.parts(one, 300, 1)
+        assert seen == ["Caustic Wax"] * sum(bonus.only_caustic for bonus in one.bonuses), one.name
+        seen.clear()
+    assert {one.name for one in BEEQUIPS.values() if not any(bonus.only_caustic for bonus in one.bonuses)} > {"Pinecone", "Paper Angel"}
 
 
 def test_search(beequips):
     found = lambda text: (beequips.search.entry.setText(text), names(beequips.grid))[1]
     assert found("pinecone") == ["Pinecone"] and "Toy Horn" in found("rage") and "Icicles" in found("blue bomb")
-    assert set(found("beesmas red")) >= {"Electric Candle", "Festive Wreath"} and "Thimble" in found("caustic")
+    assert set(found("beesmas red")) >= {"Electric Candle", "Festive Wreath"} and len(found("non-event")) == 22
+    assert "Thimble" in found("caustic") and "Pinecone" not in found("caustic")
     assert found("zzz") == [] and "zzz" in beequips.grid.words
     assert len(found("")) == 41

@@ -137,16 +137,18 @@ def start_again() -> None:
 
 
 class Updates:
-    """Searches for a new version when the program starts, and every half hour after that."""
+    """Searches for a new version when the program starts, every 5 minutes after that, and when you come back to its window."""
 
-    EVERY, AGAIN = 1800, 300  # seconds
+    EVERY, SOONEST = 300, 20  # seconds. The second one is for when you switch between windows a lot
 
     def __init__(self, version: str, tell: Callable[..., None]) -> None:
         self._version, self._tell = version, tell
         self.found: dict | None = None  # the newer version
         self.looked: float | None = None  # when the last search worked
         self.busy = False
+        self._tried = 0.0  # when the last search was, also when that one didn't work
         self._stop = threading.Event()
+        self._hurry = threading.Event()  # don't wait any longer
 
     def start(self) -> None:
         if program():
@@ -154,16 +156,27 @@ class Updates:
 
     def stop(self) -> None:
         self._stop.set()
+        self._hurry.set()
+
+    def look_now(self) -> None:
+        """You came back to the window, so maybe there just is a new version."""
+        if self._tried and time.monotonic() - self._tried > self.SOONEST:
+            self._hurry.set()
 
     def _search(self) -> None:
         pause, failed = 2.0, False
-        while not self._stop.wait(pause):
+        while True:
+            self._hurry.wait(pause)
+            self._hurry.clear()
+            if self._stop.is_set():
+                return
+            pause = self.EVERY
             if self.busy:
-                pause = 60
                 continue
+            self._tried = time.monotonic()
             try:
                 found = newest()
-                self.looked, pause, failed = time.time(), self.EVERY, False
+                self.looked, failed = time.time(), False
                 if number(found["version"]) > number(self._version) and found != self.found:
                     self.found = found
                     log.info("Version %s is there", found["version"])
@@ -171,7 +184,7 @@ class Updates:
             except Exception as problem:  # no internet, or there is no release yet
                 if not failed:
                     log.info("Couldn't look for a new version: %s", problem)
-                pause, failed = self.AGAIN, True
+                failed = True
 
     def install(self) -> None:
         """Download the newer version and put it in place. Tells how far it is, and then either "updated" or "not_updated"."""

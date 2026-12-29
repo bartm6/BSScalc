@@ -365,30 +365,6 @@ class Hive(QWidget):
             self.picked.emit(self.cell_at(event.position()))
 
 
-def group_picture(combo: Combo, cells: dict[tuple[int, int], dict], high: float, ratio: float) -> QPixmap:
-    """Only the bees of one combo, with the line around them. `high` is the height of one cell."""
-    hive = Hive()
-    hive.resize(round(high * (PITCH * COLUMNS + POINT)) + 5, round(high * (ROWS + 0.5)) + 4)
-    hive.fill({cell: cells[cell] for cell in combo.cells})
-    around = QPolygonF([corner for cell in combo.cells for corner in hive._corners(*cell)]).boundingRect().adjusted(-high * 0.2, -3, 3, 3)
-    drawn = QPixmap(math.ceil(around.width() * ratio), math.ceil(around.height() * ratio))
-    drawn.setDevicePixelRatio(ratio)
-    drawn.fill(Qt.GlobalColor.transparent)
-    p = QPainter(drawn)
-    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-    p.translate(-around.topLeft())
-    for cell in sorted(combo.cells):
-        hive._draw_cell(p, *cell, cells[cell])
-    p.setPen(Qt.PenStyle.NoPen)
-    for shape, colour in hive._line(combo):
-        p.setBrush(colour)
-        p.drawPolygon(shape)
-    for cell in combo.cells:
-        hive._draw_front(p, *cell, cells[cell])
-    p.end()
-    return drawn
-
-
 def _tinted(colour: QColor, red: float, green: float, blue: float) -> QColor:
     return QColor(*(min(255, round(v * k)) for v, k in zip(colour.getRgb(), (red, green, blue))))
 

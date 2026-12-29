@@ -119,20 +119,24 @@ class Side(QWidget):
         window that is too narrow for that it's below the bee."""
         if not shown:
             return
-        rooms, top = [card.room() for card in shown], self.corner.height() + BELOW
-        width, height, gaps = self.width() - 2, self.height() - 1 - top, GAP * (len(shown) - 1)
-        sizes = [min(FULL, height / high) for _, high in rooms]
-        fits = min(1, (width - gaps * FULL) / sum(wide * k for (wide, _), k in zip(rooms, sizes)))
-        below = min(FULL, width / max(wide for wide, _ in rooms), height / (sum(high for _, high in rooms) + gaps))
+        top = self.corner.height() + BELOW
+        width, height = self.width() - 2, self.height() - 1 - top
+        wide = [card.room()[0] for card in shown]
+        beside = min(FULL, width / (sum(wide) + GAP * (len(shown) - 1)))
+        sizes = [min(beside, height / card.room(height / beside)[1]) for card in shown]
+        others = sum(GAP + card.room()[1] for card in shown[1:])  # so much is below the first one
+        below = min(FULL, width / max(wide))
+        below = min(below, height / (shown[0].room(height / below - others)[1] + others))
         x, y = 1.0, float(top)
-        if fits * min(sizes) >= below * 0.75:
-            for card, (wide, _), k in zip(shown, rooms, sizes):
-                card.fit(k * fits, x, y)
-                x += wide * k * fits + GAP * FULL
+        if min(sizes) >= below * 0.75:
+            for card, one, k in zip(shown, wide, sizes):
+                card.fit(k, x, y, height / k)
+                x += one * k + GAP * beside
             return
-        for card, (wide, high) in zip(shown, rooms):
-            card.fit(below, x + max(0, (rooms[0][0] - wide) * below), y)  # it lines up with the yellow panel of the bee
-            y += (high + GAP) * below
+        for card, one in zip(shown, wide):
+            most = height / below - others
+            card.fit(below, x + max(0, (wide[0] - one) * below), y, most)  # it lines up with the yellow panel of the bee
+            y += (card.room(most)[1] + GAP) * below
 
     def paintEvent(self, _) -> None:
         if self._choosing or self.values.get("Level"):

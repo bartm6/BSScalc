@@ -6,7 +6,7 @@ import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
@@ -218,6 +218,11 @@ class Window(QWidget):
         super().showEvent(event)
         colour_title(int(self.winId()), theme.YELLOW, theme.INK)
 
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._updates.look_now()
+
     # ---------------------------------------------------------- the tabs
 
     def _show_tab(self, number: int) -> None:
@@ -228,12 +233,8 @@ class Window(QWidget):
         if number == CHARACTER:
             self.honey.refresh()
         elif number == COLLECTABLES:
-            self._put_collectables()
-
-    def _put_collectables(self) -> None:
-        self.combos.put(self.hive.combos, self.hive.cells)
-        self.beequips.put(self.hive.cells)
-        self.stickers.show_cards()
+            for one in (self.combos, self.stickers, self.beequips):
+                one.show_cards()
 
     def _show_buttons(self) -> None:
         """In the corner of the hive is Reset, and after that Undo."""
@@ -358,8 +359,6 @@ class Window(QWidget):
             self._emptied = None
         self._show_buttons()
         self._saver.start()
-        if self.tabs.now == COLLECTABLES:
-            self._put_collectables()
 
     def _reset(self) -> None:
         cells = self.hive.cells, self.hive.locked
@@ -424,6 +423,8 @@ class Window(QWidget):
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and self.tabs.now == HIVE:
             self.side.close_one()
+        elif event.key() == Qt.Key.Key_Escape and self.tabs.now == COLLECTABLES:
+            self.stickers.page.open(None)
 
     def closeEvent(self, event) -> None:
         self._keys.stop()

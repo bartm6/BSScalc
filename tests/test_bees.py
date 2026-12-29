@@ -1,0 +1,102 @@
+"""What is known about the bees, and the card of a bee."""
+import time
+
+import pytest
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QFontInfo, QFontMetrics, QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from bbscalc import cards, theme
+from bbscalc.cards import KINDS, BeeCard
+from bbscalc.draw import picture
+from bbscalc.facts import BEES, kinds_of_bees
+from bbscalc.widgets import wide_of
+
+
+@pytest.fixture
+def card(app):
+    around = QWidget()
+    around.resize(1100, 1500)
+    card = BeeCard(around)
+    around.show()
+    yield card
+    around.close()
+
+
+def test_all_bees_are_complete(app):
+    known = kinds_of_bees()
+    assert set(known) == set(BEES) and len(known) == 46
+    for bee, one in known.items():
+        assert one.bonus[0] in "+-x" and picture("models", bee) and picture("models", f"Gifted {bee}"), bee
+        assert set(BEES[bee].split()) <= set(KINDS), bee
+        for name, text in one.abilities:
+            assert name.split(": ")[0] in ("Passive", "Gifted Ability", name) and text[-1] in ".!", (bee, name)
+            assert text.count("*") % 2 == 0 and "  " not in text, (bee, name)
+    assert not known["Basic"].abilities and not known["Brave"].abilities
+    assert [name for name, _ in known["Tadpole"].abilities] == ["Blue Boost", "Summon Frog", "Gifted Ability: Baby Love", "Passive: Gathering Bubbles+"]
+    assert known["Tadpole"].abilities[2][1] == known["Baby"].abilities[0][1] and known["Rage"].bonus == "+10% Bee Attack"
+
+
+def test_the_fonts(app):
+    """They all come with the program, so that it looks the same on every computer."""
+    for kind, family in theme.GAME.items():
+        assert QFontInfo(theme.game_font(kind, 20)).family() == family
+    letters = {letter for one in kinds_of_bees().values() for name, text in one.abilities for letter in name + text} - {"\n"}
+    assert "\u263a" in letters and all(QFontMetrics(theme.game_font("text", 20)).inFont(letter) for letter in letters)
+
+
+@pytest.mark.parametrize("wide", [443, 429])
+def test_everything_fits_on_the_card(app, wide):
+    for bee, one in kinds_of_bees().items():
+        abilities = cards._abilities(bee, wide)
+        assert [name for name, _, _ in abilities.boxes] == ([name for name, _ in one.abilities] or [""])
+        for (_, lines, _), (_, text) in zip(abilities.boxes, one.abilities):
+            assert " ".join(" ".join(lines).split()) == " ".join(text.split())
+            assert all(wide_of(line.replace("*", ""), 20, "text") <= wide for line in lines), bee
+        drawn = cards._draw_abilities(bee, wide, 0.5, 1.0)
+        assert (drawn.width(), drawn.height()) == (round(wide * 0.5), round(abilities.high * 0.5))
+
+
+def test_the_abilities_scroll_when_they_dont_fit(card):
+    bar = card._bar
+    for bee in BEES:
+        card.put({"Bee": bee, "Level": 15, "Type": BEES[bee], "Bond": "1M / 5M"})
+        for most in (cards.math.inf, 700, 300):
+            card.fit(0.6, 0, 0, most)
+            card.show()
+            card.grab()
+            whole, view = cards._abilities(bee, 443).high, card._list()[0]
+            assert card.room(most)[1] <= max(most, card.LIST + card.LEAST + 60)
+            assert bar.isVisible() == (whole > view.height()) and (bar.maximum() > 0) == bar.isVisible(), (bee, most)
+            assert not bar.isVisible() or most < 1000
+    card.put({"Bee": "Digital", "Level": 15, "Type": "Event"})
+    card.fit(0.6, 0, 0, 700)
+    middle = QPointF(card.rect().center())
+    for turn, there in ((-120, 110), (-1200, bar.maximum()), (2400, 0)):
+        QApplication.sendEvent(
+            card, QWheelEvent(middle, card.mapToGlobal(middle), QPoint(), QPoint(0, turn), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        )  # fmt: skip
+        end = time.monotonic() + 10
+        while card._glide.state() != card._glide.State.Stopped:  # it goes there smoothly
+            assert time.monotonic() < end
+            QTest.qWait(10)
+        assert bar.value() == there
+    bar.setValue(40)
+    card.put(card.values | {"Level": 16})
+    assert bar.value() == 40, "another level doesn't move it"
+    card.put({"Bee": "Precise", "Level": 15, "Type": "Red Mythic"})
+    assert bar.value() == 0, "another bee starts at the top"
+    card.changing = True
+    card.fit(0.6, 0, 0, 700)
+    assert not bar.isVisible()
+
+
+def test_a_bee_that_is_new_in_the_game(card):
+    """The macro can read a name that isn't in the list yet."""
+    card.put({"Bee": "Something", "Level": 3, "Bond": "5 / 10"})
+    for changing in (False, True):
+        card.changing = changing
+        card.fit(0.6, 0, 0)
+        card.show()
+        card.grab()

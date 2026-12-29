@@ -1,142 +1,138 @@
-"""Beequips, in the tab Collectables: a card for every beequip with all that it can roll, and a field to search in them.
+"""Beequips, in the tab Collectables: a card for every beequip with all that it can have, and a field to search in them.
 
-The cards look like the screen of a beequip in the game. In front of every bonus is what it can be. At the right is the chance
-that it has that bonus, when it doesn't always have it, or the wax that you need for it.
+The cards look like the screen of a beequip in the game, only with what every bonus can be. Behind the bonuses that you only
+get with a Caustic Wax is the icon of that. Every size here is measured on that screen, with 150% display scaling.
 """
 from __future__ import annotations
 
 from functools import lru_cache
 from typing import NamedTuple
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from . import theme
-from .cards import blend, chance_room, draw_chance, fill_box, ink
-from .draw import lines_of, picture, put_picture, write
+from .cards import INK, LIGHT, blend, draw_caustic, fill_box, framed, row_about, written
+from .draw import draw_tag, lines_of, paper, picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Bonus
-from .grid import Grid, Group, paper
-from .theme import INK
+from .grid import Grid, Group
 from .widgets import Panel, Search, wide_of
 
-
-class Look(NamedTuple):
-    card: str
-    title: str
-    box: str  # around the picture, and around the bonuses
-    about: str  # behind the level, the color and the limit
-    needs: str  # behind the bees that can wear it
-    bonus: str
+WIDTH = 461  # of the screen in the game
+VIEW = QRectF(33, 99, 210, 121)  # the picture
+NEEDS, FACE = 58, 39  # how high the box with the bees that can wear it is, and one of those bees
 
 
-LOOKS = (
-    Look("#A8B8C3", "#D2E6F3", "#D2E6F3", "#B4C5D0", "#8F9DA5", "#96A5AD"),
-    Look("#E2C766", "#FFF3C2", "#FFF3C2", "#EBD78C", "#C9AE52", "#AE9B57"),  # for the ones that you use
-)
-EDGE, GAP, TITLE = 9, 8, 40  # around the boxes, between them, and how high the title is
-VIEW, NEEDS, LINE = 112, 38, 27  # how high the box with the picture is, the one below it, and a bonus
-TOP = TITLE + GAP + VIEW + GAP + NEEDS + GAP  # where the bonuses start
-FACE = 26
+class Row(NamedTuple):
+    """A bonus."""
+
+    box: QRectF
+    lines: list[str]
+    size: float  # of the letters
+    step: float  # from line to line
+    colour: str
+    edge: str
 
 
 class Cards:
-    WIDE = 290
+    WIDE, GAP = 290, 12
 
     @staticmethod
-    @lru_cache(maxsize=200)
-    def _rows(one: Beequip, wide: float) -> list[tuple[QRectF, list[str]]]:
-        """Where every bonus is, and its text. A long one gets two lines."""
-        found, y = [], TOP + 7.0
+    def _tops(one: Beequip) -> tuple[float, float]:
+        """Where the box with the bees starts, and the one with the bonuses."""
+        needs = VIEW.bottom() + 13 + 48 * one.beesmas + 18
+        return needs, needs + NEEDS + 18
+
+    @classmethod
+    @lru_cache(maxsize=100)
+    def _rows(cls, one: Beequip) -> list[Row]:
+        """A bit smaller than in the game, because "+10\u201315%" is longer than "+12%". So most of them still are on one line."""
+        found, y = [], cls._tops(one)[1] + 14
         for bonus in one.bonuses:
-            room, text = wide - 2 * EDGE - 31 - chance_room(bonus, 15), bonus.possible
-            lines = [text] if wide_of(text, 14, "bold") <= room else lines_of(text, 16, room)
-            high = LINE - 3 + 19 * (len(lines) - 1)
-            found.append((QRectF(EDGE + 7, y, wide - 2 * EDGE - 14, high), lines))
-            y += high + 3
+            text, room, (colour, edge, size, _, step) = bonus.possible, cls._room(bonus), written(bonus.possible)
+            size, step = size * 0.93, step * 0.93
+            lines = [text] if wide_of(text, size, "bold") <= room * 1.07 else lines_of(text, size, room)
+            found.append(Row(QRectF(35, y, 391, 37 + step * (len(lines) - 1)), lines, size, step, colour, edge))
+            y = found[-1].box.bottom() + 6
         return found
+
+    @staticmethod
+    def _room(bonus: Bonus) -> float:
+        """For the text of a bonus. Behind it can be a Caustic Wax."""
+        return 374 - 36 * bonus.only_caustic
 
     @classmethod
     def height(cls, one: Beequip, wide: float) -> float:
-        return cls._rows(one, wide)[-1][0].bottom() + 10 + EDGE
+        return (cls._rows(one)[-1].box.bottom() + 14 + 18 + 3) * wide / WIDTH
 
     @classmethod
-    def boxes(cls, p: QPainter, one: Beequip, place: QRectF, yours: bool) -> None:
-        look, left, wide = LOOKS[yours], place.left() + EDGE, place.width() - 2 * EDGE
-        fill_box(p, place, look.card, 8)
+    def boxes(cls, p: QPainter, one: Beequip, place: QRectF, _) -> None:
+        """Only the ones that get higher when another card in the same row is higher. The others are on the picture of parts()."""
+        k, top = place.width() / WIDTH, cls._tops(one)[1]
+        high = place.height() / k
         p.save()
-        p.setClipRect(QRectF(place.left(), place.top(), place.width(), TITLE), Qt.ClipOperation.IntersectClip)
-        fill_box(p, QRectF(place.left(), place.top(), place.width(), TITLE + 20), look.title, 8)
+        p.translate(place.topLeft())
+        p.scale(k, k)
+        framed(p, QRectF(0, 0, WIDTH, high), "#86939C", "#A8B8C3")
+        fill_box(p, QRectF(20, top, 421, high - 21 - top), LIGHT, 18)
         p.restore()
-        y = place.top() + TITLE + GAP
-        fill_box(p, QRectF(left, y, wide, VIEW), look.box, 12)
-        view, rows = cls._about(place.width())
-        view = view.translated(place.topLeft())
-        fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 7)
-        for name, row in zip(("level", "color", "limit"), rows):
-            fill = {"Red": "#FC482F", "Blue": "#3F8EEA"}.get(one.color) if name == "color" else None
-            fill_box(p, row.translated(place.topLeft()), fill or look.about, 5)
-        fill_box(p, QRectF(left, y + VIEW + GAP, wide, NEEDS), look.needs, 10)
-        fill_box(p, QRectF(left, place.top() + TOP, wide, place.height() - TOP - EDGE), look.box, 12)
-        for row, _ in cls._rows(one, place.width()):
-            fill_box(p, row.translated(place.topLeft()), look.bonus, 5)
-
-    @staticmethod
-    def _about(wide: float) -> tuple[QRectF, list[QRectF]]:
-        """Where the picture is, and next to it the level, the color and the limit."""
-        inside = QRectF(EDGE, TITLE + GAP, wide - 2 * EDGE, VIEW).adjusted(9, 9, -9, -9)
-        view = QRectF(inside.topLeft(), inside.bottomLeft() + QPointF(inside.width() * 0.52, 0))
-        each = (inside.height() - 10) / 3
-        return view, [QRectF(view.right() + 7, inside.top() + (each + 5) * i, inside.right() - view.right() - 7, each) for i in range(3)]
 
     @classmethod
     def parts(cls, one: Beequip, wide: float, ratio: float) -> list[tuple[QPointF, QPixmap]]:
+        k, needs = wide / WIDTH, cls._tops(one)[0]
         drawn, p = paper(wide, cls.height(one, wide), ratio)
-        write(p, one.name, wide / 2, TITLE / 2, 22, INK, room=wide - 20)
-        view, rows = cls._about(wide)
-        put_picture(p, picture("beequips", one.name), view.center(), min(view.height() - 8, view.width() - 14))
-        for row, name, value in zip(rows, ("Level:", "Color:", "Limit:"), (one.level, one.color, one.limit)):
-            write(p, name, row.left() + 7, row.center().y(), 15.5, INK, side="left")
-            coloured = value in ("Red", "Blue")
-            write(p, str(value), row.left() + 58, row.center().y(), 15.5, "white" if coloured else INK, side="left", edge=INK if coloured else "", thick=2.6)
-        cls._draw_needs(p, one, wide, TITLE + GAP + VIEW + GAP + NEEDS / 2)
-        for bonus, (row, lines) in zip(one.bonuses, cls._rows(one, wide)):
-            cls._draw_bonus(p, bonus, row, lines)
+        p.scale(k, k)
+        fill_box(p, QRectF(3, 3, WIDTH - 6, 65), LIGHT)
+        write(p, one.name, WIDTH / 2, 36, 38.6, INK, room=WIDTH - 40)
+        fill_box(p, QRectF(20, 86, 421, needs - 18 - 86), LIGHT, 18)
+        fill_box(p, VIEW, blend(VIEW, "#75808C", "#8B98A0", down=True), 10)
+        put_picture(p, picture("beequips", one.name), VIEW.center(), 116)
+        for i, (name, value) in enumerate((("Level", one.level), ("Color", one.color), ("Limit", one.limit))):
+            row_about(p, QRectF(260, VIEW.top() + 43.4 * i, 166, 34), name, str(value))
+        if one.beesmas:
+            draw_tag(p, QPointF(32, VIEW.bottom() + 10), "Beesmas")
+        fill_box(p, QRectF(20, needs, 421, NEEDS), "#8F9DA5", 18)
+        cls._draw_needs(p, one, needs + NEEDS / 2)
+        rows = cls._rows(one)
+        for i, row in enumerate(rows):
+            if i:
+                fill_box(p, QRectF(42, row.box.top() - 8, 377, 10), "#96A5AD")
+            fill_box(p, row.box, "#96A5AD", 7)
+        for bonus, row in zip(one.bonuses, rows):
+            middle = row.box.center().y()
+            for i, text in enumerate(row.lines):
+                y = middle + row.step * (i - (len(row.lines) - 1) / 2)
+                write(p, text, 46, y, row.size, row.colour, "bold", "left", room=cls._room(bonus), edge=row.edge, thick=3)
+            if bonus.only_caustic:
+                draw_caustic(p, QPointF(406, middle), 28)
         p.end()
         return [(QPointF(0, 0), drawn)]
 
     @staticmethod
-    def _draw_needs(p: QPainter, one: Beequip, wide: float, y: float) -> None:
+    def _draw_needs(p: QPainter, one: Beequip, y: float) -> None:
         """Which bees can wear it."""
-        left, right = EDGE + 10, wide - EDGE - 10
         if not one.bees:
-            words = one.needs or ("bee" if one.color == "Any" else f"{one.color.lower()} bee")
+            words = one.needs or ("bee" if one.color == "Any" else f"{one.color} bee")
             if words.endswith("bee"):  # and not "Bee must be Gifted"
                 words = f"For every {words}"
-            write(p, words, left, y, 14.5, INK, side="left", room=right - left)
+            write(p, words, 35, y, 22.2, INK, side="left", room=391)
             return
         gifted = one.needs == "Bee must be Gifted"
         label = "Only Gifted:" if gifted else "Only For:"
-        write(p, label, left, y, 15, INK, side="left")
-        left += wide_of(label, 15) + 7
-        for bee in one.bees:
-            put_picture(p, picture("faces", bee), QPointF(left + FACE / 2, y), FACE)
-            left += FACE + 4
+        write(p, label, 35, y, 22.2, INK, side="left")
+        left = 35 + wide_of(label, 22.2) + 12
+        step = min(47, (426 - FACE - left) / max(1, len(one.bees) - 1))
+        for i, bee in enumerate(one.bees):
+            put_picture(p, picture("faces", bee), QPointF(left + FACE / 2 + step * i, y), FACE)
         if one.needs and not gifted:
-            write(p, one.needs, right, y, 14.5, INK, side="right", room=right - left)
-
-    @staticmethod
-    def _draw_bonus(p: QPainter, bonus: Bonus, row: QRectF, lines: list[str]) -> None:
-        y, room, (colour, edge) = row.center().y(), row.width() - 17 - chance_room(bonus, 15), ink(bonus)
-        draw_chance(p, bonus, row.right() - 8, y, 15)
-        for i, text in enumerate(lines):
-            write(p, text, row.left() + 9, y + 19 * (i - (len(lines) - 1) / 2), 16.5, colour, "bold", "left", room=room, edge=edge, thick=2.6)
+            left += step * len(one.bees) + 6
+            write(p, one.needs, left, y, 22.2, INK, side="left", room=426 - left)
 
 
 class Beequips(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self._yours: set[str] = set()
         self.search = Search("Search a beequip or a bee")
         self.search.changed.connect(self._refresh)
         self.grid = Grid(Cards, theme.SLATE)
@@ -145,26 +141,20 @@ class Beequips(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.panel)
 
-    def put(self, cells: dict) -> None:
-        """The ones that your bees wear are at the top."""
-        yours = {bee["Beequip"] for bee in cells.values() if bee.get("Beequip") in BEEQUIPS}
-        if yours != self._yours or not self.grid.items:
-            self._yours = yours
+    def show_cards(self) -> None:
+        """The first time that you look at them."""
+        if not self.grid.items:
             self._refresh()
 
     @staticmethod
     def _fits(one: Beequip, words: list[str]) -> bool:
-        about = [one.name, one.color, *one.bees, one.needs, "Beesmas" * one.beesmas]
-        everything = " ".join([*about, *(bonus.text() + " Caustic Wax" * bonus.caustic for bonus in one.bonuses)]).lower()
+        about = [one.name, one.color, *one.bees, one.needs, "Beesmas" if one.beesmas else "Non-event"]
+        everything = " ".join([*about, *(bonus.text() + " Caustic Wax" * bonus.only_caustic for bonus in one.bonuses)]).lower()
         return all(word in everything for word in words)
 
     def _refresh(self, _=None) -> None:
-        """The ones that you use and then the others, both from the lowest level to the highest one."""
+        """First the ones that you can always get and then those of Beesmas, both from the lowest level to the highest one."""
         words = self.search.entry.text().lower().split()
         found = sorted((one for one in BEEQUIPS.values() if self._fits(one, words)), key=lambda one: (one.level, one.name))
-        groups = []
-        for name, used in (("Used", True), ("Not used", False)):
-            for tag, beesmas in (("Non-event", False), ("Beesmas", True)):
-                those = [one for one in found if (one.name in self._yours) == used and one.beesmas == beesmas]
-                groups.append(Group(name, those, used, tag))
+        groups = [Group([one for one in found if one.beesmas == beesmas], name) for name, beesmas in (("Non-event", False), ("Beesmas", True))]
         self.grid.put(groups, f"Nothing found for \u201c{' '.join(words)}\u201d.")

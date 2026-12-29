@@ -1,6 +1,8 @@
 """The lists to choose from when you fill in the hive yourself: bees, mutations and beequips."""
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
@@ -19,7 +21,7 @@ class Picker(Card):
         """Where the last row ends."""
         raise NotImplementedError
 
-    def room(self) -> tuple[float, float]:
+    def room(self, most: float = math.inf) -> tuple[float, float]:
         return self.WIDTH, self._rows() + 20
 
     def draw(self, p: QPainter) -> None:
@@ -27,10 +29,7 @@ class Picker(Card):
         framed(p, QRectF(0, 0, width, height), "#86939C", "#A8B8C3")
         fill_box(p, QRectF(3, 3, width - 6, 65), LIGHT)
         write(p, self.TITLE, width / 2 - 20, 36, 38.6, INK, room=width - 160)
-        close = QRectF(width - 61, 10, 53, 53)
-        fill_box(p, close, "#810E0E", 9)
-        fill_box(p, close.adjusted(1, 0, -1, -8), "#FF6355" if self.spot(p, "close", close) else "#FC4B3C", 8)
-        write(p, "X", close.center().x(), 33, 42, "#810E0E", "plain")
+        self.cross(p, width - 61)
 
 
 class BeePicker(Picker):

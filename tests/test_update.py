@@ -4,6 +4,7 @@ import hashlib
 import http.server
 import json
 import threading
+import time
 
 import pytest
 
@@ -46,6 +47,13 @@ def program(tmp_path, monkeypatch):
     here.write_bytes(b"the old program")
     monkeypatch.setattr(update, "program", lambda: here)
     return here
+
+
+def until(true, seconds=10):
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "it took too long"
+        time.sleep(0.02)
 
 
 def test_which_version_is_newer():
@@ -95,13 +103,29 @@ def test_a_wrong_download_changes_nothing(releases, program, wrong):
 def test_it_only_tells_about_newer_versions(releases, program, monkeypatch, version, told):
     got = []
     updates = update.Updates(version, lambda name, **_: got.append(name))
-    wait = updates._stop.wait
-    monkeypatch.setattr(updates._stop, "wait", lambda _: wait(0.02))  # so that it doesn't take half an hour
+    wait = updates._hurry.wait
+    monkeypatch.setattr(updates._hurry, "wait", lambda _: wait(0.02))  # so that it doesn't take 5 minutes
     updates.start()
-    for _ in range(500):
-        if updates.looked:
-            break
-        wait(0.02)
-    wait(0.3)  # it looks a few more times, and says it only once
+    until(lambda: updates.looked)
+    time.sleep(0.3)  # it looks a few more times, and says it only once
     updates.stop()
     assert updates.looked and got == told
+
+
+def test_it_looks_when_you_come_back(releases, program, monkeypatch):
+    """You publish a version, and see it as soon as you open the window again."""
+    got, looks, newest = [], [], update.newest
+    monkeypatch.setattr(update, "newest", lambda: (looks.append(1), newest())[1])
+    updates = update.Updates("0.02", lambda name, **details: got.append(details["version"]))
+    updates.start()
+    until(lambda: updates.looked)
+    releases(version="0.03")
+    updates.look_now()  # so soon after the last time it doesn't
+    time.sleep(0.2)
+    assert len(looks) == 1 and not got
+    monkeypatch.setattr(updates, "SOONEST", 0)
+    updates.look_now()
+    until(lambda: got)
+    updates.stop()
+    until(lambda: not any(thread.name == "updates" for thread in threading.enumerate()))
+    assert got == ["0.03"] and len(looks) == 2

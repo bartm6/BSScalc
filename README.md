@@ -1,8 +1,9 @@
 # BBScalc
 
 Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee,
-with its bond, beequip and hive combo. You can also fill in a hive yourself: click a slot, or the
-tab Edit on the card of a bee. Character > Honey shows your total honey over time.
+with its bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities.
+You can also fill in a hive yourself: click a slot, or the tab Edit on the card of a bee. Collectables has all
+hive combos, stickers and beequips of the game, and Character > Honey shows your total honey over time.
 
 [Download the newest version](https://github.com/bartm6/BSScalc/releases/latest/download/BBScalc.zip),
 open the zip and start BBScalc.exe. After that it finds new versions by itself.
@@ -35,8 +36,9 @@ The branch [activity-log](https://github.com/bartm6/BSScalc/tree/activity-log/lo
 
 ## Updates
 
-BBScalc looks at the releases page when it starts, and every half hour after that. When there is a newer
-version, a block slides in from the right to download and start it. That only works while this repository is public.
+BBScalc looks at the releases page when it starts, every 5 minutes after that, and when you come back to its window.
+When there is a newer version, a block slides in from the right to download and start it. That only works while this
+repository is public.
 The version and its date are in app-version.json. Only `npm run deploy` changes that file.
 
 
@@ -49,12 +51,13 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 | bbscalc/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
 | bbscalc/hive.py | Draws the hive and its combos |
 | bbscalc/side.py | What is next to the hive: a card, or a list to choose from |
-| bbscalc/cards.py | The card of a bee and of the beequip that it wears |
+| bbscalc/cards.py | The card of a bee, with its bond and abilities, and of the beequip that it wears |
 | bbscalc/pickers.py | The lists of bees, mutations and beequips |
 | bbscalc/combos.py | Collectables > Hive combos: how a card of a combo looks |
-| bbscalc/stickers.py | Collectables > Stickers: how a card of a sticker looks |
+| bbscalc/stickers.py | Collectables > Stickers: the small icons, and the card of the one that you clicked |
 | bbscalc/beequips.py | Collectables > Beequips: how a card of a beequip looks |
-| bbscalc/grid.py | Cards in straight rows, with a bar above every group and fast scrolling |
+| bbscalc/grid.py | Cards in straight rows with fast scrolling. Groups can have a bar above them |
+| bbscalc/bees.json | All bees: the hive bonus of a gifted one, and their abilities |
 | bbscalc/combos.json | All hive combos: name, bees and where those are, mutation, what they do and the reward |
 | bbscalc/beequips.json | All beequips: level, color, limit, who can wear it, and everything that it can roll |
 | bbscalc/stickers.json | All stickers in the order of the Index: what they give and where they're from |
@@ -80,6 +83,20 @@ The version and its date are in app-version.json. Only `npm run deploy` changes 
 
 What it remembers is in `%LOCALAPPDATA%\BBScalc`: your hive, your stickers, your honey and log.txt. None of that is in this
 repository. Pictures of the game are only in the memory, and gone as soon as they were read.
+
+
+## Bees
+
+One bee and one ability in bees.json look like this. `bonus` is the hive bonus of a gifted one.
+
+```json
+"Rage": {"bonus": "+10% Bee Attack", "abilities": ["Rage", "Token Link"]}
+"Rage": "Grants your bees +1 Attack 45s. Stacks up to 4 times."
+```
+
+In front of the name of an ability can be `Passive: ` or `Gifted Ability: `, like in the game. What it does is in the second
+list, without those words. There `\n\n` starts a new part, and the words between two `*` are yellow. The texts are the ones of
+the game itself (December 2026). How rare a bee is and its colour are in facts.py.
 
 
 ## Hive combos
@@ -122,7 +139,8 @@ One beequip in beequips.json looks like this. `limit` is how many you can wear, 
 | `odds` | The chance that a wax point goes to it, in percents |
 | `caustic` | Only a Caustic Wax can add to it |
 
-The chances and odds are for a beequip without stars. A Soft Wax gives 1 wax point, a Hard Wax 2 and a Caustic Wax 4.
+The cards in Collectables only show what it can roll, and the icon of a Caustic Wax behind what you can't get without one. The
+chances and odds are for a beequip without stars. A Soft Wax gives 1 wax point, a Hard Wax 2 and a Caustic Wax 4.
 These numbers come from the [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/wiki/Beequip) (CC BY-SA).
 
 
@@ -147,4 +165,5 @@ folder, the macro knows it too. These facts come from the
 mouse and look at the Roblox window, and nothing else. It can't save pictures.
 
 It goes over the hive once. Pointing at a bee shows its name, level, star, mutation, beequip and combo, and a click on it
-shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index.
+shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. Which stickers you
+have isn't shown anywhere yet, only remembered.

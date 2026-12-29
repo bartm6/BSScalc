@@ -4,11 +4,14 @@ import threading
 import cv2
 import numpy as np
 import pytest
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from bbscalc import book, files
 from bbscalc.facts import stickers
 from bbscalc.macro import Macro
+from bbscalc.stickers import StickerCard
 from bbscalc.tools import Tools
 
 NAMES = [one.name for one in stickers()]
@@ -189,7 +192,7 @@ def test_how_many_stickers_you_have(says, filled):
     assert ask([says], "add(Filled=slots_filled())") == {"Filled": filled}
 
 
-# ---------------------------------------------------------- the cards
+# ---------------------------------------------------------- the page
 
 
 @pytest.fixture
@@ -202,38 +205,68 @@ def tab(window):
 
 
 def names(tab):
-    return [card.sticker.name for card in tab.grid.items]
+    return [one.name for one in tab.grid.items]
 
 
-def test_all_of_them_have_a_card(window, tab):
+def click(tab, name):
+    """Click one of the small icons."""
+    grid = tab.grid
+    place = grid.places[names(tab).index(name)]
+    grid.verticalScrollBar().setValue(round(place.top()) - 50)
+    QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=(place.center() - QPointF(0, grid._shift)).toPoint())
+    QApplication.processEvents()
+
+
+def test_small_icons(window, tab):
+    """In the order of the game, with the same bars in between."""
     grid, bar = tab.grid, tab.grid.verticalScrollBar()
-    assert names(tab) == NAMES and grid.items[0].in_book == "In Book: ?" and grid.items[0].in_stack == "In Stack: ?"
-    assert [group.name for _, group in grid.bars] == ["All stickers"]
-    for wide, high in ((940, 600), (1360, 1040)):
+    assert names(tab) == NAMES and [group.name for _, group in grid.bars] == ["Cub Skins", "Hive Skins", "Vouchers", "Stickers"]
+    for wide, high in ((940, 600), (1360, 1040), (2400, 900)):
         window.resize(wide, high)
         QApplication.processEvents()
-        assert not any(a.intersects(b) for i, a in enumerate(grid.places) for b in grid.places[max(0, i - 12) : i])
-        assert all(place.right() <= grid.viewport().width() for place in grid.places)
-        rows = {}
-        for place in grid.places:
-            rows.setdefault(place.top(), set()).add(place.bottom())
-        assert all(len(ends) == 1 for ends in rows.values()), "the cards in a row are equally high"
+        everything = grid.places + [place for place, _ in grid.bars]
+        assert not any(a.intersects(b) for i, a in enumerate(everything) for b in everything[max(0, i - 40) : i])
+        assert all(60 < place.width() < 78 and place.width() == place.height() and place.right() <= grid.viewport().width() for place in grid.places)
+        assert grid.geometry().right() < tab.width() - StickerCard.WIDE
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
 
 
-def test_the_ones_that_you_have(window, tab, make_window):
-    window._on_row({"Book": {"Moai": 2, "Red X": 1, "Nothing Like It": 4}, "Stack": {"Red X": True, "Saturn": True, "Moai": False, "Nothing Like It": True}})
-    assert names(tab)[:2] == ["Red X", "Moai"] and len(names(tab)) == len(set(names(tab))) == 293
-    assert [(group.name, len(group.items)) for _, group in tab.grid.bars] == [("In your Sticker Book", 2), ("Not in your Sticker Book", 291)]
-    first, second = tab.grid.items[:2]
-    assert (first.in_book, first.in_stack, second.in_book, second.in_stack) == ("In Book: 1", "In Stack: Yes", "In Book: 2", "In Stack: No")
-    window.grab()
+def test_a_click_shows_its_card(window, tab):
+    card, page = tab.card, tab.page.rect()
+    assert not card.isVisible()
+    for name in ("Brown Cub Skin", "Basic White Hive Skin", "Shy Brown Bear", NAMES[-1]):
+        click(tab, name)
+        assert card.isVisible() and card.values["Sticker"].name == name == tab.grid.chosen.name
+        assert page.contains(card.geometry()) and card.x() > tab.grid.geometry().right()
+    card.grab()
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=dict(card._spots)["close"].boundingRect().center().toPoint())
+    assert not card.isVisible() and tab.grid.chosen is None
+    click(tab, "Moai")
+    window.setFocus()
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    assert not card.isVisible()
+    for size in ((940, 600), (1360, 1040)):
+        window.resize(*size)
+        for one in stickers():
+            tab.page.open(one)
+            card.grab()
+            assert tab.page.rect().contains(card.geometry()), one.name
+
+
+def test_search(tab):
     search = lambda text: (tab.search.entry.setText(text), names(tab))[1]
-    assert search("in stack: yes") == ["Red X", "Saturn"]
-    assert "Brown Cub Skin" in search("brown bear quests") and search("shy brown") == ["Shy Brown Bear"]
-    assert search("no such thing") == [] and tab.grid.words == "Nothing found for \u201cno such thing\u201d."
+    click(tab, "Shy Brown Bear")
+    assert "Brown Cub Skin" in search("brown bear quests") and search("shy brown") == ["Shy Brown Bear"] and tab.card.isVisible()
+    assert search("no such thing") == [] and tab.grid.words == "Nothing found for \u201cno such thing\u201d." and not tab.card.isVisible()
+    assert search("limited") and search("") == NAMES
+
+
+def test_the_ones_that_you_have(window, tab, make_window):
+    """Those don't show on this page, but the program remembers them."""
+    window._on_row({"Book": {"Moai": 2, "Red X": 1, "Nothing Like It": 4}, "Stack": {"Red X": True, "Saturn": True, "Moai": False, "Nothing Like It": True}})
+    assert names(tab) == NAMES
     window.close()
     again = make_window()
     assert again.stickers.book == {"Moai": 2, "Red X": 1} and again.stickers.stack == {"Red X": True, "Saturn": True, "Moai": False}

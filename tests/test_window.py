@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from bbscalc import files, overlay, theme, update
 from bbscalc.facts import BEEQUIPS, BEES
@@ -341,6 +341,19 @@ def test_a_new_version_slides_in(window, monkeypatch):
     assert prompt.rect().contains(prompt.button.geometry())
     window._on_updated()
     assert done == ["install", "start again", "quit"]
+
+
+def test_it_looks_for_a_new_version_when_you_come_back(window, monkeypatch):
+    looks = []
+    monkeypatch.setattr(window._updates, "look_now", lambda: looks.append(window.isActiveWindow()))
+    other = QWidget()
+    other.show()
+    other.activateWindow()
+    until(lambda: not window.isActiveWindow())
+    assert not looks
+    window.activateWindow()
+    until(lambda: looks)
+    assert looks == [True]
 
 
 def test_put_the_new_version_away(window):

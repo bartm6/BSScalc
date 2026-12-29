@@ -897,7 +897,7 @@ def panel_of(bee, seconds):
                 break  # the game missed the click
         at_rest = p and (rest_y is not None and abs(p.y - rest_y) <= 1 or clock() - still[1] > 0.14)
         if at_rest and before and abs(p.y - before.y) <= 1:
-            if like(colour(p, panel_left + 20 * u, p.y + 577 * u), [143, 132, 68], 16):
+            if like(colour(p, panel_left + 20 * u, p.y + 591 * u), [143, 132, 68], 16):
                 click(panel_left + 116 * u, p.y + 591 * u)  # the tab Stats, because the other one was open
                 before = None
                 wait(0.03)

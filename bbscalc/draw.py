@@ -1,6 +1,7 @@
 """Draws pictures and text like the game does. The hive and the cards both use it."""
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from pathlib import Path
 
@@ -29,6 +30,16 @@ def put_picture(p: QPainter, found: QPixmap | None, middle: QPointF, width: floa
         height = width * found.height() / found.width()
         p.drawPixmap(QRectF(middle.x() - width / 2, middle.y() - height / 2, width, height), found, QRectF(found.rect()))
     return found is not None
+
+
+def paper(wide: float, high: float, ratio: float) -> tuple[QPixmap, QPainter]:
+    """Something to draw a part of a card on, so that it only has to be drawn once. `ratio` is the display scaling."""
+    drawn = QPixmap(max(1, round(wide * ratio)), max(1, round(high * ratio)))
+    drawn.setDevicePixelRatio(ratio)
+    drawn.fill(Qt.GlobalColor.transparent)
+    p = QPainter(drawn)
+    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+    return drawn, p
 
 
 def round_pen(colour: QColor | str, width: float) -> QPen:
@@ -76,13 +87,21 @@ def label(text: str, size: float, colour: str, ratio: float) -> QPixmap:
     return drawn
 
 
+def draw_star(p: QPainter, middle: QPointF, r: float, colour: str, full: bool = True) -> None:
+    """A star with five points. When it's not full, it's only a thin line."""
+    points = [middle + QPointF(math.sin(i * math.pi / 5), -math.cos(i * math.pi / 5)) * (r if i % 2 == 0 else r * 0.42) for i in range(10)]
+    p.setPen(Qt.PenStyle.NoPen if full else QColor(colour))
+    p.setBrush(QColor(colour) if full else Qt.BrushStyle.NoBrush)
+    p.drawPolygon(QPolygonF(points))
+
+
 def lines_of(text: str, size: float, room: float, font: str = "bold") -> list[str]:
-    """Breaks a text into lines that fit."""
+    """Breaks a text into lines that fit. A * only says where bright letters start or end, so that needs no room."""
     metrics = QFontMetricsF(game_font(font, 100))
     lines = [""]
     for word in text.split():
         longer = f"{lines[-1]} {word}".strip()
-        if lines[-1] and metrics.horizontalAdvance(longer) * size / 100 > room:
+        if lines[-1] and metrics.horizontalAdvance(longer.replace("*", "")) * size / 100 > room:
             lines.append(word)
         else:
             lines[-1] = longer

@@ -6,16 +6,17 @@ from __future__ import annotations
 
 import math
 import re
+from functools import lru_cache
 from typing import NamedTuple
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPolygonF, QTransform
-from PySide6.QtWidgets import QLineEdit, QWidget
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF, QTransform
+from PySide6.QtWidgets import QLineEdit, QScrollBar, QWidget
 
-from .draw import as_list, combo_box, draw_tag, lines_of, picture, put_picture, round_pen, write
-from .facts import BEEQUIPS, Bonus, between, changed, known_mutation
+from .draw import as_list, combo_box, draw_star, draw_tag, lines_of, paper, picture, put_picture, round_pen, write
+from .facts import BEEQUIPS, Bonus, changed, kinds_of_bees, known_mutation
 from .theme import game_font
-from .widgets import wide_of
+from .widgets import Glide, wide_of
 
 INK = "#1B2A35"
 LIGHT = "#D2E6F3"  # the boxes of the beequip card
@@ -69,7 +70,7 @@ class Card(QWidget):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.values: dict = {}
-        self._k = 1.0
+        self._k, self._most = 1.0, math.inf  # how big it is, and how high it can be
         self._spots: list[tuple[str, QPolygonF]] = []
         self._mouse: QPointF | None = None
         self._again = QTimer(self)  # a button to change an amount goes on while you hold it
@@ -89,8 +90,8 @@ class Card(QWidget):
 
     # ---------------------------------------------------------- for the kinds of cards below
 
-    def room(self) -> tuple[float, float]:
-        """Width and height at 150%."""
+    def room(self, most: float = math.inf) -> tuple[float, float]:
+        """Width and height at 150%. A card with a list that can scroll doesn't get higher than `most`, unless it has to."""
         raise NotImplementedError
 
     def draw(self, p: QPainter) -> None:
@@ -114,6 +115,13 @@ class Card(QWidget):
         on = self.spot(p, f"{'type:' if typing else ''}{name}", middle)
         framed(p, middle, "#706847", "#A3964F" if on else "#8F8343")
         write(p, text, box.center().x(), box.center().y(), 29, "white", room=middle.width() - 10, edge="#E03A3620", thick=3.4)
+
+    def cross(self, p: QPainter, x: float, y: float = 10, size: float = 53) -> None:
+        """The red X in the corner."""
+        box, k = QRectF(x, y, size, size), size / 53
+        fill_box(p, box, "#810E0E", 9 * k)
+        fill_box(p, box.adjusted(k, 0, -k, -8 * k), "#FF6355" if self.spot(p, "close", box) else "#FC4B3C", 8 * k)
+        write(p, "X", box.center().x(), y + 23 * k, 42 * k, "#810E0E", "plain")
 
     def small_button(self, p: QPainter, box: QRectF, name: str, sign: str, colours: tuple[str, str], works: bool = True) -> None:
         """One with only a sign on it. When it doesn't do anything now, it's hard to see."""
@@ -167,9 +175,9 @@ class Card(QWidget):
 
     # ---------------------------------------------------------- size, drawing and the mouse
 
-    def fit(self, k: float, x: float, y: float) -> None:
-        self._k = k
-        width, height = self.room()
+    def fit(self, k: float, x: float, y: float, most: float = math.inf) -> None:
+        self._k, self._most = k, most
+        width, height = self.room(most)
         self.setGeometry(round(x), round(y), math.ceil(width * k), math.ceil(height * k))
         self.update()
 
@@ -215,56 +223,168 @@ class Card(QWidget):
             self._again.stop()
 
 
-class BeeCard(Card):
-    """A bee with its bond, or with everything that you can change."""
+# What the list of bees in the game looks like: the letters, and what is behind them.
+FRAME, TITLE, BODY, VIEW, CELL = "#A39831", "#FFED4D", "#CCBE3D", "#7A7225", "#E6DF9E"
+PALE, STRIP = "#F9F0A4", "#F2E149"  # behind an ability, and between two of those
+QUIET, BRIGHT = "#808469", "#F5E264"
+KINDS = {
+    "Common": (INK, CELL), "Rare": ("#DCDDE4", "#EDE8BB"), "Epic": ("#F5D010", "#F5F2D8"), "Legendary": ("#4BF6E0", "#FDFCF6"),
+    "Mythic": ("#BDA4FF", "#FDFCF6"), "Event": ("#9EEA6A", "#FDFCF6"), "Red": ("#FFD2CB", "#FC482F"), "Blue": ("#D5E9FF", "#56A5FF"),
+    "Colorless": (QUIET, CELL),
+}  # fmt: skip
 
-    PANEL = QRectF(228, 0, 465, 487)  # the tags hang on its left side
-    MUTATION = QTransform().translate(135, 140).rotate(-3.5)  # the middle of the top of each tag
-    BEEQUIP = QTransform().translate(123, 306).rotate(-4.6)
-    TABS = 442  # where those start
-    LINE = "#615833"
-    KINDS = {
-        "Common": "#C08A3E", "Rare": "#F4F4F4", "Epic": "#FFE93B", "Legendary": "#7DF3F3", "Mythic": "#C3ADFF", "Event": "#A8EC79",
-    }  # fmt: skip
+
+class Abilities(NamedTuple):
+    """What a bee can do, as boxes below each other with a strip above and below each of them."""
+
+    boxes: list[tuple[str, list[str], float]]  # the name, the lines of the text and how high the box is
+    high: float
+
+
+@lru_cache(maxsize=100)
+def _abilities(bee: str, wide: float) -> Abilities:
+    known, boxes = kinds_of_bees().get(bee), []
+    for name, text in known.abilities if known else ():
+        lines = [line for part in text.split("\n") for line in lines_of(part, 20, wide - 8, "text")]
+        boxes.append((name, lines, 56 + sum(22 if line else 12 for line in lines)))
+    if known and not boxes:
+        boxes = [("", [], 60)]
+    return Abilities(boxes, sum(high for _, _, high in boxes) + 10 * (len(boxes) + 1) if boxes else 0)
+
+
+@lru_cache(maxsize=4)
+def _draw_abilities(bee: str, wide: float, k: float, ratio: float) -> QPixmap:
+    """All of them on one picture, because so many letters take too long to draw them again for every step while it scrolls."""
+    abilities = _abilities(bee, wide)
+    drawn, p = paper(wide * k, abilities.high * k, ratio)
+    p.scale(k, k)
+    fill_box(p, QRectF(0, 0, wide, abilities.high), STRIP)
+    y, middle = 10.0, wide / 2
+    for name, lines, high in abilities.boxes:
+        fill_box(p, QRectF(0, y, wide, high), PALE)
+        if not name:
+            write(p, "No Abilities", middle, y + high / 2, 20, QUIET, "text")
+        else:
+            _draw_ability_name(p, name, middle, y + 28)
+        down, bright = y + 50, False
+        for line in lines:
+            bright = _draw_ability_line(p, line, middle, down, bright)
+            down += 22 if line else 12
+        y += high + 10
+    p.end()
+    return drawn
+
+
+def _draw_ability_name(p: QPainter, name: str, middle: float, y: float) -> None:
+    """Between brackets. In front of the ones that only a gifted bee has, there is a star."""
+    look = dict(font="text", side="left", edge=INK, thick=4)
+    star, name = 22 if name.startswith("Gifted") else 0, f"{name} ]"
+    x = middle - (wide_of("[ ", 20, "text") + star + wide_of(name, 20, "text")) / 2
+    write(p, "[", x, y, 20, BRIGHT, **look)
+    x += wide_of("[ ", 20, "text")
+    if star:
+        draw_star(p, QPointF(x + 9, y), 10, "#FFAC33")
+    write(p, name, x + star, y, 20, BRIGHT, **look)
+
+
+def _draw_ability_line(p: QPainter, line: str, middle: float, y: float, bright: bool) -> bool:
+    """One line of the text. After every * the letters are bright, or normal again. Gives which of those it ends with."""
+    x = middle - wide_of(line.replace("*", ""), 20, "text") / 2
+    for i, part in enumerate(line.split("*")):
+        bright ^= i > 0
+        if part:
+            write(p, part, x, y, 20, BRIGHT if bright else INK, "text", "left", edge=INK if bright else "", thick=4)
+            x += wide_of(part, 20, "text")
+    return bright
+
+
+class BeeCard(Card):
+    """A bee like in the list of bees in the game: how rare it is, its gifted hive bonus, its bond and its abilities. Those
+    scroll when there is no room for all of them. On the tab Edit is what you can change. The tags hang on its left side."""
+
+    X, WIDE = 236, 465  # where the card itself starts, and how wide it is
+    MUTATION = QTransform().translate(125, 140).rotate(-3.5).scale(0.93, 0.93)  # the middle of the top of each tag
+    BEEQUIP = QTransform().translate(139, 306).rotate(-4.6).scale(0.93, 0.93)
+    LIST, TABS = 361, 45  # where the abilities start, and how high the tabs at the bottom are
+    LEAST = 150  # so much of the abilities always shows
 
     changing = False
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._bar = QScrollBar(Qt.Orientation.Vertical, self)
+        self._bar.setStyleSheet(
+            f"QScrollBar:vertical {{ background: {FRAME}; border: 0; width: 6px; margin: 0; }}"
+            f"QScrollBar::handle:vertical {{ background: {CELL}; border-radius: 3px; min-height: 24px; margin: 0; }}"
+        )
+        self._bar.valueChanged.connect(lambda _: self.update())
+        self._glide = Glide(self._bar)
+
+    def put(self, values: dict) -> None:
+        if values.get("Bee") != self.values.get("Bee"):
+            self._glide.stop()
+            self._bar.setValue(0)
+        super().put(values)
 
     def _combos(self) -> list[tuple[str, list[str]]]:
         return self.values.get("Combos", [])
 
-    def room(self) -> tuple[float, float]:
-        combos = sum(combo_box(None, 0, 0, *combo)[1] + 10 for combo in self._combos())
-        return self.PANEL.right() + 1, self.PANEL.bottom() + 1 + combos
+    # ---------------------------------------------------------- how big it is
+
+    def _high(self, most: float) -> float:
+        """How high the card itself is, without the hive combos below it."""
+        whole = _abilities(self.get("Bee"), 443).high
+        rest = self.LIST + 10 + self.TABS + 3
+        return rest + max(min(whole, self.LEAST), min(whole, most - 1 - rest - self._combos_high()))
+
+    def _combos_high(self) -> float:
+        return sum(combo_box(None, 0, 0, *combo)[1] + 10 for combo in self._combos())
+
+    def room(self, most: float = math.inf) -> tuple[float, float]:
+        return self.X + self.WIDE + 1, self._high(most) + self._combos_high() + 1
+
+    def fit(self, k: float, x: float, y: float, most: float = math.inf) -> None:
+        super().fit(k, x, y, most)
+        view, wide = self._list()
+        more = round((_abilities(self.get("Bee"), wide).high - view.height()) * k)
+        self._bar.setVisible(more > 0 and not self.changing)
+        self._bar.setRange(0, max(0, more))
+        self._bar.setPageStep(round(view.height() * k))
+        self._bar.setSingleStep(round(30 * k))
+        left, top = round((self.X + 3 + view.right() - 11) * k), round(view.top() * k)
+        self._bar.setGeometry(left, top, round((self.X + 3 + view.right()) * k) - left, round(view.bottom() * k) - top)
+
+    def _list(self) -> tuple[QRectF, float]:
+        """Where the abilities show, and how wide they are. When they scroll, there is a bar next to them."""
+        whole, high = _abilities(self.get("Bee"), 443).high, self._high(self._most) - self.LIST - 13 - self.TABS
+        return QRectF(9, self.LIST, 443, high), 443 if whole <= high else 429
+
+    def wheelEvent(self, event) -> None:
+        if not self._bar.isHidden():
+            self._glide.turn(event)
+
+    # ---------------------------------------------------------- drawing
 
     def draw(self, p: QPainter) -> None:
-        get, x, panel = self.get, self.PANEL.x(), self.PANEL
-        framed(p, panel, self.LINE, "#FFEA6D")
-        fill_box(p, QRectF(x, 61, 465, 159), self.LINE)
-        fill_box(p, QRectF(x + 64, 0, 3, 64), self.LINE)
-        fill_box(p, QRectF(x + 67, 3, 395, 58), "#FFE85D")
-        close = QRectF(x + 3, 3, 61, 58)
-        fill_box(p, close, "#EE5046" if self.spot(p, "close", close) else "#E03E34")
-        write(p, "X", x + 34, 33, 33, "#313F49")
-        write(p, f"{get('Bee')} Bee (Lvl {get('Level')})", x + 264, 32, 47, INK, room=383)
-
-        view = QRectF(x + 3, 64, 459, 153)
-        fill_box(p, view, "#292822")
+        get, high = self.get, self._high(self._most)
+        framed(p, QRectF(self.X, 0, self.WIDE, high), FRAME, BODY)
         p.save()
-        p.setClipRect(view)
-        model = f"Gifted {get('Bee')}" if self.values.get("Gifted") else get("Bee")
-        put_picture(p, picture("models", model), QPointF(x + 223, 145), 242)
+        p.translate(self.X + 3, 0)
+        fill_box(p, QRectF(0, 3, 459, 65), TITLE)
+        write(p, f"{get('Bee')} Bee", 200, 36, 39, INK, room=370)
+        self.cross(p, 400)
+        self._draw_view(p, QRectF(0, 77, 307, 150))
+        kind = get("Type").split()  # such as Red Epic, or only Epic
+        about = [kind[-1], kind[0] if len(kind) > 1 else "Colorless"] if kind else []
+        for i, name in enumerate([*about, f"Level: {get('Level')}"]):
+            box = QRectF(317, 77 + (150 + 10) / 3 * i, 135, (150 - 20) / 3)
+            colour, behind = KINDS.get(name, (INK, CELL))
+            fill_box(p, box, behind)
+            write(p, name, box.center().x(), box.center().y(), 23.5, colour, room=121, edge="" if colour in (INK, QUIET) else INK, thick=3)
+        for part in (self._draw_changes,) if self.changing else (self._draw_hive_bonus, self._draw_bond, self._draw_list):
+            part(p)
+        self._draw_tabs(p, high - 3 - self.TABS)
         p.restore()
-
-        self._draw_kind(p, QRectF(x + 14, 228, 437, 42), get("Type"))
-        self._draw_changes(p) if self.changing else self._draw_bond(p)
-        for tab, left, on in (("stats", x + 3, not self.changing), ("change", x + 232, self.changing)):
-            box = QRectF(left, self.TABS, 228 if tab == "stats" else 230, 42)
-            over = self.spot(p, tab, box)
-            fill_box(p, box, "#FFEA6D" if on else "#A3964F" if over else "#8F8343")
-            words = "Stats" if tab == "stats" else "Edit"
-            write(p, words, box.center().x(), box.center().y(), 29, INK if on else "white", edge="" if on else "#D03A3620", thick=3)
-        fill_box(p, QRectF(x, self.TABS - 3, 465, 3), self.LINE)
-        fill_box(p, QRectF(x + 231, self.TABS - 3, 3, 47), self.LINE)
 
         if get("Mutation"):
             self._draw_mutation(p, get("Mutation"))
@@ -274,47 +394,70 @@ class BeeCard(Card):
             self._draw_beequip(p, get("Beequip"))
         elif self.changing:
             self._draw_open_tag(p, self.BEEQUIP, QRectF(-108, -24, 216, 74), "beequip", "+ Beequip")
-        y = panel.bottom() + 11
+        y = high + 10
         for title, texts in self._combos():
-            wide, high = combo_box(None, 0, 0, title, texts)
-            combo_box(p, x + 232 - wide / 2, y, title, texts)
-            y += high + 10
+            wide, tall = combo_box(None, 0, 0, title, texts)
+            combo_box(p, self.X + (self.WIDE - wide) / 2, y, title, texts)
+            y += tall + 10
 
-    def _row(self, y: float) -> QRectF:
-        return QRectF(self.PANEL.x() + 144, y, 307, 44)
+    def _draw_view(self, p: QPainter, view: QRectF) -> None:
+        fill_box(p, view, VIEW)
+        p.save()
+        p.setClipRect(view, Qt.ClipOperation.IntersectClip)
+        model = f"Gifted {self.get('Bee')}" if self.values.get("Gifted") else self.get("Bee")
+        put_picture(p, picture("models", model), view.center() + QPointF(-3, -5), 262)
+        p.restore()
+
+    def _draw_tabs(self, p: QPainter, y: float) -> None:
+        fill_box(p, QRectF(0, y, 459, self.TABS), FRAME)
+        for name, words, left, wide, on in (("stats", "Stats", 0, 228, not self.changing), ("change", "Edit", 231, 228, self.changing)):
+            box = QRectF(left, y + 3, wide, self.TABS - 3)
+            over = self.spot(p, name, box)
+            fill_box(p, box, TITLE if on else "#A3964F" if over else "#8F8343")
+            write(p, words, box.center().x(), box.center().y(), 27, INK if on else "white", edge="" if on else "#D03A3620", thick=3)
+
+    def _draw_hive_bonus(self, p: QPainter) -> None:
+        """What it gives to the whole hive when it's gifted."""
+        known, box = kinds_of_bees().get(self.get("Bee")), QRectF(9, 237, 443, 60)
+        fill_box(p, box, CELL)
+        lines = lines_of(f"Gifted Hive Bonus: {known.bonus if known else '?'}", 22.5, 404, "title")
+        for i, line in enumerate(lines):
+            y, star = box.center().y() + 27 * (i - (len(lines) - 1) / 2), 0 if i else 29
+            write(p, line, box.center().x() + star / 2, y, 22.5, INK, room=410)
+            if star:
+                draw_star(p, QPointF(box.center().x() - min(410, wide_of(line, 22.5)) / 2 - 3, y - 1), 12, "#FFAC33")
 
     def _draw_bond(self, p: QPainter) -> None:
-        box = self._row(333)
-        write(p, "Bond:", box.x() - 9, box.center().y(), 31, "#313F49", side="right", room=120)
-        framed(p, box, "#2C4A38", "#674C66")
-        fill_box(p, QRectF(box.x() + 3, box.y() + 3, 301 * part_of(self.get("Bond")), box.height() - 6), "#EF9BF9")
+        row = QRectF(9, 307, 443, 44)
+        fill_box(p, row, CELL)
+        write(p, "Bond:", row.x() + 10, row.center().y(), 23.5, INK, side="left")
+        bar = row.adjusted(77, 5, -5, -5)
+        framed(p, bar, "#2C4A38", "#674C66", 2)
+        fill_box(p, QRectF(bar.x() + 2, bar.y() + 2, (bar.width() - 4) * part_of(self.get("Bond")), bar.height() - 4), "#EF9BF9")
         text = self.get("Bond") or "\u2013"  # only the macro knows it
-        write(p, text, box.center().x(), box.center().y(), 30, "white", "bold", room=290, edge="#E0303540", thick=4)
+        write(p, text, bar.center().x(), bar.center().y(), 26, "white", "bold", room=bar.width() - 16, edge="#E0303540", thick=4)
+
+    def _draw_list(self, p: QPainter) -> None:
+        """The abilities, as far as they are scrolled."""
+        (view, wide), ratio = self._list(), p.device().devicePixelRatioF()
+        if not view.height():
+            return
+        drawn, corner = _draw_abilities(self.get("Bee"), wide, self._k, ratio), p.transform().map(view.topLeft())
+        p.save()
+        p.setClipRect(view, Qt.ClipOperation.IntersectClip)
+        p.resetTransform()  # it already has the right size, so on whole pixels it stays sharp
+        p.drawPixmap(QPointF(round(corner.x() * ratio) / ratio, round((corner.y() - self._bar.value()) * ratio) / ratio), drawn)
+        p.restore()
 
     def _draw_changes(self, p: QPainter) -> None:
         """The mutation and the beequip are on the tags at the left."""
-        level, gifted, is_gifted = self._row(277), self._row(323), bool(self.values.get("Gifted"))
+        level, gifted, is_gifted = QRectF(128, 245, 324, 44), QRectF(128, 297, 324, 44), bool(self.values.get("Gifted"))
         for name, row in (("Level", level), ("Gifted", gifted)):
-            write(p, f"{name}:", row.x() - 9, row.center().y(), 30, "#313F49", side="right", room=122)
+            write(p, f"{name}:", row.x() - 9, row.center().y(), 26, INK, side="right", room=108)
         self.stepper(p, level, "level", self.get("Level"))
         self.button(p, gifted, "gifted", "Yes" if is_gifted else "No", ("#C58A1D", "#D79B2C") if is_gifted else ("#8F8343", "#A3964F"), 29)
-        x, y = self.PANEL.x(), 381
-        self.button(p, QRectF(x + 14, y, 214, 46), "other", "Another bee")
-        self.button(p, QRectF(x + 237, y, 214, 46), "remove", "Take it out", ("#A8473C", "#BE564A"))
-
-    def _draw_kind(self, p: QPainter, box: QRectF, kind: str) -> None:
-        """How rare the bee is and its colour, such as Red Mythic."""
-        if "Red" in kind:
-            colours, edge = ("#E26E55", "#DE7158", "#CF6157", "#C34D5B", "#D65650", "#E3654F"), "#8F4640"
-        elif "Blue" in kind:
-            colours, edge = ("#5C93E6", "#5C99E8", "#5583D6", "#4F6BC6", "#5480DA", "#5B93E8"), "#3E5A92"
-        elif "Event" in kind:
-            colours, edge = ("#C5BEB3", "#B2C8B5", "#A1B9BA", "#939FAE", "#A897A8", "#BAB0A9", "#C0C0B0"), "#8B8F8C"
-        else:
-            colours, edge = ("#BFC3C5", "#BFC3C5"), "#8A8E90"
-        framed(p, box, edge, blend(box, *colours))
-        colour = next((c for word, c in self.KINDS.items() if word in kind), "#F4F4F4")
-        write(p, kind, box.center().x(), box.center().y(), 30, colour, room=400, edge="#D0302C30", thick=4)
+        self.button(p, QRectF(9, 357, 216, 46), "other", "Another bee")
+        self.button(p, QRectF(236, 357, 216, 46), "remove", "Take it out", ("#A8473C", "#BE564A"))
 
     def _draw_open_tag(self, p: QPainter, place: QTransform, box: QRectF, name: str, text: str) -> None:
         """Where a tag can come."""
@@ -393,26 +536,9 @@ def written(bonus: str) -> tuple[str, str, float, float, float]:
     return (*colours, 22.0, 18.2, 27.0) if for_all else (*colours, 26.8, 19.5, 33.0)
 
 
-def ink(bonus: Bonus) -> tuple[str, str]:
-    """The same colours for something that a beequip can have."""
-    if bonus.costs:
-        return "#FFC4BC", "#6E2C26"
-    return ("#FFEC89", "#6E6335") if bonus.for_all else ("#C5FFCA", "#2D503B")
-
-
-def chance_room(bonus: Bonus, size: float) -> float:
-    """How much room draw_chance() needs."""
-    if not bonus.chance[1]:
-        return size * 1.6
-    return 0 if bonus.always else wide_of(f"{between(*bonus.chance)}%", size, "bold") + size * 0.55
-
-
-def draw_chance(p: QPainter, bonus: Bonus, right: float, y: float, size: float) -> None:
-    """The chance that a beequip has this bonus, or the wax that you need for it. Nothing when it always has it."""
-    if not bonus.chance[1]:
-        put_picture(p, picture("rewards", "Caustic Wax" if bonus.caustic else "Soft Wax"), QPointF(right - size * 0.6, y), size * 1.27)
-    elif not bonus.always:
-        write(p, f"{between(*bonus.chance)}%", right, y, size, "white", "bold", "right", edge="#4A555C", thick=size * 0.16)
+def draw_caustic(p: QPainter, middle: QPointF, size: float) -> None:
+    """For behind something that a beequip only gets with a Caustic Wax."""
+    put_picture(p, picture("rewards", "Caustic Wax"), middle, size)
 
 
 def row_about(p: QPainter, box: QRectF, name: str, value: str) -> None:
@@ -465,9 +591,9 @@ class BeequipCard(Card):
         have, found = [row.known for row in self._bonuses()], []
         for i, bonus in enumerate(self._known):
             if bonus not in have:
-                room, text = 330 - chance_room(bonus, 19), bonus.possible
-                lines = [text] if wide_of(text, 18, "bold") <= room else lines_of(text, 20, room)
-                found.append((i, Row(text, lines, 33.0 + 24 * (len(lines) - 1), bonus, room)))
+                room, size = 338 - 30 * bonus.only_caustic, written(bonus.possible)[2] * 0.75
+                lines = lines_of(bonus.possible, size, room)
+                found.append((i, Row(bonus.possible, lines, 33.0 + 22 * (len(lines) - 1), bonus, room)))
         return found
 
     def _tops(self) -> dict[str, float]:
@@ -489,7 +615,7 @@ class BeequipCard(Card):
         tops["end"] = y
         return tops
 
-    def room(self) -> tuple[float, float]:
+    def room(self, most: float = math.inf) -> tuple[float, float]:
         return self.WIDTH, self._tops()["end"]
 
     def draw(self, p: QPainter) -> None:
@@ -497,10 +623,7 @@ class BeequipCard(Card):
         framed(p, QRectF(0, 0, self.WIDTH, tops["end"]), "#86939C", "#A8B8C3")
         fill_box(p, QRectF(3, 3, self.WIDTH - 6, 65), LIGHT)
         write(p, get("Beequip"), 199, 36, 38.6, INK, room=370)
-        close = QRectF(400, 10, 53, 53)
-        fill_box(p, close, "#810E0E", 9)
-        fill_box(p, close.adjusted(1, 0, -1, -8), "#FF6355" if self.spot(p, "close", close) else "#FC4B3C", 8)
-        write(p, "X", 426.5, 33, 42, "#810E0E", "plain")
+        self.cross(p, 400)
         self._draw_about(p, tops["about"])
         if "only" in tops:
             self._draw_only_for(p, tops["only"])
@@ -532,7 +655,7 @@ class BeequipCard(Card):
         for i in range(5 if get("Potential") else 0):
             box = QRectF(360.5 + 12.9 * i, middle - 17, 12.9, 34)
             over = self.changing and self.spot(p, f"stars:{i + 1}", box)
-            self._draw_star(p, QPointF(367 + 12.9 * i, middle + 2), 7.4 if over else 6.6, i < stars)
+            draw_star(p, QPointF(367 + 12.9 * i, middle + 2), 7.4 if over else 6.6, INK, i < stars)
         if get("BeequipTag"):
             draw_tag(p, QPointF(32, y + 190), get("BeequipTag"))
 
@@ -561,7 +684,7 @@ class BeequipCard(Card):
                 write(p, text, 47, top + first + step * j, size, colour, "bold", "left", room=row.room, edge=edge, thick=3.2)
             if row.known and row.known.only_caustic:
                 middle = QPointF(47 + min(row.room, wide_of(row.lines[-1], size, "bold")) + 20, top + first + step * (len(row.lines) - 1))
-                put_picture(p, picture("rewards", "Caustic Wax"), middle, 27)
+                draw_caustic(p, middle, 27)
             for button, x in zip(reversed(row.buttons), (390, 356, 322)):
                 box = QRectF(x, stripe.center().y() - 15, 31, 30)
                 if button == "x":
@@ -579,11 +702,12 @@ class BeequipCard(Card):
         top = y + 48
         for i, row in rows:
             stripe = QRectF(35, top, 391, row.high)
-            on, (colour, edge), middle = self.spot(p, f"add:{i}", stripe), ink(row.known), stripe.center().y()
+            on, (colour, edge, size, _, _), middle = self.spot(p, f"add:{i}", stripe), written(row.text), stripe.center().y()
             fill_box(p, stripe, "#A5B4BC" if on else "#96A5AD", 7)
             for j, text in enumerate(row.lines):
-                write(p, text, 47, middle + 24 * (j - (len(row.lines) - 1) / 2), 20, colour, "bold", "left", room=row.room, edge=edge, thick=3)
-            draw_chance(p, row.known, 382, middle, 19)
+                write(p, text, 47, middle + 22 * (j - (len(row.lines) - 1) / 2), size * 0.75, colour, "bold", "left", room=row.room, edge=edge, thick=3)
+            if row.known.only_caustic:
+                draw_caustic(p, QPointF(375, middle), 25)
             write(p, "+", 405.5, middle, 25, "white" if on else "#E4EBEF", "bold")
             top += row.high + 4
 
@@ -606,12 +730,3 @@ class BeequipCard(Card):
         p.setPen(round_pen("#20B60E" if worked else "#E3362A", 7.5))
         for line in lines:
             p.drawPolyline(QPolygonF([corner + QPointF(x, y) for x, y in line]))
-
-    @staticmethod
-    def _draw_star(p: QPainter, middle: QPointF, r: float, full: bool) -> None:
-        points = [
-            middle + QPointF(math.sin(i * math.pi / 5), -math.cos(i * math.pi / 5)) * (r if i % 2 == 0 else r * 0.42) for i in range(10)
-        ]
-        p.setPen(QColor(INK) if not full else Qt.PenStyle.NoPen)
-        p.setBrush(QColor(INK) if full else Qt.BrushStyle.NoBrush)
-        p.drawPolygon(QPolygonF(points))

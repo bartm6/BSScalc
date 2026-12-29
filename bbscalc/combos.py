@@ -6,7 +6,6 @@ icon a bee is equally big, and all cards are equally big too.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -15,41 +14,21 @@ from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from .cards import fill_box
-from .draw import PICTURES, lines_of, picture, put_picture, write
-from .facts import HiveCombo, combo_named, hive_combos
-from .grid import Grid, Group, around, paper
-from .hive import COMBO_COLOUR, PITCH, POINT, Combo, group_picture
+from .draw import PICTURES, lines_of, paper, picture, put_picture, write
+from .facts import HiveCombo, hive_combos
+from .grid import Grid, Group, around
 from .theme import INK, SOFT
 from .widgets import Panel, Search
 
-BACK = "#C4C8CB"  # behind the cards
-CARD, NAME, BOX = ("#E2E4E5", "#E9CE6E"), ("#F8F8F9", "#FFF3C2"), ("#BCC4C9", "#AE9B57")  # the second colour is for the ones that you use
+BACK, CARD, NAME, BOX = "#C4C8CB", "#E2E4E5", "#F8F8F9", "#BCC4C9"  # behind the cards, a card, and the parts of that
 BEE, ON_ICON = 28, 64  # how high one bee is on a card, and in the files with the icons
 HIGH, BEES, EDGE = 152, 142, 9  # how high a card is, how wide the part with the bees is, and the room around the boxes
 BAR, REWARD = 32, 34  # how high the bar with the name is, and the reward in it
 
 
-@dataclass(frozen=True)
-class Entry:
-    """One card."""
-
-    name: str
-    texts: tuple[str, ...]
-    bees: tuple[str, ...] = ()
-    mutation: str = ""
-    reward: str = ""
-    amount: int = 0
-    cells: tuple[tuple[int, int, str], ...] = ()  # column, row and bee, for when there is no icon
-    colour: str = COMBO_COLOUR
-
-    def fits(self, words: list[str]) -> bool:
-        everything = " ".join([self.name, *self.texts, *self.bees, self.mutation and f"{self.mutation} mutation", self.reward]).lower()
-        return all(word in everything for word in words)
-
-    @property
-    def order(self) -> tuple[int, str]:
-        """First the ones with the fewest bees, and those by their name."""
-        return len(self.bees), re.sub("[^a-z0-9 ]", "", self.name.lower())
+def in_order() -> list[HiveCombo]:
+    """All of them: first the ones with the fewest bees, and those by their name."""
+    return sorted(hive_combos(), key=lambda combo: (len(combo.bees), re.sub("[^a-z0-9 ]", "", combo.name.lower())))
 
 
 def file_name(name: str) -> str:
@@ -57,47 +36,23 @@ def file_name(name: str) -> str:
     return re.sub(" +", " ", re.sub("[^A-Za-z0-9 -]", "", name)).strip()
 
 
-def all_known() -> list[Entry]:
-    """The list that comes with the program."""
-    return sorted(map(_entry, hive_combos()), key=lambda entry: entry.order)
-
-
-@lru_cache(maxsize=None)
-def _entry(combo: HiveCombo) -> Entry:
-    return Entry(combo.name, combo.does, combo.bees, combo.mutation, combo.reward, combo.amount)
-
-
-def of_your_hive(combos: list[Combo], cells: dict) -> list[Entry]:
-    """The combos in your hive. A letter of the name can be misread."""
-    found = {}
-    for combo in combos:
-        known = combo_named(combo.title)
-        if known:
-            entry = _entry(known)
-        else:  # a new one, so it can only show what the macro read
-            texts = tuple(text.removeprefix("[Hive Bonus]").strip() for text in combo.texts)
-            places = tuple((*cell, str(cells[cell].get("Bee", ""))) for cell in sorted(combo.cells))
-            entry = Entry(combo.title, texts, tuple(bee for _, _, bee in places), cells=places, colour=combo.colour)
-        found.setdefault(entry.name, entry)
-    return sorted(found.values(), key=lambda entry: entry.order)
+def _fits(combo: HiveCombo, words: list[str]) -> bool:
+    everything = " ".join([combo.name, *combo.does, *combo.bees, combo.mutation and f"{combo.mutation} mutation", combo.reward]).lower()
+    return all(word in everything for word in words)
 
 
 # ---------------------------------------------------------- the parts of a card
 
 
 @lru_cache(maxsize=300)
-def _icon(entry: Entry, ratio: float) -> QPixmap | None:
-    icon = QPixmap(str(PICTURES / "combos" / f"{file_name(entry.name)}.png"))
-    if not icon.isNull():
-        size = icon.size() * (BEE / ON_ICON * ratio)
-        icon = icon.scaled(size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        icon.setDevicePixelRatio(ratio)
-    elif entry.cells:  # its own bees will have to do
-        cells = {(c, r): {"Bee": bee} for c, r, bee in entry.cells}
-        columns = [c for c, _ in cells]
-        high = min(BEE, (BEES - 12) / (PITCH * (max(columns) - min(columns) + 1) + POINT))
-        icon = group_picture(Combo(entry.name, entry.texts, entry.colour, frozenset(cells)), cells, high, ratio)
-    return None if icon.isNull() else icon
+def _icon(combo: HiveCombo, ratio: float) -> QPixmap | None:
+    icon = QPixmap(str(PICTURES / "combos" / f"{file_name(combo.name)}.png"))
+    if icon.isNull():
+        return None
+    size = icon.size() * (BEE / ON_ICON * ratio)
+    icon = icon.scaled(size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    icon.setDevicePixelRatio(ratio)
+    return icon
 
 
 @lru_cache(maxsize=100)
@@ -124,7 +79,7 @@ class Bonus(NamedTuple):
 class Cards:
     """A lying card in the look of the game: the bees, and next to them the name with the reward and everything that it does."""
 
-    WIDE = 400
+    WIDE, GAP = 400, 10
 
     @staticmethod
     @lru_cache(maxsize=1000)
@@ -149,44 +104,39 @@ class Cards:
         return size, boxes
 
     @classmethod
-    def _lay(cls, entry: Entry, wide: float) -> tuple[QRectF, QPointF, float, list[Bonus]]:
+    def _lay(cls, combo: HiveCombo, wide: float) -> tuple[QRectF, QPointF, float, list[Bonus]]:
         """Where the bar with its name is, and the corner of the bonuses with the size of their letters."""
         name = QRectF(BEES, EDGE, wide - BEES - EDGE, BAR)
         corner = QPointF(BEES, name.bottom() + 5)
-        return name, corner, *cls._bonuses(entry.texts, name.width(), cls.height(entry, wide) - EDGE - corner.y())
+        return name, corner, *cls._bonuses(combo.does, name.width(), cls.height(combo, wide) - EDGE - corner.y())
 
     @staticmethod
-    def height(entry: Entry, wide: float) -> float:
-        icon = _icon(entry, 1.0)
+    def height(combo: HiveCombo, wide: float) -> float:
+        icon = _icon(combo, 1.0)
         return max(HIGH, icon.height() + 6 if icon else 0)
 
-    @classmethod
-    def boxes(cls, p: QPainter, entry: Entry, place: QRectF, yours: bool) -> None:
-        name, corner, _, bonuses = cls._lay(entry, place.width())
-        fill_box(p, place, CARD[yours], 8)
-        fill_box(p, name.translated(place.topLeft()), NAME[yours], 5)
-        for bonus in bonuses:
-            fill_box(p, bonus.box.translated(place.topLeft() + corner), BOX[yours], 5)
+    @staticmethod
+    def boxes(p: QPainter, _, place: QRectF, __) -> None:
+        fill_box(p, place, CARD, 8)
 
     @classmethod
-    def parts(cls, entry: Entry, wide: float, ratio: float) -> list[tuple[QPointF, QPixmap]]:
-        high = cls.height(entry, wide)
-        name, corner, size, bonuses = cls._lay(entry, wide)
+    def parts(cls, combo: HiveCombo, wide: float, ratio: float) -> list[tuple[QPointF, QPixmap]]:
+        high = cls.height(combo, wide)
+        name, corner, size, bonuses = cls._lay(combo, wide)
         drawn, p = paper(name.width(), high, ratio)
         p.translate(-name.left(), 0)
-        write(p, f'"{entry.name}"', name.left() + 9, name.center().y(), 17.5, INK, side="left", room=name.width() - 16 - (REWARD if entry.reward else 0))
+        fill_box(p, name, NAME, 5)
+        write(p, f'"{combo.name}"', name.left() + 9, name.center().y(), 17.5, INK, side="left", room=name.width() - 16 - REWARD)
         for box, lines in bonuses:
+            fill_box(p, box.translated(corner), BOX, 5)
             middle = box.center() + corner
             for i, text in enumerate(lines):
                 y = middle.y() + (i - (len(lines) - 1) / 2) * size * 1.24
                 write(p, text, middle.x(), y, size, "#FFEC89", "bold", room=box.width() - 10, edge="#7E7445", thick=2.4)
         p.end()
-        parts, icon = [(name.topLeft() - QPointF(0, EDGE), drawn)], _icon(entry, ratio)
-        if icon:
-            parts.append(around(QPointF(BEES / 2, high / 2), icon))
-        if entry.reward:
-            parts.append(around(QPointF(name.right() - REWARD / 2 - 3, name.center().y() + 1), _reward(entry.reward, entry.amount, ratio)))
-        return parts
+        reward = around(QPointF(name.right() - REWARD / 2 - 3, name.center().y() + 1), _reward(combo.reward, combo.amount, ratio))
+        parts, icon = [(name.topLeft() - QPointF(0, EDGE), drawn), reward], _icon(combo, ratio)
+        return [*parts, around(QPointF(BEES / 2, high / 2), icon)] if icon else parts
 
 
 # ---------------------------------------------------------- the page
@@ -195,8 +145,6 @@ class Cards:
 class Combos(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.known = all_known()
-        self._yours: list[Entry] = []
         self.search = Search("Search a combo or a bee")
         self.search.changed.connect(self._refresh)
         self.grid = Grid(Cards, BACK)
@@ -205,17 +153,11 @@ class Combos(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.panel)
 
-    def put(self, combos: list[Combo], cells: dict) -> None:
-        """The ones that you use are at the top, apart from the others."""
-        yours = of_your_hive(combos, cells)
-        if yours != self._yours or not self.grid.items:
-            self._yours = yours
+    def show_cards(self) -> None:
+        """The first time that you look at them."""
+        if not self.grid.items:
             self._refresh()
 
     def _refresh(self, _=None) -> None:
-        words, yours = self.search.entry.text().lower().split(), {entry.name for entry in self._yours}
-        groups = [Group("Used", [entry for entry in self._yours if entry.fits(words)], True)]
-        others = [entry for entry in self.known if entry.name not in yours and entry.fits(words)]
-        for many in sorted({len(entry.bees) for entry in others}):
-            groups.append(Group("Not used", [entry for entry in others if len(entry.bees) == many], tag=f"{many} bees"))
-        self.grid.put(groups, f"Nothing found for \u201c{' '.join(words)}\u201d.")
+        words = self.search.entry.text().lower().split()
+        self.grid.put([Group([combo for combo in in_order() if _fits(combo, words)])], f"Nothing found for \u201c{' '.join(words)}\u201d.")

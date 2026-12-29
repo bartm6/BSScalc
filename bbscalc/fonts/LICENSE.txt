@@ -2,6 +2,9 @@ Overpass: Copyright 2021 The Overpass Project Authors (https://github.com/RedHat
     Here it is called Bee Overpass, because it was converted to another file format.
 Inconsolata: Copyright 2006 The Inconsolata Project Authors
     Here it is called Bee Inconsolata, because it was converted to another file format.
+Liberation Sans: Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine.
+    Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.
+    Here it is called Bee Sans, because it only has the letters that the program needs.
 Source Sans Pro: Copyright 2010-2018 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
     All Rights Reserved. Source is a trademark of Adobe in the United States and/or other countries.
 
