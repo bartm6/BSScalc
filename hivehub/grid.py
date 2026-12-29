@@ -241,13 +241,13 @@ class Page(QWidget):
 
     NOTHING = ""  # what it says when there is nothing to search in
 
-    def __init__(self, hint: str, grid: Grid, fill: str, inside: QWidget | None = None) -> None:
-        """`inside` is what is on the page, when that is more than only the cards."""
+    def __init__(self, hint: str, grid: Grid, fill: str, inside: QWidget | None = None, back: str = "") -> None:
+        """`inside` is what is on the page, when that is more than only the cards. For `fill` and `back` see Panel."""
         super().__init__()
         self.grid = grid
         self.search = Search(hint)
         self.search.changed.connect(self.refresh)
-        self.panel = Panel(inside or grid, 14, fill)
+        self.panel = Panel(inside or grid, 14, fill, back)
         self._old = True  # whether it has to be filled again before you see it
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)

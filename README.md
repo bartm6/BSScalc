@@ -1,11 +1,11 @@
 # HiveHub
 
-Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee,
-with its bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities.
-You can also fill in a hive yourself: click a slot, or the tab Edit on the card of a bee. Collectables has all
-hive combos, stickers and beequips of the game, with a check on the stickers in your Sticker Stack. User has your own
-beequips and your Sticker Book. Character > Honey shows your total honey over time. With **Log in** it knows who you are on
-Roblox.
+Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee, with its
+bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities. You can also
+change it: click a slot, or the tab Edit on the card of a bee. **Reset** goes back to the hive that was collected, and
+**Delete** empties it. Collectables has all hive combos, stickers and beequips of the game, with a check on the
+stickers in your Sticker Stack. User has your own beequips and your Sticker Book. Character > Honey shows your total
+honey over time. With **Log in** it knows who you are on Roblox.
 
 [Download the newest version](https://github.com/bartm6/HiveHub/releases/latest/download/HiveHub.zip),
 open the zip and start HiveHub.exe. After that it finds new versions by itself.
@@ -78,8 +78,9 @@ The secret of that app isn't needed. Never put it in this repository.
 | hivehub/cards.py | The card of a bee, with its bond and abilities, and of the beequip that it wears |
 | hivehub/pickers.py | The lists of bees, mutations and beequips |
 | hivehub/combos.py | Collectables > Hive combos: how a card of a combo looks |
-| hivehub/stickers.py | Collectables > Stickers: the small icons, and the card of the one that you clicked. And what you have |
-| hivehub/beequips.py | Collectables > Beequips: how a card of a beequip looks |
+| hivehub/shelf.py | A page with small icons, and next to them the card of the one that you clicked |
+| hivehub/stickers.py | Collectables > Stickers, and which stickers you have |
+| hivehub/beequips.py | Collectables > Beequips |
 | hivehub/user.py | User: your own beequips and your Sticker Book |
 | hivehub/grid.py | Cards in straight rows with fast scrolling, and a page for them with a field to search in |
 | hivehub/draw.py | Draws text and pictures like the game does |
@@ -108,8 +109,9 @@ The secret of that app isn't needed. Never put it in this repository.
 | scripts/release/ | The commands deploy and return, and the activity log |
 | tests/ | What gets checked before a version is published |
 
-What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, your stickers, your honey, who you are and log.txt. None of that
-is in this repository. Pictures of the game are only in the memory, and gone as soon as they were read.
+What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, also as it was collected, your stickers, your honey, who
+you are and log.txt. None of that is in this repository. Pictures of the game are only in the memory, and gone as soon
+as they were read.
 
 
 ## Bees

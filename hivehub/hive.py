@@ -1,16 +1,20 @@
 """Shows the hive like it is in the game: 5 columns of 10 cells, where the 2nd and 4th column sit half a cell higher."""
 from __future__ import annotations
 
+import json
+import logging
 import math
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from .draw import as_list, combo_box, label, picture, put_picture, round_pen, write
-from .facts import RARITIES, mutation_colour, only_real, rarity, without_gaps
+from .facts import RARITIES, as_possible, mutation_colour, only_real, rarity, without_gaps
 
+log = logging.getLogger(__name__)
 COLUMNS, ROWS = 5, 10
 
 # Sizes of a cell, measured on a real hive. Everything is a part of the height of a cell.
@@ -43,6 +47,37 @@ class Combo:
     cells: frozenset[tuple[int, int]]
 
 
+class Contents(NamedTuple):
+    """Everything that is in a hive."""
+
+    cells: dict[tuple[int, int], dict]  # the bees
+    locked: set[tuple[int, int]]  # the slots that you don't have in the game yet
+
+    def text(self) -> str:
+        """To save it."""
+        bees = [bee | {"Column": c + 1, "Row": r + 1} for (c, r), bee in self.cells.items()]
+        bees += [{"Column": c + 1, "Row": r + 1, "Locked": "yes"} for c, r in sorted(self.locked)]
+        return json.dumps(bees, ensure_ascii=False)
+
+    @classmethod
+    def read(cls, text: str | None) -> Contents:
+        cells, locked = {}, set()
+        try:
+            for bee in json.loads(text or "[]"):
+                if Hive.takes(bee) and bee.get("Locked"):
+                    locked.add((bee["Column"] - 1, bee["Row"] - 1))
+                elif Hive.takes(bee):
+                    for name in ("WaxPictures", "Type", "Energy", "Gathers", "Converts", "Speed", "Attack"):
+                        bee.pop(name, None)  # older versions kept those
+                    cells[bee["Column"] - 1, bee["Row"] - 1] = as_possible(without_gaps(only_real(bee), {}))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            log.exception("A saved hive couldn't be read")
+        return cls(cells, locked)
+
+
+NOTHING = Contents({}, set())
+
+
 class Hive(QWidget):
     """Every cell has a dictionary with everything about its bee. Cells without a bee are not in `cells`."""
 
@@ -59,7 +94,7 @@ class Hive(QWidget):
         self._layer: QPixmap | None = None  # all cells, because painting them again and again takes too long
         self._old: set[tuple[int, int]] = set()  # the cells that changed since then
         self._lines: dict[Combo, list[tuple[QPolygonF, QColor]]] = {}
-        self.fillable = True  # whether you can put bees in the empty cells
+        self.fillable = True  # whether you can put bees in the empty cells. Not while the macro does that
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumSize(120, 240)
@@ -72,6 +107,13 @@ class Hive(QWidget):
         """Whether this row of data is a cell of the hive."""
         column, row = values.get("Column"), values.get("Row")
         return isinstance(column, int) and isinstance(row, int) and 0 < column <= COLUMNS and 0 < row <= ROWS
+
+    @property
+    def contents(self) -> Contents:
+        return Contents(self.cells, self.locked)
+
+    def show_all(self, contents: Contents) -> None:
+        self.fill(contents.cells, locked=contents.locked)
 
     def put(self, values: dict) -> None:
         """Add a bee that the macro read, or more about a bee that is already there."""
@@ -362,7 +404,8 @@ class Hive(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self.picked.emit(self.cell_at(event.position()))
+            cell = self.cell_at(event.position())
+            self.picked.emit(cell if self.fillable or cell in self.cells else None)
 
 
 def _tinted(colour: QColor, red: float, green: float, blue: float) -> QColor:

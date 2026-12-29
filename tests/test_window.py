@@ -41,8 +41,8 @@ def click(card, name):
 
 def test_the_first_time(window):
     names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
-    assert names == {"Collect data", "Log in", "Reset"}
-    assert window.windowTitle() == "HiveHub" and not window.reset.isEnabled() and not window.notice.isVisible()
+    assert names == {"Collect data", "Log in", "Reset", "Delete"}
+    assert window.windowTitle() == "HiveHub" and not window.reset.isEnabled() and not window.delete.isEnabled() and not window.notice.isVisible()
 
 
 def test_the_tabs(window):
@@ -224,15 +224,17 @@ def test_every_bee_and_beequip_can_be_drawn(window):
 
 
 def test_the_corner_of_the_hive(window):
-    """Reset is in the top right corner of the hive, and the cards start right below it. The beequip is next to the bee."""
+    """Reset and Delete are in the top right corner of the hive, and the cards start right below them. The beequip is next to the
+    bee."""
     window._on_row(dict(PUPPY))
     window._on_row(PUPPY | {"Row": 10, "Beequip": "", "Mutation": ""})
     side, board = window.side, window.reset.parentWidget()
     for wide, high in ((940, 600), (1200, 1000), (1360, 1040), (1100, 640), (2500, 700)):
         window.resize(wide, high)
         QApplication.processEvents()
-        corner = window.reset.geometry()
-        assert board.isAncestorOf(window.hive) and board.width() - corner.right() < 24 and corner.y() < 24
+        left, corner = window.reset.geometry(), window.delete.geometry()
+        assert board.isAncestorOf(window.hive) and board.width() - corner.right() < 24 and corner.y() == left.y() < 24
+        assert 0 < corner.left() - left.right() < 12 and left.left() > window.hive.geometry().right()
         for show in ("bee", "beequip", "bee picker", "mutation", "beequip picker"):
             side.open((1, 9 if show == "bee" else 8))
             side._with_beequip = show == "beequip"
@@ -242,7 +244,7 @@ def test_the_corner_of_the_hive(window):
             assert len(cards) == (2 if show == "beequip" else 1), show
             for card in cards:
                 place = card.geometry().translated(side.pos())
-                assert side.geometry().adjusted(0, 0, 1, 1).contains(place) and not place.intersects(corner), (show, wide, high)
+                assert side.geometry().adjusted(0, 0, 1, 1).contains(place) and not place.intersects(corner | left), (show, wide, high)
                 assert place.top() - corner.bottom() == 11, (show, wide, high)
             assert show != "beequip" or side.bee.geometry().right() < side.beequip.x()
         side.open(None)
@@ -269,13 +271,80 @@ def test_a_panel_never_gets_too_high(window):
                 assert show != "bee" or card is not side.bee or high > 1100 or below == above, (wide, high)
 
 
-def test_reset_and_undo(window):
+def looks(window):
+    """The two buttons in the corner of the hive, with a * when you can click on it."""
+    return [one.text() + "*" * one.isEnabled() for one in (window.reset, window.delete)]
+
+
+def test_reset_and_delete(window, make_window):
+    """Reset goes back to the hive of the last time that you collected your data, and Delete to an empty one."""
+    assert looks(window) == ["Reset", "Delete"]
+    window._go()
     window._on_row(dict(PUPPY))
-    before = dict(window.hive.cells)
+    window._on_row({"Row": 1, "Column": 1, "Locked": "yes"})
+    window._on_finished("done", "", "")
+    collected = window.hive.contents
+    assert looks(window) == ["Reset", "Delete*"] and window.collected == collected
+    window.hive.change((1, 8), Level=20)
+    window.hive.change((3, 3), Bee="Rage", Level=3)
+    changed = window.hive.contents
+    assert looks(window) == ["Reset*", "Delete*"]
+    places = [one.geometry() for one in (window.reset, window.delete)]
+
+    press(window.delete)
+    assert not window.hive.cells and not window.hive.locked and looks(window) == ["Reset*", "Undo*"]
+    press(window.delete)
+    assert window.hive.contents == changed and looks(window) == ["Reset*", "Delete*"]
     press(window.reset)
-    assert not window.hive.cells and not window.reset.isVisible()
-    press(window.undo)
-    assert window.hive.cells == before and window.reset.isVisible()
+    assert window.hive.contents == collected and looks(window) == ["Undo*", "Delete*"]
+    press(window.reset)
+    assert window.hive.contents == changed and looks(window) == ["Reset*", "Delete*"]
+    press(window.delete)
+    press(window.reset)
+    assert window.hive.contents == collected
+    press(window.delete)
+    window.hive.change((0, 0), Bee="Basic", Level=1)  # after that there is nothing to undo any more
+    assert looks(window) == ["Reset*", "Delete*"] and [one.geometry() for one in (window.reset, window.delete)] == places
+
+    window.close()
+    again = make_window()
+    assert again.collected == collected and set(again.hive.cells) == {(0, 0)} and looks(again) == ["Reset*", "Delete*"]
+    press(again.reset)
+    assert again.hive.contents == collected
+
+
+def test_a_run_that_stops_halfway(window):
+    """Then the last hive is still there with Reset."""
+    window._go()
+    window._on_row(dict(PUPPY))
+    window._on_finished("done", "", "")
+    before = window.hive.contents
+    window._go()
+    assert looks(window) == ["Reset", "Delete"] and not window.side.isEnabled(), "nobody changes it while the macro fills it"
+    click_cell(window, 4, 4)
+    assert not window.side.pickers["bee"].isVisible()
+    window._on_row(PUPPY | {"Row": 1, "Bee": "Rage"})
+    window._on_finished("stopped", "", "")
+    assert [bee["Bee"] for bee in window.hive.cells.values()] == ["Rage"] and looks(window) == ["Reset*", "Delete*"] and window.side.isEnabled()
+    press(window.reset)
+    assert window.hive.contents == before
+
+
+def test_the_tabs_inside_a_tab_have_almost_its_colour(window):
+    """And every page keeps its own colours, with an edge in the colour of its tab."""
+    for number, section, colours in ((1, window.collectables, theme.IN_COLLECTABLES), (2, window.character, theme.IN_CHARACTER), (4, window.user, theme.IN_USER)):
+        assert section.tabs.colours == list(colours) and len(set(colours)) == len(colours)
+        around = theme.QColor(theme.TABS[number])
+        for part, colour in enumerate(map(theme.QColor, colours)):
+            assert abs(colour.hslHue() - around.hslHue()) <= 6 and 0 < around.lightness() - colour.lightness() < 40
+            window.tabs.go(number)
+            section.tabs.go(part)
+            QApplication.processEvents()
+            panel = section._panels[part]
+            seen = panel.grab().toImage()
+            ratio = seen.devicePixelRatio()
+            assert seen.pixelColor(round(6 * ratio), round(60 * ratio)).name() == colour.name()
+            assert seen.pixelColor(round(16 * ratio), round(60 * ratio)).name() == theme.QColor(panel._back).name() != colour.name()
 
 
 def test_a_hive_with_locked_slots(window, make_window):
@@ -455,6 +524,7 @@ def test_no_new_version_while_it_collects_data(window):
 def test_the_next_tabs_are_ready(window):
     """Shortly after the start their first cards are drawn, so that they are there right away when you open them."""
     window._on_row({"Book": {"Moai": 2}})
+    window.tabs.go(0)
     pages = window.combos, window.stickers, window.beequips, window.your_beequips, window.your_stickers
     until(lambda: not window._ahead.isActive() and not any(page.grid._idle.isActive() for page in pages))
     for page, tabs, number in zip(pages, [window.collectables.tabs] * 3 + [window.user.tabs] * 2, (0, 1, 2, 0, 1)):

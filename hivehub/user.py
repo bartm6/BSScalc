@@ -1,20 +1,20 @@
 """The tab User: the beequips and stickers that Collect data found in your own game.
 
-They look the same as in the tab Collectables, only with what yours have: their own bonuses and waxes, and how many you have.
+It looks the same as in the tab Collectables, only with what yours have: their own bonuses and waxes, and how many you have.
 """
 from __future__ import annotations
 
 from typing import NamedTuple
 
+from PySide6.QtCore import QPointF
 from PySide6.QtGui import QPainter
 
-from . import theme
-from .beequips import Cards, by_event
+from .beequips import Beequips, Pictures, by_event
 from .cards import BeequipCard
+from .draw import picture, put_picture
 from .facts import BEEQUIPS, stickers
-from .grid import Grid, Group, Page
+from .grid import Group
 from .stickers import Icon, Stickers
-
 
 # ---------------------------------------------------------- your beequips
 
@@ -25,54 +25,44 @@ class Worn(NamedTuple):
     name: str
     level: int
     beesmas: bool
+    bee: str
+    cell: tuple[int, int]  # where that one is in the hive, because two of them can wear exactly the same
     about: tuple[tuple[str, object], ...]  # what is on its card
-    high: float  # and how high that is
 
 
-class _Cards:
-    """The card of the tab Hive, but smaller."""
+class _Pictures(Pictures):
+    """With the bee in the corner."""
 
-    WIDE, GAP, SIZE = Cards.WIDE, Cards.GAP, Cards.SIZE
-
-    def __init__(self, card: BeequipCard) -> None:
-        self._card = card
-
-    def height(self, one: Worn, _) -> float:
-        return one.high * self.SIZE + 34
-
-    def size(self, one: Worn, _) -> tuple[float, float]:
-        return BeequipCard.WIDTH * self.SIZE, one.high * self.SIZE
-
-    def draw(self, p: QPainter, one: Worn, *_) -> None:
-        p.scale(self.SIZE, self.SIZE)
-        self._card.put(dict(one.about))
-        self._card.draw(p)
+    @classmethod
+    def draw(cls, p: QPainter, one: Worn, wide: float, high: float, over: bool) -> None:
+        super().draw(p, one, wide, high, over)
+        put_picture(p, picture("faces", one.bee), QPointF(wide - 19, high - cls.NAME - 15), 22)
 
 
-class YourBeequips(Page):
+class YourBeequips(Beequips):
     NOTHING = "Press Collect data to see the beequips of your bees here."
     SHOWN = "Beequip", "BeequipLevel", "BeequipColor", "BeequipLimit", "BeequipTag", "Potential", "Modifiers", "Waxes", "WaxKinds"
 
-    def __init__(self) -> None:
-        card = BeequipCard(None)  # nobody sees this one, it only draws
-        super().__init__("Search a beequip or a bee", Grid(_Cards(card), theme.SLATE), theme.SLATE)
-        card.setParent(self)
-        self._card, self._bees = card, {}
+    def __init__(self, fill: str) -> None:
+        super().__init__(fill, _Pictures, BeequipCard)
+        self._bees: dict[tuple[int, int], dict] = {}
 
     def put(self, bees: dict[tuple[int, int], dict]) -> None:
-        """The bees that are in the hive now."""
+        """The bees of the last time that you collected your data. What you change in the hive after that isn't yours."""
         self._bees = bees
         self.renew()
 
+    def about(self, one: Worn) -> dict:
+        return dict(one.about)
+
     def _worn(self) -> list[Worn]:
         found = []
-        for _, bee in sorted(self._bees.items()):
+        for cell, bee in sorted(self._bees.items()):
             known = BEEQUIPS.get(bee.get("Beequip"))
             if known:
                 about = {"BeequipLevel": known.level, "BeequipColor": known.color, "BeequipLimit": known.limit, "WornBy": bee["Bee"]}
                 about |= {name: tuple(bee[name]) if isinstance(bee[name], list) else bee[name] for name in self.SHOWN if name in bee}
-                self._card.put(about)
-                found.append(Worn(known.name, known.level, known.beesmas, tuple(about.items()), self._card.room()[1]))
+                found.append(Worn(known.name, known.level, known.beesmas, bee["Bee"], cell, tuple(about.items())))
         return found
 
     def groups(self, words: list[str]) -> list[Group]:
@@ -91,7 +81,6 @@ class YourStickers(Stickers):
     def about(self, one: Icon) -> dict:
         return super().about(one) | {"Yours": (f"In Book: {one.amount}",)}
 
-    def groups(self, words: list[str]) -> list[Group]:
-        """In the order of the game."""
+    def icons(self) -> list[Icon]:
         book = self.album.book or {}
-        return [Group([Icon(one, book[one.name]) for one in stickers() if one.name in book and self.fits(one, words)], "Sticker Book")]
+        return [Icon(one, book[one.name]) for one in stickers() if one.name in book]

@@ -1,9 +1,12 @@
-"""Collectables > Beequips: what is known about them, and their cards."""
+"""Collectables > Beequips: what is known about them, their small pictures and their cards."""
 import pytest
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from hivehub import beequips as beequips_file
 from hivehub import cards
-from hivehub.beequips import WIDTH, Cards
+from hivehub.beequips import WIDTH, Everything
 from hivehub.cards import BeequipCard, written
 from hivehub.draw import paper, picture
 from hivehub.facts import BEEQUIPS, BEES, as_possible, changed, known_mutation
@@ -140,37 +143,65 @@ def test_a_beequip_that_you_change(app):
 # ---------------------------------------------------------- the page
 
 
-def test_all_of_them_have_a_card(window, beequips):
+def test_all_of_them_are_there(window, beequips):
     """First the ones that you can always get and then those of Beesmas, both from the lowest level to the highest one."""
     grid, bar = beequips.grid, beequips.grid.verticalScrollBar()
     assert names(grid) == NON_EVENT + BEESMAS and [group.name for _, group in grid.bars] == ["Non-event", "Beesmas"]
+    window.resize(1360, 1040)
+    QApplication.processEvents()
+    assert not bar.maximum(), "without scrolling, in the window that you start with"
     for wide, high in ((940, 600), (1360, 1040), (2400, 900)):
         window.resize(wide, high)
         QApplication.processEvents()
         everything = grid.places + [place for place, _ in grid.bars]
         assert not any(a.intersects(b) for i, a in enumerate(everything) for b in everything[:i])
         assert all(place.right() <= grid.viewport().width() for place in everything)
-        for one, place in zip(grid.items, grid.places):
-            rows = [row.box for row in Cards._rows(one)]
-            assert len(rows) == len(one.bonuses) and not any(a.intersects(b) for a, b in zip(rows, rows[1:])), one.name
-            assert place.width() == pytest.approx(WIDTH * Cards.SIZE, abs=1), "they are all equally big"
-            assert 15 < place.height() - rows[-1].bottom() * Cards.SIZE < 25, f"{one.name} ends right below its last bonus"
+        assert len({(place.width(), place.height()) for place in grid.places}) == 1, "they are all equally big"
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
 
 
-def test_there_is_room_around_the_cards(beequips):
-    """They are smaller than their place, in the middle of that, and the ones next to each other start at the same height."""
-    grid, rows = beequips.grid, {}
-    for place in grid.places:
-        rows.setdefault(place.top(), []).append(place)
-    assert max(map(len, rows.values())) == 4
-    for row in rows.values():
-        assert all(38 < b.left() - a.right() < 60 for a, b in zip(row, row[1:]))
-        assert [place.center().x() for place in row] == pytest.approx([(grid.wide + Cards.GAP) * i + grid.wide / 2 for i in range(len(row))], abs=1)
-    tops = sorted(rows)
-    assert all(b - max(place.bottom() for place in rows[a]) > 38 for a, b in zip(tops, tops[1:]))
+def test_only_a_name_below_the_pictures(beequips, monkeypatch):
+    """A number there looks like how many you have."""
+    written = []
+    monkeypatch.setattr(beequips_file, "write", lambda p, text, *_, **__: written.append(text))
+    for number in range(len(beequips.grid.items)):
+        beequips.grid._drawn.clear()
+        beequips.grid._card(number)
+    assert " ".join(written) == " ".join(names(beequips.grid))
+
+
+def click(page, name):
+    grid = page.grid
+    place = grid.places[names(grid).index(name)]
+    grid.verticalScrollBar().setValue(round((place.top() - 50) * grid._ratio))
+    QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=(place.center() - QPointF(0, grid._shift)).toPoint())
+    QApplication.processEvents()
+
+
+def test_a_click_shows_its_card(window, beequips):
+    card, shelf = beequips.card, beequips.shelf
+    assert not card.isVisible()
+    for name in ("Bandage", "Demon Talisman", "Festive Wreath", "Lump Of Coal"):
+        click(beequips, name)
+        assert card.isVisible() and card.values["Beequip"].name == name == beequips.grid.chosen.name and card.x() > beequips.grid.geometry().right()
+    card.grab()
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=dict(card._spots)["close"].boundingRect().center().toPoint())
+    assert not card.isVisible() and beequips.grid.chosen is None
+    click(beequips, "Kazoo")
+    window.setFocus()
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    assert not card.isVisible()
+    for size in ((940, 600), (1360, 1040), (2400, 900)):
+        window.resize(*size)
+        QApplication.processEvents()
+        for one in beequips.grid.items:
+            beequips.open(one)
+            rows = [row.box for row in Everything._rows(one)]
+            assert len(rows) == len(one.bonuses) and not any(a.intersects(b) for a, b in zip(rows, rows[1:])), one.name
+            assert card.room()[0] == WIDTH and 25 < card.room()[1] - rows[-1].bottom() < 40, f"{one.name} ends right below its last bonus"
+            assert shelf.rect().contains(card.geometry()), one.name
 
 
 def test_your_own_are_not_shown_in_another_way(window, beequips):
@@ -182,11 +213,12 @@ def test_your_own_are_not_shown_in_another_way(window, beequips):
 
 def test_only_a_caustic_wax_has_an_icon(app, monkeypatch):
     """Because that is the only one that can add something."""
-    seen = []
+    card, seen = Everything(None), []
     monkeypatch.setattr(cards, "picture", lambda kind, name: seen.append(name) if kind == "rewards" else picture(kind, name))
     for one in BEEQUIPS.values():
-        drawn, p = paper(*Cards.size(one, 300), 1)
-        Cards.draw(p, one, drawn.width(), drawn.height(), False)
+        card.put({"Beequip": one})
+        _, p = paper(*card.room(), 1)
+        card.draw(p)
         p.end()
         assert seen == ["Caustic Wax"] * sum(bonus.only_caustic for bonus in one.bonuses), one.name
         seen.clear()

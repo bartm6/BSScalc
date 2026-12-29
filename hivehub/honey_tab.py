@@ -276,7 +276,7 @@ class Graph(QWidget):
 
 
 class HoneyTab(QWidget):
-    def __init__(self, readings: list[tuple[float, int]]) -> None:
+    def __init__(self, readings: list[tuple[float, int]], fill: str) -> None:
         """`readings` is the list that keeps growing, with (time, honey)."""
         super().__init__()
         self._readings = readings
@@ -291,7 +291,7 @@ class HoneyTab(QWidget):
         rows.setSpacing(14)
         rows.addWidget(self.periods, 0, Qt.AlignmentFlag.AlignRight)
         rows.addWidget(self.graph, 1)
-        self.panel = Panel(inside, 18)
+        self.panel = Panel(inside, 18, fill, theme.MENU)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.panel)

@@ -59,6 +59,17 @@ def _trash(p: QPainter) -> None:
         p.drawLine(QPointF(x, 10.5), QPointF(x, 16.8))
 
 
+def _again(p: QPainter) -> None:
+    """Two arrows in a circle."""
+    for turn in (0, 180):
+        p.save()
+        p.translate(12, 12)
+        p.rotate(turn)
+        p.drawArc(QRectF(-8, -8, 16, 16), 14 * 16, 142 * 16)
+        p.drawPolyline([QPointF(8.6, -7.6), QPointF(8.6, -2.2), QPointF(3.2, -2.2)])
+        p.restore()
+
+
 def _undo(p: QPainter) -> None:
     p.drawPolyline([QPointF(8, 4.5), QPointF(3.8, 8.8), QPointF(8, 13)])
     path = QPainterPath(QPointF(4.2, 8.8))
@@ -89,7 +100,7 @@ def _leave(p: QPainter) -> None:
 
 
 _DRAW = {
-    "combos": _combos, "hive": _hive, "honey": _honey, "trash": _trash, "undo": _undo, "search": _search, "cross": _cross,
+    "combos": _combos, "hive": _hive, "honey": _honey, "trash": _trash, "undo": _undo, "again": _again, "search": _search, "cross": _cross,
     "play": _play, "stop": _stop, "down": _down, "person": _person, "leave": _leave,
 }  # fmt: skip
 

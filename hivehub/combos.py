@@ -133,8 +133,8 @@ class Cards:
 
 
 class Combos(Page):
-    def __init__(self) -> None:
-        super().__init__("Search a combo or a bee", Grid(Cards, BACK), BACK)
+    def __init__(self, fill: str) -> None:
+        super().__init__("Search a combo or a bee", Grid(Cards, BACK), fill, back=BACK)
 
     def groups(self, words: list[str]) -> list[Group]:
         return [Group([combo for combo in in_order() if _fits(combo, words)])]

@@ -638,13 +638,11 @@ class BeequipCard(Card):
         get, tops = self.get, self._tops()
         framed(p, QRectF(0, 0, self.WIDTH, tops["end"]), "#86939C", "#A8B8C3")
         fill_box(p, QRectF(3, 3, self.WIDTH - 6, 65), LIGHT)
-        if "worn" in tops:
-            write(p, get("Beequip"), self.WIDTH / 2, 36, 38.6, INK, room=self.WIDTH - 40)
-            self._draw_worn_by(p, tops["worn"])
-        else:
-            write(p, get("Beequip"), 199, 36, 38.6, INK, room=370)
-            self.cross(p, 400)
+        write(p, get("Beequip"), 199, 36, 38.6, INK, room=370)
+        self.cross(p, 400)
         self._draw_about(p, tops["about"])
+        if "worn" in tops:
+            self._draw_worn_by(p, tops["worn"])
         if "only" in tops:
             self._draw_only_for(p, tops["only"])
         if "needs" in tops:

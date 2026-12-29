@@ -1,10 +1,13 @@
 """The tab User: your own beequips and stickers."""
+import json
+
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from hivehub import cards, files
+from hivehub import user as user_file
 from hivehub.draw import picture
 from hivehub.facts import BEEQUIPS, BEES
 
@@ -28,63 +31,85 @@ def names(page):
     return [one.name for one in page.grid.items]
 
 
+def collect(window, *bees, how="done"):
+    """What the macro reads, from the start to the end."""
+    window._go()
+    for bee in bees:
+        window._on_row(dict(bee))
+    window._on_finished(how, "", "")
+    window.tabs.go(4)
+    QApplication.processEvents()
+
+
 # ---------------------------------------------------------- beequips
 
 
 def test_the_beequips_of_your_bees(window, user, monkeypatch):
-    page, seen = window.your_beequips, []
+    page, seen, written = window.your_beequips, [], []
     assert page.isVisible() and not names(page) and page.grid.words == "Press Collect data to see the beequips of your bees here."
-    window._on_row(dict(SCARF))
-    window._on_row(dict(CANDY))
-    window._on_row(CANDY | {"Row": 3, "Bee": "Precise"})
-    window._on_row({"Column": 2, "Row": 2, "Bee": "Rage", "Level": 3})
+    collect(window, SCARF, CANDY, CANDY | {"Row": 3}, {"Column": 2, "Row": 2, "Bee": "Rage", "Level": 3})
     assert names(page) == ["Candy Ring", "Candy Ring", "Warm Scarf"] and [group.name for _, group in page.grid.bars] == ["Non-event", "Beesmas"]
-    monkeypatch.setattr(cards, "picture", lambda kind, name: seen.append((kind, name)) or picture(kind, name))
-    written = []
-    monkeypatch.setattr(cards, "write", lambda p, text, *_, **__: written.append(text))
+    monkeypatch.setattr(user_file, "picture", lambda kind, name: seen.append((kind, name)) or picture(kind, name))
     page.grid._drawn.clear()
     page.grid.grab()
-    assert {("faces", "Rad"), ("faces", "Fuzzy"), ("faces", "Precise"), ("rewards", "Soft Wax")} < set(seen) and ("faces", "Basic") not in seen
-    assert {"Warm Scarf", "Worn by:", "Rad Bee", "+29% Convert Amount (28+1)", "Waxes Used: 1"} < set(written) and "X" not in written
+    assert {("faces", "Rad"), ("faces", "Fuzzy")} == set(seen), "the bee that wears it is in the corner"
+    monkeypatch.setattr(cards, "picture", lambda kind, name: seen.append((kind, name)) or picture(kind, name))
+    monkeypatch.setattr(cards, "write", lambda p, text, *_, **__: written.append(text))
+    page.open(page.grid.items[2])
+    page.card.grab()
+    assert {("faces", "Rad"), ("rewards", "Soft Wax")} < set(seen) and ("faces", "Basic") not in seen
+    assert {"Warm Scarf", "Worn by:", "Rad Bee", "+29% Convert Amount (28+1)", "Waxes Used: 1", "X"} < set(written)
+    page.open(page.grid.items[1])  # two bees with exactly the same: every beequip has its own place
+    assert page.grid.items.index(page.grid.chosen) == 1
 
 
-def test_another_beequip(window, user):
+def test_only_what_was_collected(window, user, make_window):
+    """What you change in the hive isn't yours in the game."""
     page = window.your_beequips
-    window._on_row(dict(SCARF))
-    window._on_row(SCARF | {"Beequip": "Toy Horn", "Modifiers": []})
-    assert names(page) == ["Toy Horn"]
-    window._reset()
-    assert not names(page)
-    window._undo()
-    assert names(page) == ["Toy Horn"]
+    collect(window, SCARF, CANDY)
+    window.hive.change((3, 6), Beequip="Toy Horn", Modifiers=[])
+    window.hive.change((4, 4), Bee="Rage", Level=15, Beequip="Bandage")
+    window.hive.remove((0, 1))
+    assert names(page) == ["Candy Ring", "Warm Scarf"]
     window.tabs.go(0)
-    window.hive.remove((3, 6))
-    assert names(page) == ["Toy Horn"], "it only looks again when you do"
-    window.tabs.go(4)
-    assert not names(page)
+    QTest.mouseClick(window.delete, Qt.MouseButton.LeftButton)
+    assert not window.hive.cells and names(page) == ["Candy Ring", "Warm Scarf"]
+    collect(window, SCARF | {"Beequip": "Kazoo"}, how="failed")
+    assert names(page) == ["Candy Ring", "Warm Scarf"], "that one stopped halfway"
+    window.close()
+    again = make_window()
+    again.tabs.go(4)
+    assert names(again.your_beequips) == ["Candy Ring", "Warm Scarf"] and [bee["Beequip"] for bee in again.hive.cells.values()] == ["Kazoo"]
+    collect(again, CANDY)
+    assert names(again.your_beequips) == ["Candy Ring"]
 
 
-def test_every_beequip_fits_on_its_card(window, user):
+def test_from_before_that_was_kept_apart(make_window):
+    """Older versions saved only one hive. When the macro read it, that is the one that you collected."""
+    for bee, yours in ((SCARF | {"Bond": "1M / 5M"}, ["Warm Scarf"]), (SCARF, [])):
+        files.save("hive", json.dumps([bee]))
+        window = make_window()
+        window.tabs.go(4)
+        assert names(window.your_beequips) == yours and len(window.hive.cells) == 1 and bool(window.collected.cells) == bool(yours)
+
+
+def test_every_beequip_has_a_card(window, user):
     page = window.your_beequips
-    cells = {(i % 5, i // 5): {"Bee": bee, "Level": 15, "Beequip": name, "Potential": "5/5", "Waxes": 0, "Modifiers": [bonus.texts[-1] for bonus in one.bonuses]}
-             for i, (bee, (name, one)) in enumerate(zip(list(BEES) * 2, list(BEEQUIPS.items())))}  # fmt: skip
-    window.hive.fill(cells)
+    bees = [{"Column": i % 5 + 1, "Row": i // 5 + 1, "Bee": bee, "Level": 15, "Beequip": name, "Potential": "5/5", "Waxes": 0, "Modifiers": [bonus.texts[-1] for bonus in one.bonuses]}
+            for i, (bee, (name, one)) in enumerate(zip(list(BEES) * 2, list(BEEQUIPS.items())))]  # fmt: skip
+    collect(window, *bees)
     assert len(names(page)) == 41
     for wide, high in ((940, 600), (1360, 1040), (2400, 900)):
         window.resize(wide, high)
         QApplication.processEvents()
-        grid, bar = page.grid, page.grid.verticalScrollBar()
-        everything = grid.places + [place for place, _ in grid.bars]
-        assert not any(a.intersects(b) for i, a in enumerate(everything) for b in everything[:i])
-        assert all(place.right() <= grid.viewport().width() for place in everything)
-        for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
-            bar.setValue(place)
-            window.grab()
+        for one in page.grid.items:
+            page.open(one)
+            assert page.shelf.rect().contains(page.card.geometry()), one.name
+        window.grab()
 
 
 def test_search_your_beequips(window, user):
-    window._on_row(dict(SCARF))
-    window._on_row(dict(CANDY))
+    collect(window, SCARF, CANDY)
     page = window.your_beequips
     found = lambda text: (page.search.entry.setText(text), names(page))[1]
     assert found("rad") == found("convert") == found("beesmas") == found("soft wax") == ["Warm Scarf"] and found("fuzzy") == ["Candy Ring"]
@@ -105,7 +130,10 @@ def test_your_sticker_book(window, user, make_window):
     assert page.isVisible() and not page.grid.items and page.grid.words == "Press Collect data to see your stickers here."
     window._on_row({"Book": {"Moai": 2, "Red X": 1, "Nothing Like It": 4}, "Stack": {"Red X": True, "Saturn": True, "Moai": False, "Nothing Like It": True}})
     assert shown(page) == [("Red X", 1), ("Moai", 2)], "in the order of the game"
-    assert [group.name for _, group in page.grid.bars] == ["Sticker Book"] and not any(one.check for one in page.grid.items)
+    assert [group.name for _, group in page.grid.bars] == ["Stickers"] and not any(one.check for one in page.grid.items)
+    window._on_row({"Book": {"Moai": 2, "Red X": 1, "Brown Cub Skin": 1, "Basic Red Hive Skin": 1}})
+    assert [group.name for _, group in page.grid.bars] == ["Cub Skins", "Hive Skins", "Stickers"], "like in Collectables"
+    window._on_row({"Book": {"Moai": 2, "Red X": 1}})
     window.grab()
     window.close()
     again = make_window()

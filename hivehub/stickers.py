@@ -12,13 +12,13 @@ from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .cards import Card, blend, fill_box
 from .draw import PICTURES, lines_of, picture, put_picture, put_sharp, round_pen, write
 from .facts import Sticker, stickers
-from .grid import Grid, Group, Page
+from .grid import Group
+from .shelf import Icons
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ class Icon(NamedTuple):
     check: bool = False
 
 
-class Icons:
+class _Pictures:
     """The small icons, like in the Index."""
 
     WIDE, GAP = 64, 5
@@ -154,68 +154,24 @@ class StickerCard(Card):
             y += self.LINE
 
 
-class _Shelf(QWidget):
-    """The icons, and at the right the card of the one that you clicked, just like in the tab Hive."""
-
-    ROOM = 16  # between the two
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.grid = Grid(Icons, theme.ALBUM, choosing=True)
-        self.grid.setParent(self)
-        self.card = StickerCard(self)
-
-    def open(self, one, about: dict) -> None:
-        """Show the card of one of them with this on it, or nothing."""
-        self.grid.choose(one)
-        if one:
-            self.card.put(about)
-            self._arrange()
-        self.card.setVisible(one is not None)
-        self.update()
-
-    def resizeEvent(self, _) -> None:
-        self.grid.setGeometry(0, 0, self.width() - StickerCard.WIDE - self.ROOM, self.height())
-        self._arrange()
-
-    def _arrange(self) -> None:
-        if self.grid.chosen:
-            self.card.fit(min(1, (self.height() - 1) / self.card.room()[1]), self.width() - StickerCard.WIDE, 0)
-
-    def paintEvent(self, _) -> None:
-        if self.grid.items and not self.grid.chosen:
-            p = QPainter(self)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            write(p, "Click a sticker to see its card.", self.width() - StickerCard.WIDE / 2, self.height() / 2, 20, theme.INK, room=StickerCard.WIDE)
-
-
-class Stickers(Page):
-    def __init__(self, album: Album) -> None:
-        shelf = _Shelf()
-        super().__init__("Search a sticker", shelf.grid, theme.ALBUM, shelf)
-        self.album, self.shelf, self.card = album, shelf, shelf.card
-        self.grid.picked.connect(self.open)
-        self.card.clicked.connect(lambda part: part == "close" and self.open(None))
+class Stickers(Icons):
+    def __init__(self, album: Album, fill: str) -> None:
+        super().__init__("Search a sticker", _Pictures, StickerCard(None), fill, theme.ALBUM, "Click a sticker to see its card.")
+        self.album = album
 
     def about(self, one: Icon) -> dict:
-        """What is on the card of one of the icons."""
         return {"Sticker": one.sticker}
-
-    def open(self, one: Icon | None) -> None:
-        self.shelf.open(one, self.about(one) if one else {})
-
-    def refresh(self) -> None:
-        super().refresh()
-        if self.grid.chosen not in self.grid.items:
-            self.open(None)
-        self.shelf.update()
 
     @staticmethod
     def fits(one: Sticker, words: list[str]) -> bool:
         everything = "\n".join([one.name, one.kind, one.event, one.boost, one.reward, *one.ways]).lower()
         return all(word in everything for word in words)
 
+    def icons(self) -> list[Icon]:
+        """All of them, in the order of the game."""
+        stack = self.album.stack or {}
+        return [Icon(one, check=stack.get(one.name, False)) for one in stickers()]
+
     def groups(self, words: list[str]) -> list[Group]:
-        """In the order of the game."""
-        found, stack = [one for one in stickers() if self.fits(one, words)], self.album.stack or {}
-        return [Group([Icon(one, check=stack.get(one.name, False)) for one in found if one.kind == kind], name) for name, kind in GROUPS.items()]
+        found = [one for one in self.icons() if self.fits(one.sticker, words)]
+        return [Group([one for one in found if one.sticker.kind == kind], name) for name, kind in GROUPS.items()]

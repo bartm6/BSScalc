@@ -1,12 +1,11 @@
 """The window: the tabs Hive, Collectables, Character, Market and User, with Collect data and the messages above them."""
 from __future__ import annotations
 
-import json
 import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
@@ -15,9 +14,8 @@ from .account import Account
 from .beequips import Beequips
 from .combos import Combos
 from .draw import write
-from .facts import as_possible, only_real, without_gaps
 from .game import STOP_KEY, colour_title
-from .hive import SHAPE, Hive
+from .hive import NOTHING, SHAPE, Contents, Hive
 from .honey import Diary, Watch
 from .honey_tab import HoneyTab
 from .macro import Macro
@@ -45,7 +43,7 @@ class _Board(Panel):
     """The hive hangs on a light blue board, as wide as it has to be for its height. The cards are next to it, and the
     buttons that belong to the hive are in the corner."""
 
-    ROOM = 16
+    ROOM, BETWEEN = 16, 8
 
     def __init__(self, hive: Hive, side: Side, *buttons: Button) -> None:
         super().__init__(None, self.ROOM, theme.BOARD)
@@ -61,11 +59,16 @@ class _Board(Panel):
         room, high = self.ROOM, self.height() - 2 * self.ROOM
         wide = round(min(self.hive_width(self.height()), self.width() * 0.56))
         self._hive.setGeometry(room, room, wide, high)
-        for one in self._buttons:  # only one of them shows
-            one.resize(one.sizeHint())
-            one.move(self.width() - room - one.width(), room)
-        self._side.corner = max((one.size() for one in self._buttons), key=QSize.width)
+        self.place_buttons()
+        self._side.above = self._buttons[0].height()
         self._side.setGeometry(wide + 2 * room + GAP, room, self.width() - wide - 3 * room - GAP, high)
+
+    def place_buttons(self) -> None:
+        right = self.width() - self.ROOM
+        for one in reversed(self._buttons):
+            one.resize(one.sizeHint().expandedTo(one.minimumSize()))
+            one.move(right - one.width(), self.ROOM)
+            right -= one.width() + self.BETWEEN
 
 
 class _Bar(QWidget):
@@ -116,6 +119,8 @@ class _Corner(QWidget):
 
 
 class Window(QWidget):
+    RESET, DELETE, UNDO = ("Reset", "yellow", "again"), ("Delete", "red", "trash"), ("Undo", "yellow", "undo")
+
     def __init__(self, game, camera) -> None:
         super().__init__()
         self.setWindowTitle(NAME)
@@ -130,7 +135,8 @@ class Window(QWidget):
         self._playing = False
         self._free = False  # whether you can already use the mouse again
         self._new = False  # whether the next bee is the first one of a new hive
-        self._emptied: tuple[dict, set] | None = None  # the bees that you took out with Reset, to put them back
+        self.collected = NOTHING  # the hive of the last time that you collected your data, without what you changed after that
+        self._before: tuple[Button, Contents] | None = None  # the button of the hive that you clicked just now, and what was in it
         version, made = files.version()
         self.updates = update.Updates(version, tell)
         self._tell = tell
@@ -138,9 +144,10 @@ class Window(QWidget):
 
         self.notice = Notice()
         self.go = Button("Collect data", "green", "play", clicked=self._go)
-        self.undo = Button("Undo", "yellow", "undo", clicked=self._undo)
-        self.reset = Button("Reset", "red", "trash", clicked=self._reset)
-        self.reset.setToolTip("Take all bees out of the hive")
+        self.reset = Button(*self.RESET, clicked=lambda: self._replace(self.reset, self.collected))
+        self.delete = Button(*self.DELETE, clicked=lambda: self._replace(self.delete, NOTHING))
+        for one in (self.reset, self.delete):
+            one.setMinimumWidth(one.sizeHint().width())  # they stay in their places when one of them is Undo
         self.account = Account()
         self.account.wanted.connect(self._log_in)
         self.account.left.connect(self._save_account)
@@ -149,8 +156,10 @@ class Window(QWidget):
         self.side = Side(self.hive)
         self.album = Album()
         self.album.load(files.saved("stickers"))
-        self.combos, self.stickers, self.beequips = Combos(), Stickers(self.album), Beequips()
-        self.honey = HoneyTab(self._diary.readings)
+        one, two, three = theme.IN_COLLECTABLES
+        self.combos, self.stickers, self.beequips = Combos(one), Stickers(self.album, two), Beequips(three)
+        one, two = theme.IN_CHARACTER
+        equipment, self.honey = Empty("Your equipment comes here.", one, theme.MOSS), HoneyTab(self._diary.readings, two)
         self.overlay = Overlay(game)
         self.collectables = Section(
             ("Hive combos", self.combos, self.combos.search),
@@ -158,18 +167,19 @@ class Window(QWidget):
             ("Beequips", self.beequips, self.beequips.search),
         )
         self.character = Section(
-            ("Equipment", Empty("Your equipment comes here.", theme.MOSS), None),
+            ("Equipment", equipment, None),
             ("Honey", self.honey, self.honey.head),
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
-        self.your_beequips, self.your_stickers = YourBeequips(), YourStickers(self.album)
+        one, two = theme.IN_USER
+        self.your_beequips, self.your_stickers = YourBeequips(one), YourStickers(self.album, two)
         self.user = Section(
             ("Beequips", self.your_beequips, self.your_beequips.search),
             ("Stickers", self.your_stickers, self.your_stickers.search),
         )
-        board, market = _Board(self.hive, self.side, self.undo, self.reset), Empty("The place to trade with other players comes here.")
+        self._board, market = _Board(self.hive, self.side, self.reset, self.delete), Empty("The place to trade with other players comes here.")
         self.pages = QStackedWidget()
-        for page in (board, self.collectables, self.character, market, self.user):
+        for page in (self._board, self.collectables, self.character, market, self.user):
             self.pages.addWidget(page)
         self.tabs = Tabs(["Hive", "Collectables", "Character", "Market", "User"], list(theme.TABS), 23, 48, behind=theme.YELLOW)
 
@@ -260,11 +270,16 @@ class Window(QWidget):
                 page.prepare()
 
     def _show_buttons(self) -> None:
-        """In the corner of the hive is Reset, and after that Undo."""
-        self.reset.setVisible(self._emptied is None)
-        self.undo.setVisible(self._emptied is not None)
-        self.undo.setEnabled(not self._playing)
-        self.reset.setEnabled(not self._playing and bool(self.hive.cells))
+        """In the corner of the hive are Reset and Delete. The one that you clicked is Undo, until you change something."""
+        for one, look, words, works in (
+            (self.reset, self.RESET, "Back to the hive that you collected", self.collected.cells and self.collected != self.hive.contents),
+            (self.delete, self.DELETE, "Take all bees out of the hive", self.hive.cells),
+        ):  # fmt: skip
+            undo = self._before is not None and self._before[0] is one
+            one.change(*self.UNDO if undo else look)
+            one.setToolTip("" if undo else words)
+            one.setEnabled(not self._playing and bool(undo or works))
+        self._board.place_buttons()
 
     # ---------------------------------------------------------- playing the macro
 
@@ -319,6 +334,9 @@ class Window(QWidget):
         self._playing = playing
         self.prompt.button.setEnabled(not playing)
         self.account.setEnabled(not playing)
+        self.side.setEnabled(not playing)  # so that nothing of what you change gets into the hive that is collected
+        self.hive.fillable = not playing
+        self.hive.update()
         self.go.change(f"Stop ({STOP_KEY})" if playing else "Collect data", "red" if playing else "green", "stop" if playing else "play")
         self._show_buttons()
 
@@ -367,6 +385,8 @@ class Window(QWidget):
         self.overlay.end()
         self._set_playing(False)
         self._ahead.start()
+        if how == "done":  # when it stops halfway, the last one is still there with Reset
+            self._collect()
         self.notice.hide()
         if how != "stopped":
             self.notice.say(title.rstrip("."), detail, colour=theme.BLUE if how == "done" else theme.RED)
@@ -382,28 +402,29 @@ class Window(QWidget):
     # ---------------------------------------------------------- the hive
 
     def _on_hive(self) -> None:
-        if self.hive.cells:
-            self._emptied = None
+        self._before = None
         self._show_buttons()
-        self.your_beequips.put(self.hive.cells)
         self._saver.start()
         self._ahead.start()
 
-    def _reset(self) -> None:
-        cells = self.hive.cells, self.hive.locked
+    def _replace(self, button: Button, contents: Contents) -> None:
+        """You clicked on Reset or Delete, or on the Undo that comes in its place."""
+        now, undo = self.hive.contents, self._before if self._before and self._before[0] is button else None
         self.side.open(None)
-        self._emptied = cells if cells[0] else None
-        self.hive.fill({})
+        self.hive.show_all(undo[1] if undo else contents)
+        self._before = None if undo else (button, now)
+        self._show_buttons()
 
-    def _undo(self) -> None:
-        cells, locked = self._emptied or ({}, set())
-        self.hive.fill(cells, locked=locked)
+    def _collect(self) -> None:
+        """What is in the hive now is really yours."""
+        self.collected = self.hive.contents
+        self.your_beequips.put(self.collected.cells)
+        self._save("collected", self.collected.text())
+        self._show_buttons()
 
     def _save_hive(self) -> None:
         """The hive is still there the next time."""
-        bees = [bee | {"Column": c + 1, "Row": r + 1} for (c, r), bee in self.hive.cells.items()]
-        bees += [{"Column": c + 1, "Row": r + 1, "Locked": "yes"} for c, r in sorted(self.hive.locked)]
-        self._save("hive", json.dumps(bees, ensure_ascii=False))
+        self._save("hive", self.hive.contents.text())
 
     def _save(self, name: str, text: str) -> None:
         try:
@@ -412,18 +433,13 @@ class Window(QWidget):
             log.exception("The %s couldn't be saved", name)
 
     def _load_hive(self) -> None:
-        cells, locked = {}, set()
-        try:
-            for bee in json.loads(files.saved("hive") or "[]"):
-                if Hive.takes(bee) and bee.get("Locked"):
-                    locked.add((bee["Column"] - 1, bee["Row"] - 1))
-                elif Hive.takes(bee):
-                    for name in ("WaxPictures", "Type", "Energy", "Gathers", "Converts", "Speed", "Attack"):
-                        bee.pop(name, None)  # older versions kept those
-                    cells[bee["Column"] - 1, bee["Row"] - 1] = as_possible(without_gaps(only_real(bee), {}))
-        except (ValueError, TypeError, KeyError, AttributeError):
-            log.exception("The saved hive couldn't be read")
-        self.hive.fill(cells, locked=locked)
+        hive, collected = Contents.read(files.saved("hive")), files.saved("collected")
+        if collected is None and any("Bond" in bee for bee in hive.cells.values()):  # versions before 0.13 had only one of them
+            self.collected = hive
+        else:
+            self.collected = Contents.read(collected)
+        self.your_beequips.put(self.collected.cells)
+        self.hive.show_all(hive)
 
     # ---------------------------------------------------------- who you are
 
@@ -493,8 +509,10 @@ class Window(QWidget):
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and self.tabs.now == HIVE:
             self.side.close_one()
-        elif event.key() == Qt.Key.Key_Escape and self.tabs.now in (COLLECTABLES, USER):
-            (self.stickers if self.tabs.now == COLLECTABLES else self.your_stickers).open(None)
+        elif event.key() == Qt.Key.Key_Escape:
+            for page in (self.stickers, self.beequips, self.your_beequips, self.your_stickers):
+                if page.isVisible():
+                    page.open(None)
 
     def closeEvent(self, event) -> None:
         self._keys.stop()

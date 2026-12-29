@@ -78,11 +78,14 @@ class Glide(QObject):
 
 
 class Panel(QWidget):
-    """A framed part of the window. Where its tab is, there is no line at the top."""
+    """A framed part of the window, in the colour of its tab. Where that is, there is no line at the top. With another colour as
+    `back` there is a box of that in it, around what is inside."""
 
-    def __init__(self, inside: QWidget | None = None, room: int = 16, fill: str = theme.MENU) -> None:
+    AROUND = 10  # so much of the colour of the tab is around that box
+
+    def __init__(self, inside: QWidget | None = None, room: int = 16, fill: str = theme.MENU, back: str = "") -> None:
         super().__init__()
-        self._room, self._inside, self.fill = room, inside, fill
+        self._room, self._inside, self.fill, self._back = room, inside, fill, back
         self._gap: QRectF | None = None
         if inside:
             inside.setParent(self)
@@ -93,11 +96,14 @@ class Panel(QWidget):
 
     def resizeEvent(self, _) -> None:
         if self._inside:
-            self._inside.setGeometry(self.rect().adjusted(self._room, self._room, -self._room, -self._room))
+            room = self._room + bool(self._back) * self.AROUND
+            self._inside.setGeometry(self.rect().adjusted(room, room, -room, -room))
 
     def paintEvent(self, _) -> None:
         p = QPainter(self)
         frame(p, QRectF(self.rect()), self.fill)
+        if self._back:
+            frame(p, QRectF(self.rect()).adjusted(self.AROUND, self.AROUND, -self.AROUND, -self.AROUND), self._back)
         if self._gap:
             p.fillRect(self._gap, QColor(self.fill))
 
@@ -598,8 +604,8 @@ class Section(QWidget):
 class Empty(Panel):
     """A page where nothing is yet. It says what will be there."""
 
-    def __init__(self, words: str, fill: str = theme.MENU) -> None:
-        super().__init__(fill=fill)
+    def __init__(self, words: str, fill: str = theme.MENU, back: str = "") -> None:
+        super().__init__(fill=fill, back=back)
         self._words = words
         self.setAccessibleName(words)
 

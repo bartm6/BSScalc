@@ -1,7 +1,7 @@
 """The right side of the window: the card of the bee that you clicked, with its beequip, or a list to choose from."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -14,7 +14,7 @@ from .pickers import BeePicker, BeequipPicker, MutationPicker
 
 GAP = 22  # between the two cards, at 150%
 FULL = 1 / 1.5  # how big a card is at most
-BELOW = 10  # the room between the button in the corner and the cards
+BELOW = 10  # the room between the buttons in the corner and the cards
 
 
 class Side(QWidget):
@@ -29,7 +29,7 @@ class Side(QWidget):
         self.editing = False  # whether the card shows its tab Edit
         self._with_beequip = False  # whether you clicked the beequip of the bee, to see its card too
         self._level = 15  # a new bee starts with the level that you used last
-        self.corner = QSize(0, 0)  # how big the button in the top right corner is
+        self.above = 0  # how much room the buttons in the top right corner need
         self.setMinimumWidth(300)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -115,11 +115,11 @@ class Side(QWidget):
         self.refresh()
 
     def _arrange(self, shown: list[Card]) -> None:
-        """The cards start right below the button in the corner, and below them is at least as much room as above them. The
+        """The cards start right below the buttons in the corner, and below them is at least as much room as above them. The
         beequip is next to the bee, at the same height. Only in a window that is too narrow for that it's below the bee."""
         if not shown:
             return
-        top = self.corner.height() + BELOW
+        top = self.above + BELOW
         width, height = self.width() - 2, self.height() - 2 * top
         wide = [card.room()[0] for card in shown]
         beside = min(FULL, width / (sum(wide) + GAP * (len(shown) - 1)))

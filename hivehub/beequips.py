@@ -1,10 +1,12 @@
-"""Beequips, in the tab Collectables: a card for every beequip with all that it can have, and a field to search in them.
+"""Beequips, in the tab Collectables: a small picture of every beequip, and a field to search in them. A click on one of them shows
+its card.
 
-The cards look like the screen of a beequip in the game, only with what every bonus can be. Behind the bonuses that you only
-get with a Caustic Wax is the icon of that. Every size here is measured on that screen, with 150% display scaling.
+That card looks like the screen of a beequip in the game, only with what every bonus can be. Behind the bonuses that you only
+get with a Caustic Wax is the icon of that. Every size on it is measured on that screen, with 150% display scaling.
 """
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from typing import NamedTuple
 
@@ -12,15 +14,42 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QPainter
 
 from . import theme
-from .cards import INK, LIGHT, blend, draw_caustic, fill_box, framed, row_about, written
+from .cards import INK, LIGHT, Card, blend, draw_caustic, fill_box, framed, row_about, written
 from .draw import draw_tag, lines_of, picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Bonus
-from .grid import Grid, Group, Page
+from .grid import Group
+from .shelf import Icons
 from .widgets import wide_of
 
 WIDTH = 461  # of the screen in the game
 VIEW = QRectF(33, 99, 210, 121)  # the picture
 NEEDS, FACE = 58, 39  # how high the box with the bees that can wear it is, and one of those bees
+
+
+class Pictures:
+    """The small pictures with their names. They look like the top of a card. There is no number on them, because that would
+    look like how many you have."""
+
+    WIDE, GAP = 96, 8
+    NAME = 34  # how high the part with the name is
+
+    @classmethod
+    def height(cls, _, wide: float) -> float:
+        return round(wide * 0.66) + cls.NAME
+
+    @classmethod
+    def size(cls, one, wide: float) -> tuple[float, float]:
+        return wide, cls.height(one, wide)
+
+    @classmethod
+    def draw(cls, p: QPainter, one, wide: float, high: float, over: bool) -> None:
+        fill_box(p, QRectF(0, 0, wide, high), "#EAF5FC" if over else LIGHT, 7)
+        view = QRectF(4, 4, wide - 8, high - cls.NAME - 4)
+        fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 5)
+        put_picture(p, picture("beequips", one.name), view.center(), view.height() * 0.92)
+        lines = lines_of(one.name, 14.5, wide - 8, "title")
+        for i, text in enumerate(lines):
+            write(p, text, wide / 2, high - cls.NAME / 2 + 15 * (i - (len(lines) - 1) / 2), 14.5, INK, room=wide - 6)
 
 
 class Row(NamedTuple):
@@ -34,9 +63,8 @@ class Row(NamedTuple):
     edge: str
 
 
-class Cards:
-    WIDE, GAP = 290, 12
-    SIZE = 0.6  # of a card, when that screen in the game is 1. It's smaller than its place, so there is some room around it
+class Everything(Card):
+    """The card with all that a beequip can have."""
 
     @staticmethod
     def _tops(one: Beequip) -> tuple[float, float]:
@@ -67,22 +95,16 @@ class Cards:
         """It ends right below the last bonus."""
         return cls._rows(one)[-1].box.bottom() + 14 + 18 + 3
 
-    @classmethod
-    def height(cls, one: Beequip, wide: float) -> float:
-        return cls._high(one) * wide / WIDTH
+    def room(self, most: float = math.inf) -> tuple[float, float]:
+        return WIDTH, self._high(self.values["Beequip"])
 
-    @classmethod
-    def size(cls, one: Beequip, _) -> tuple[float, float]:
-        return WIDTH * cls.SIZE, cls._high(one) * cls.SIZE
-
-    @classmethod
-    def draw(cls, p: QPainter, one: Beequip, wide: float, high: float, _) -> None:
-        needs, top = cls._tops(one)
-        p.scale(wide / WIDTH, wide / WIDTH)
-        high *= WIDTH / wide
+    def draw(self, p: QPainter) -> None:
+        one: Beequip = self.values["Beequip"]
+        (needs, top), high = self._tops(one), self._high(one)
         framed(p, QRectF(0, 0, WIDTH, high), "#86939C", "#A8B8C3")
         fill_box(p, QRectF(3, 3, WIDTH - 6, 65), LIGHT)
-        write(p, one.name, WIDTH / 2, 36, 38.6, INK, room=WIDTH - 40)
+        write(p, one.name, 199, 36, 38.6, INK, room=370)
+        self.cross(p, 400)
         fill_box(p, QRectF(20, 86, 421, needs - 18 - 86), LIGHT, 18)
         fill_box(p, VIEW, blend(VIEW, "#75808C", "#8B98A0", down=True), 10)
         put_picture(p, picture("beequips", one.name), VIEW.center(), 116)
@@ -91,9 +113,9 @@ class Cards:
         if one.beesmas:
             draw_tag(p, QPointF(32, VIEW.bottom() + 10), "Beesmas")
         fill_box(p, QRectF(20, needs, 421, NEEDS), "#8F9DA5", 18)
-        cls._draw_needs(p, one, needs + NEEDS / 2)
+        self._draw_needs(p, one, needs + NEEDS / 2)
         fill_box(p, QRectF(20, top, 421, high - 21 - top), LIGHT, 18)
-        rows = cls._rows(one)
+        rows = self._rows(one)
         for i, row in enumerate(rows):
             if i:
                 fill_box(p, QRectF(42, row.box.top() - 8, 377, 10), "#96A5AD")
@@ -102,7 +124,7 @@ class Cards:
             middle = row.box.center().y()
             for i, text in enumerate(row.lines):
                 y = middle + row.step * (i - (len(row.lines) - 1) / 2)
-                write(p, text, 46, y, row.size, row.colour, "bold", "left", room=cls._room(bonus), edge=row.edge, thick=3)
+                write(p, text, 46, y, row.size, row.colour, "bold", "left", room=self._room(bonus), edge=row.edge, thick=3)
             if bonus.only_caustic:
                 draw_caustic(p, QPointF(406, middle), 28)
 
@@ -133,9 +155,12 @@ def by_event(found: list) -> list[Group]:
     return [Group([one for one in found if one.beesmas == beesmas], name) for name, beesmas in (("Non-event", False), ("Beesmas", True))]
 
 
-class Beequips(Page):
-    def __init__(self) -> None:
-        super().__init__("Search a beequip or a bee", Grid(Cards, theme.SLATE), theme.SLATE)
+class Beequips(Icons):
+    def __init__(self, fill: str, pictures=Pictures, card: type[Card] = Everything) -> None:
+        super().__init__("Search a beequip or a bee", pictures, card(None), fill, theme.SLATE, "Click a beequip to see its card.")
+
+    def about(self, one) -> dict:
+        return {"Beequip": one}
 
     @staticmethod
     def _fits(one: Beequip, words: list[str]) -> bool:
