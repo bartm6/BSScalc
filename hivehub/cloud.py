@@ -1,4 +1,5 @@
-"""Your account of HiveHub. What Collect data finds is kept there too, so that you have it on every computer where you log in.
+"""Your account of HiveHub, and the Market. What Collect data finds is kept in your account too, so that you have it on every
+computer where you log in.
 
 The other side of this is in the folder worker/, and runs on Cloudflare.
 """
@@ -17,6 +18,7 @@ from .web import ask
 if TYPE_CHECKING:
     from .mine import Mine
     from .roblox import Person
+    from .selling import Sale
 
 log = logging.getLogger(__name__)
 
@@ -33,21 +35,32 @@ ADDRESS = os.environ.get("HIVEHUB_CLOUD") or _address()
 
 
 class NoAnswer(Exception):
-    """It can't be reached, or it says that something is wrong."""
+    """It can't be reached, or it says that something is wrong. `why` is the word that it has for that."""
+
+    def __init__(self, words: str, why: str = "") -> None:
+        super().__init__(words)
+        self.why = why
 
 
 class KeyEnded(NoAnswer):
     """You have to log in again."""
 
 
+def _why(said: str) -> str:
+    try:
+        return str(json.loads(said)["error"])
+    except (ValueError, LookupError, TypeError):
+        return ""
+
+
 def _say(way: str, path: str, key: str = "", letter: dict | None = None) -> dict:
     more = {"Authorization": f"Bearer {key}"} if key else {}
     try:
         with ask(ADDRESS + path, way=way, letter=letter, **more) as page:
-            answer = json.loads(page.read(1_000_000))
+            answer = json.loads(page.read(5_000_000))
     except urllib.error.HTTPError as problem:
         said = problem.read(500).decode(errors="replace")
-        raise (KeyEnded if problem.code == 401 else NoAnswer)(f"{way} {path}: {problem.code} {said}") from None
+        raise (KeyEnded if problem.code == 401 else NoAnswer)(f"{way} {path}: {problem.code} {said}", _why(said)) from None
     except (OSError, ValueError) as problem:  # no internet, or npm run deploy hasn't put it there yet
         raise NoAnswer(f"{way} {path}: {problem!r}") from None
     if not isinstance(answer, dict):
@@ -98,3 +111,53 @@ def sync(person: Person, mine: Mine, tell: Callable[..., None]) -> None:
             tell("synced", person=person, when=when, collected=collected, things=things)
 
     threading.Thread(target=go, name="account", daemon=True).start()
+
+
+# ---------------------------------------------------------- the Market
+
+
+def look(version: int, tell: Callable[..., None]) -> None:
+    """What everybody sells. Tells "market" with that, or without `offers` when nothing changed since this version. When it can't be
+    reached it tells "no_market"."""
+
+    def go() -> None:
+        try:
+            answer = _say("GET", f"/market?version={version}")
+            now, offers = int(answer["version"]), answer.get("offers")
+            if offers is not None and not (isinstance(offers, list) and all(isinstance(one, dict) for one in offers)):
+                raise NoAnswer("those aren't offers")
+        except (NoAnswer, LookupError, TypeError, ValueError) as problem:
+            log.info("The Market couldn't be reached: %s", problem)
+            tell("no_market")
+        else:
+            tell("market", version=now, offers=offers)
+
+    threading.Thread(target=go, name="market", daemon=True).start()
+
+
+def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale: Sale | None = None) -> None:
+    """Tells "offered" when it worked, or "not_offered" with why it didn't. The sale comes back with that."""
+
+    def go() -> None:
+        try:
+            _say(way, path, person.key, sale and sale.letter())
+        except KeyEnded as problem:
+            log.info("You have to log in again: %s", problem)
+            tell("not_offered", sale=sale, why="key")
+            tell("key_ended", person=person)
+        except NoAnswer as problem:
+            log.info("The Market said no: %s", problem)
+            tell("not_offered", sale=sale, why=problem.why)
+        else:
+            tell("offered", sale=sale)
+
+    threading.Thread(target=go, name="market", daemon=True).start()
+
+
+def sell(person: Person, sale: Sale, tell: Callable[..., None]) -> None:
+    """Put something in the Market, or change the price of what is there."""
+    _change(person, tell, "POST", "/market", sale)
+
+
+def take_out(person: Person, number: int, tell: Callable[..., None]) -> None:
+    _change(person, tell, "DELETE", f"/market?id={number}")

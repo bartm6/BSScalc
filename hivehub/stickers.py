@@ -61,6 +61,15 @@ class Icon(NamedTuple):
     check: bool = False
 
 
+def put_icon(p: QPainter, kind: str, name: str, middle: QPointF, size: float) -> None:
+    """A small picture that is as sharp as it can be. For things that are only drawn once."""
+    ratio, icon = p.device().devicePixelRatioF(), QPixmap(str(PICTURES / kind / f"{name}.png"))
+    if not icon.isNull():
+        icon = icon.scaled(round(size * ratio), round(size * ratio), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        icon.setDevicePixelRatio(ratio)
+        put_sharp(p, icon, middle)
+
+
 class _Pictures:
     """The small icons, like in the Index."""
 
@@ -77,11 +86,7 @@ class _Pictures:
     @staticmethod
     def draw(p: QPainter, one: Icon, wide: float, high: float, over: bool) -> None:
         fill_box(p, QRectF(0, 0, wide, high), OVER if over else CELL, 5)
-        ratio, icon = p.device().devicePixelRatioF(), QPixmap(str(PICTURES / "stickers" / f"{one.sticker.name}.png"))
-        size = round(wide * 0.92 * ratio)
-        icon = icon.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        icon.setDevicePixelRatio(ratio)
-        put_sharp(p, icon, QPointF(wide / 2, high / 2))
+        put_icon(p, "stickers", one.sticker.name, QPointF(wide / 2, high / 2), wide * 0.92)
         if one.amount > 1:
             write(p, f"x{one.amount}", wide - 5, high - 11, 17, "white", "bold", "right", edge=theme.INK, thick=3.4)
         if one.check:
@@ -99,28 +104,44 @@ class StickerCard(Card):
     LEFT, INSIDE = 12, 321  # where everything on it starts, and how wide that is
     PICTURE = QRectF(12, 66, 166, 139)
     SIZE, BIG, LINE = 18, 20.5, 24  # the sizes of the texts below the picture, and from line to line
+    SELL = 46  # how high the button to sell it is
 
     @classmethod
     @lru_cache(maxsize=50)
-    def _texts(cls, one: Sticker) -> tuple[list[str], list[tuple[bool, str]]]:
-        """What it gives, and where it's from: every line, with whether it's the first one of a way."""
-        gives = [line for text in (f"Stack Boost: {one.boost}", f"Stack Reward: {one.reward}") for line in lines_of(text, cls.SIZE, cls.INSIDE, "title")]
-        ways = [
-            (not i, line) for way in one.ways or ("Nobody knows yet",) for i, line in enumerate(lines_of(way, cls.SIZE, cls.INSIDE - 40, "title"))
-        ]  # fmt: skip
-        return gives, ways
+    def _gives(cls, one: Sticker) -> list[str]:
+        """What it gives, line by line."""
+        return [line for text in (f"Stack Boost: {one.boost}", f"Stack Reward: {one.reward}") for line in lines_of(text, cls.SIZE, cls.INSIDE, "title")]
+
+    @classmethod
+    @lru_cache(maxsize=50)
+    def _ways(cls, one: Sticker) -> list[tuple[bool, str]]:
+        """Where it's from: every line, with whether it's the first one of a way."""
+        ways = one.ways or ("Nobody knows yet",)
+        return [(not i, line) for way in ways for i, line in enumerate(lines_of(way, cls.SIZE, cls.INSIDE - 40, "title"))]
+
+    def _top(self) -> float:
+        """Where the boxes start, below what it gives."""
+        return self.PICTURE.bottom() + 12 + self.LINE * len(self._gives(self.values["Sticker"])) + 8
 
     def _where(self) -> QRectF:
         """The box with where it's from."""
-        gives, ways = self._texts(self.values["Sticker"])
-        return QRectF(self.LEFT, self.PICTURE.bottom() + 12 + self.LINE * len(gives) + 8, self.INSIDE, 40 + self.LINE * len(ways) + 8)
+        return QRectF(self.LEFT, self._top(), self.INSIDE, 40 + self.LINE * len(self._ways(self.values["Sticker"])) + 8)
+
+    def _high(self) -> float:
+        return self._where().bottom() + 13 + (self.SELL + 11 if self.values.get("Sell") else 0)
 
     def room(self, most: float = math.inf) -> tuple[float, float]:
-        return self.WIDE, self._where().bottom() + 13
+        return self.WIDE, self._high()
 
     def draw(self, p: QPainter) -> None:
-        one, box = self.values["Sticker"], self._where()
-        fill_box(p, QRectF(0, 0, self.WIDE, box.bottom() + 13), BODY, 8)
+        self._draw_top(p)
+        self._draw_ways(p)
+        if self.values.get("Sell"):
+            self.deep_button(p, QRectF(self.LEFT, self._high() - 13 - self.SELL, self.INSIDE, self.SELL), "sell", self.values["Sell"])
+
+    def _draw_top(self, p: QPainter) -> None:
+        one = self.values["Sticker"]
+        fill_box(p, QRectF(0, 0, self.WIDE, self._high()), BODY, 8)
         p.save()
         p.setClipRect(QRectF(0, 0, self.WIDE, 54), Qt.ClipOperation.IntersectClip)
         fill_box(p, QRectF(0, 0, self.WIDE, 80), BAR, 8)
@@ -139,15 +160,17 @@ class StickerCard(Card):
                 row.translate(0, 36.3)
         put_picture(p, icon, QPointF(204, 81), 25)
 
-        gives, ways = self._texts(one)
         y = self.PICTURE.bottom() + 12 + self.LINE / 2
-        for text in gives:
+        for text in self._gives(one):
             write(p, text, self.LEFT + 2, y, self.SIZE, INK, side="left", room=self.INSIDE)
             y += self.LINE
+
+    def _draw_ways(self, p: QPainter) -> None:
+        box = self._where()
         fill_box(p, box, BOX, 9)
         write(p, "Where it's from:", box.left() + 12, box.top() + 21, self.BIG, INK, side="left")
         y = box.top() + 40 + self.LINE / 2
-        for first, text in ways:
+        for first, text in self._ways(self.values["Sticker"]):
             if first:
                 write(p, "\u2022", box.left() + 13, y, 24, INK, side="left")
             write(p, text, box.left() + 28, y, self.SIZE, INK, side="left", room=self.INSIDE - 38)

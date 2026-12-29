@@ -1,82 +1,11 @@
-/* The part of HiveHub that runs on Cloudflare, with a real SQLite database in the memory in place of the one there, and a pretend Roblox. */
+/* The part of HiveHub that runs on Cloudflare: who you are, and what you collected. The Market has its own tests. */
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import worker from '../worker/index.js';
+import { DAY, ask, letter, logIn, now, once_a_day, packed, pair, place, roblox } from './cloudflare.mjs';
 
-const TABLES = new URL('../migrations/userdata/', import.meta.url);
-const ROBLOX = 'https://roblox.test/oauth/';
-const DAY = 24 * 3600;
-const now = () => Math.floor(Date.now() / 1000);
-
-class Statement {
-  constructor(statement, values = []) {
-    Object.assign(this, { statement, values });
-  }
-  bind(...values) {
-    return new Statement(this.statement, values);
-  }
-  async first() {
-    return this.statement.get(...this.values) ?? null;
-  }
-  async run() {
-    return { meta: { changes: Number(this.statement.run(...this.values).changes) } };
-  }
-}
-class Database {
-  sqlite = new DatabaseSync(':memory:');
-  constructor() {
-    this.sqlite.exec('PRAGMA foreign_keys = ON');
-    for (const name of readdirSync(TABLES).sort()) this.sqlite.exec(readFileSync(new URL(name, TABLES), 'utf8'));
-  }
-  prepare(words) {
-    return new Statement(this.sqlite.prepare(words));
-  }
-  async batch(statements) {
-    for (const one of statements) await one.run();
-  }
-  rows(table) {
-    return this.sqlite.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row }));
-  }
-}
-
-const pair = () => crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-const real = await pair();
+const ROBLOX = place().ROBLOX;
 const own = /KEY = (\{[^}]+\})/.exec(readFileSync(new URL('../worker/roblox.js', import.meta.url), 'utf8'))[1];
-const roblox = { keys: [{ ...(await crypto.subtle.exportKey('jwk', real.publicKey)), kid: 'the-key', alg: 'ES256', use: 'sig' }], works: true, asked: [] };
-globalThis.fetch = async (address) => {
-  roblox.asked.push(String(address));
-  if (roblox.works === null) throw new TypeError('no internet');
-  if (!roblox.works) return new Response('Not now', { status: 503 });
-  if (address === `${ROBLOX}v1/certs`) return Response.json({ keys: roblox.keys });
-  if (address === 'https://users.roblox.com/v1/users/4815') return Response.json({ id: 4815, name: 'zoe_bees', displayName: 'Zoë' });
-  return new Response('', { status: 404 });
-};
-
-const packed = (raw) => Buffer.from(raw).toString('base64url');
-/** What Roblox says about somebody, with its signature under it. */
-async function letter(different = {}, { by = real, head = {} } = {}) {
-  const said = { sub: '4815', name: 'Zoë', preferred_username: 'zoe_bees', iss: ROBLOX, aud: '4006148853030684007', iat: now(), exp: now() + 600, ...different };
-  const words = [{ alg: 'ES256', kid: 'the-key', typ: 'JWT', ...head }, said].map((one) => packed(JSON.stringify(one))).join('.');
-  return `${words}.${packed(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, by.privateKey, Buffer.from(words)))}`;
-}
-
-const place = (more = {}) => ({ ROBLOX, USERDATA: new Database(), ...more });
-async function ask(env, way, { key, body, raw } = {}) {
-  const [method, path] = way.split(' ');
-  const text = raw ?? (body === undefined ? undefined : JSON.stringify(body));
-  const headers = { ...(key && { Authorization: `Bearer ${key}` }), ...(text !== undefined && { 'Content-Length': String(Buffer.byteLength(text)) }) };
-  const answer = await worker.fetch(new Request(`https://hivehub.test${path}`, { method, headers, body: text }), env);
-  assert.equal(answer.headers.get('Cache-Control'), 'no-store');
-  return [answer.status, await answer.json()];
-}
-async function logIn(env, different) {
-  const [status, { key }] = await ask(env, 'POST /login', { body: { token: await letter(different) } });
-  assert.equal(status, 200);
-  assert.match(key, /^[0-9a-f]{64}$/);
-  return key;
-}
 const HIVE = [{ Column: 1, Row: 1, Bee: 'Spicy', Level: 16, Beequip: 'Beret' }];
 const found = (age, book = { Bee: 2 }) => ({ age, hive: HIVE, book, stack: { Bee: true } });
 
@@ -221,7 +150,7 @@ test('a key works until it was not used for 90 days', async () => {
   used(91);
   assert.equal((await ask(env, 'GET /mine', { key }))[0], 401);
   await logIn(env);
-  await worker.scheduled({}, env); // once a day
+  await once_a_day(env);
   assert.equal(env.USERDATA.rows('logins').length, 1);
   assert.equal(env.USERDATA.rows('people').length, 1);
 });
@@ -267,7 +196,7 @@ test('when Roblox or the database has a problem', async (t) => {
 test('the settings belong to the code', () => {
   const settings = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
   assert.deepEqual(settings.d1_databases.map((one) => [one.binding, one.database_name]), [['USERDATA', 'hivehub-userdata'], ['MARKET', 'hivehub-market']]);
-  assert.deepEqual(settings.ratelimits.map((one) => one.name), ['LOGIN_RATE_LIMIT', 'MINE_RATE_LIMIT']);
+  assert.deepEqual(settings.ratelimits.map((one) => one.name), ['LOGIN_RATE_LIMIT', 'MINE_RATE_LIMIT', 'MARKET_RATE_LIMIT']);
   assert.ok(settings.name === 'hivehub' && settings.workers_dev && settings.main === 'worker/index.js');
   const client = (file) => /CLIENT = ['"](\d+)['"]/.exec(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))[1];
   assert.equal(client('worker/roblox.js'), client('hivehub/roblox.py'));

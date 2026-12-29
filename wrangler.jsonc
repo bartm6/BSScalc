@@ -1,5 +1,5 @@
 {
-  // The part of HiveHub that runs on Cloudflare: who you are, and what you collected. npm run deploy puts it there.
+  // The part of HiveHub that runs on Cloudflare: who you are, what you collected, and the Market. npm run deploy puts it there.
   // The code is in worker/, and the tables of the databases are in migrations/.
   "name": "hivehub",
   "main": "worker/index.js",
@@ -21,7 +21,7 @@
       "database_id": "45fe095d-7608-4a62-a8d7-c03030373eb6",
       "migrations_dir": "migrations/userdata"
     },
-    // What people offer in the Market. That one has no tables yet
+    // What people offer in the Market
     {
       "binding": "MARKET",
       "database_name": "hivehub-market",
@@ -33,8 +33,9 @@
   // can be any number that your other Workers don't use.
   "ratelimits": [
     { "name": "LOGIN_RATE_LIMIT", "namespace_id": "2001", "simple": { "limit": 30, "period": 60 } },
-    { "name": "MINE_RATE_LIMIT", "namespace_id": "2002", "simple": { "limit": 60, "period": 60 } }
+    { "name": "MINE_RATE_LIMIT", "namespace_id": "2002", "simple": { "limit": 60, "period": 60 } },
+    { "name": "MARKET_RATE_LIMIT", "namespace_id": "2003", "simple": { "limit": 120, "period": 60 } }
   ],
-  // Once a day it forgets the logins that nobody uses anymore.
+  // Once a day it forgets the logins that nobody uses anymore, and the offers of people who are gone.
   "triggers": { "crons": ["23 4 * * *"] }
 }

@@ -22,6 +22,7 @@ from .macro import Macro
 from .mine import Mine
 from .overlay import Overlay
 from .runner import Runner
+from .shop import Shop
 from .side import Side
 from .stickers import Stickers
 from .tools import Tools
@@ -170,15 +171,21 @@ class Window(QWidget):
             ("Honey", self.honey, self.honey.head),
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
+        self.shop = Shop(self.account, self.mine, tell, self._sync)
+        self.shop.says.connect(lambda title, detail, good: self.notice.say(title, detail, colour=theme.BLUE if good else theme.RED))
+        self.shop.opened.connect(lambda: self.tabs.go(MARKET))
+        self._on_market, self._on_no_market = self.shop.on_market, self.shop.on_no_market
+        self._on_offered, self._on_not_offered = self.shop.on_offered, self.shop.on_not_offered
         one, two = theme.IN_USER
-        self.your_beequips, self.your_stickers = YourBeequips(one), YourStickers(self.mine.album, two)
+        self.your_beequips, self.your_stickers = YourBeequips(one, self.shop.stall), YourStickers(self.mine.album, two, self.shop.stall)
+        self.shop.follow(self.your_beequips, self.your_stickers)
         self.user = Section(
             ("Beequips", self.your_beequips, self.your_beequips.search),
             ("Stickers", self.your_stickers, self.your_stickers.search),
         )
-        self._board, market = _Board(self.hive, self.side, self.reset, self.delete), Empty("The place to trade with other players comes here.")
+        self._board = _Board(self.hive, self.side, self.reset, self.delete)
         self.pages = QStackedWidget()
-        for page in (self._board, self.collectables, self.character, market, self.user):
+        for page in (self._board, self.collectables, self.character, self.shop.section, self.user):
             self.pages.addWidget(page)
         self.tabs = Tabs(["Hive", "Collectables", "Character", "Market", "User"], list(theme.TABS), 23, 48, behind=theme.YELLOW)
 
@@ -222,6 +229,7 @@ class Window(QWidget):
         self._size_for_the_screen()
         self._load_hive()
         self.account.load(files.saved("user"))
+        self.shop.on_account()
         if self.account.person:
             roblox.look_again(self.account.person, tell)
             self._sync()
@@ -264,12 +272,15 @@ class Window(QWidget):
         self._show_buttons()
         if number == CHARACTER:
             self.honey.refresh()
+        elif number in (MARKET, USER):  # on your own cards it says what is in the Market
+            self.shop.look_soon()
 
     def _prepare(self) -> None:
         """Draws the first cards of the tabs that you haven't opened, so that they are there right away when you do."""
         if not self._playing:
-            for page in (*self.collectables.lay_out(self.pages.size()), *self.user.lay_out(self.pages.size())):
-                page.prepare()
+            for section in (self.collectables, self.user, self.shop.section):
+                for page in section.lay_out(self.pages.size()):
+                    page.prepare()
 
     def _show_buttons(self) -> None:
         """In the corner of the hive are Reset and Delete. The one that you clicked is Undo, until you change something."""
@@ -433,6 +444,7 @@ class Window(QWidget):
         if files.saved("mine") is None:  # it comes from an older version
             self._save("mine", self.mine.text())
         self.hive.show_all(Contents.read(files.saved("hive")))
+        self._saver.stop()  # when it couldn't be read, it shouldn't be saved as an empty one
 
     # ---------------------------------------------------------- what is really yours
 
@@ -464,6 +476,7 @@ class Window(QWidget):
                 self.hive.show_all(self.mine.hive)
             self._show_mine()
         self._save("mine", self.mine.text())
+        self.shop.on_collected()
 
     def _on_not_synced(self) -> None:
         self._later.start()
@@ -522,6 +535,7 @@ class Window(QWidget):
 
     def _save_account(self) -> None:
         self._save("user", self.account.saved())
+        self.shop.on_account()
 
     # ---------------------------------------------------------- a newer version
 
@@ -551,9 +565,9 @@ class Window(QWidget):
         if event.key() == Qt.Key.Key_Escape and self.tabs.now == HIVE:
             self.side.close_one()
         elif event.key() == Qt.Key.Key_Escape:
-            for page in (self.stickers, self.beequips, self.your_beequips, self.your_stickers):
+            for page in (self.stickers, self.beequips, *self.shop.pages, self.your_beequips, self.your_stickers):
                 if page.isVisible():
-                    page.open(None)
+                    page.close_one()
 
     def closeEvent(self, event) -> None:
         self._keys.stop()

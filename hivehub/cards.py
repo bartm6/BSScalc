@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QLineEdit, QScrollBar, QWidget
 from .draw import as_list, combo_box, draw_star, draw_tag, lines_of, paper, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, Bonus, changed, kinds_of_bees, known_mutation
 from .theme import game_font
-from .widgets import Glide, wide_of
+from .widgets import Button, Glide, wide_of
 
 INK = "#1B2A35"
 LIGHT = "#D2E6F3"  # the boxes of the beequip card
@@ -136,6 +136,17 @@ class Card(QWidget):
         on = self.spot(p, name, box)
         framed(p, box, "#706847", colours[1] if on else colours[0])
         write(p, text, box.center().x(), box.center().y(), size, "white", room=box.width() - 16, edge="#D03A3620", thick=3.2)
+
+    def deep_button(self, p: QPainter, box: QRectF, name: str, text: str, size: float = 21, look: str = "green", works: bool = True) -> None:
+        """One like Collect data and Delete, see Button."""
+        front, over, edge, ink, around = Button.LOOKS[look]
+        on = self.spot(p, name if works else "", box) and works
+        p.save()
+        p.setOpacity(1 if works else 0.45)
+        fill_box(p, box, edge, 7)
+        fill_box(p, box.adjusted(0, 0, 0, -Button.DEEP), over if on else front, 7)
+        write(p, text, box.center().x(), box.center().y() - Button.DEEP / 2, size, ink, room=box.width() - 24, edge=around, thick=3)
+        p.restore()
 
     def ask(self, name: str, text: str, size: float = 27) -> None:
         """Type a new text in the place of a part. Enter keeps it and Esc doesn't."""
@@ -628,6 +639,8 @@ class BeequipCard(Card):
             tops["waxes"], y = y, y + 145 + 24
         if self.changing:
             tops["buttons"], y = y - 4, y + 46 + 20
+        elif self.values.get("Sell"):
+            tops["sell"], y = y - 2, y + 60 + 20
         tops["end"] = y
         return tops
 
@@ -654,6 +667,8 @@ class BeequipCard(Card):
             self._draw_to_add(p, tops["add"])
         if "waxes" in tops:
             self._draw_waxes(p, tops["waxes"])
+        if "sell" in tops:
+            self.deep_button(p, QRectF(20, tops["sell"], 421, 60), "sell", get("Sell"), 28)
         if "buttons" in tops:
             self.button(p, QRectF(20, tops["buttons"], 206, 46), "beequip", "Another beequip", ("#6F7F8A", "#80919C"))
             self.button(p, QRectF(235, tops["buttons"], 206, 46), "off", "Take it off", ("#A8473C", "#BE564A"))

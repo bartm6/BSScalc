@@ -68,7 +68,7 @@ def there(monkeypatch):
             self.end_headers()
             self.wfile.write(words)
 
-        do_POST = do_PUT = do_GET
+        do_POST = do_PUT = do_DELETE = do_GET
 
         def log_message(self, *_):
             pass

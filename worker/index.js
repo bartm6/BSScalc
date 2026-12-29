@@ -1,50 +1,27 @@
 /*
  * The part of HiveHub that runs on Cloudflare. hivehub/cloud.py in the app asks it these things:
  *
- *   POST /login    {token}                    What Roblox says about you (worker/roblox.js). Gives {key}
- *   GET  /mine?after=1798570000               What you collected the last time
- *   PUT  /mine     {age, hive, book, stack}   What you collected just now, or `age` seconds ago
- *   POST /logout                              The key doesn't work anymore
+ *   POST   /login    {token}                    What Roblox says about you (worker/roblox.js). Gives {key}
+ *   POST   /logout                              The key doesn't work anymore
+ *   GET    /mine?after=1798570000               What you collected the last time
+ *   PUT    /mine     {age, hive, book, stack}   What you collected just now, or `age` seconds ago
+ *   GET    /market?version=12                   What everybody offers, when that changed since version 12
+ *   POST   /market   {item, amount, signs ...}  Offer something, or change the price of that (worker/market.js). Gives {id}
+ *   DELETE /market?id=12                        Take it out
  *
- * All but the first need that key: "Authorization: Bearer <key>". The answer to both ways of /mine is {collected, mine}: when
- * the newest of what you collected is from, and that itself when the app doesn't have it yet.
+ * Everybody can log in and look at the Market. The rest needs that key: "Authorization: Bearer <key>". The answer to both ways
+ * of /mine is {collected, mine}: when the newest of what you collected is from, and that itself when the app doesn't have it yet.
  *
  * People can have an older app for a while. So this always has to work with those too.
  */
 import { forgetOldLogins, logIn, logOut, now, personOf } from './logins.js';
+import { forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut } from './market.js';
 import { whoIs } from './roblox.js';
+import { answer, isObject, no, sent, tooOften } from './talk.js';
 
-const MOST = 200_000; // letters. A full hive with all stickers is about 25 thousand
 const LONG_AGO = 10 * 365 * 24 * 3600;
-
-const answer = (what, status = 200) =>
-  new Response(typeof what === 'string' ? what : JSON.stringify(what), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
-  });
-const no = (status, error) => answer({ error }, status);
-
-/** What the app sent, or null when that isn't something it would send. */
-async function sent(request) {
-  if (!(Number(request.headers.get('Content-Length')) <= MOST)) return null;
-  const text = await request.text();
-  if (text.length > MOST) return null;
-  try {
-    const letter = JSON.parse(text);
-    return letter && typeof letter === 'object' ? letter : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Whether somebody does this too often. When the counting itself has a problem, everything is fine. */
-async function tooOften(limiter, who) {
-  try {
-    return limiter && who ? !(await limiter.limit({ key: String(who) })).success : false;
-  } catch {
-    return false;
-  }
-}
+/** Something extra for the Market. When that has a problem, the rest goes on. */
+const extra = (what) => what.catch((problem) => console.error(problem));
 
 async function login(request, env) {
   if (await tooOften(env.LOGIN_RATE_LIMIT, request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
@@ -53,7 +30,9 @@ async function login(request, env) {
     console.warn(`Somebody couldn't log in: ${person.wrong}`);
     return no(403, person.wrong);
   }
-  return answer({ key: await logIn(env, person) });
+  const key = await logIn(env, person);
+  await extra(stillHere(env, person.id, person));
+  return answer({ key });
 }
 
 /** The newest that this person has, when the app has something older. */
@@ -68,8 +47,6 @@ async function newest(env, person, after) {
 async function give(request, env, person) {
   return newest(env, person, Number(new URL(request.url).searchParams.get('after')) || 0);
 }
-
-const isObject = (one) => one !== null && typeof one === 'object' && !Array.isArray(one);
 
 async function take(request, env, person) {
   const letter = await sent(request);
@@ -87,8 +64,9 @@ async function take(request, env, person) {
   const saved = await env.USERDATA.prepare('UPDATE people SET collected = ?2, mine = ?3 WHERE id = ?1 AND (collected IS NULL OR collected <= ?2)')
     .bind(person, collected, mine)
     .run();
-  if (saved.meta.changes) return answer({ collected });
-  return newest(env, person, 0); // another computer has something newer
+  if (!saved.meta.changes) return newest(env, person, 0); // another computer has something newer
+  await extra(onlyWhatIsThere(env, person, letter));
+  return answer({ collected });
 }
 
 async function logout(request, env) {
@@ -98,7 +76,7 @@ async function logout(request, env) {
 
 /** Only for who shows a key that works. */
 const withKey = (what) => async (request, env) => {
-  const person = await personOf(request, env);
+  const person = await personOf(request, env, (somebody) => extra(stillHere(env, somebody)));
   if (person === null) return no(401, 'log in again');
   if (await tooOften(env.MINE_RATE_LIMIT, person)) return no(429, 'too often');
   return what(request, env, person);
@@ -110,6 +88,9 @@ const WAYS = {
   'POST /logout': logout,
   'GET /mine': withKey(give),
   'PUT /mine': withKey(take),
+  'GET /market': look,
+  'POST /market': withKey(offer),
+  'DELETE /market': withKey(takeOut),
 };
 
 export default {
@@ -125,5 +106,6 @@ export default {
   },
   async scheduled(_, env) {
     await forgetOldLogins(env);
+    await forgetOldSellers(env);
   },
 };

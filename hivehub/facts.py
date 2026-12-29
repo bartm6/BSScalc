@@ -397,6 +397,11 @@ def stickers() -> tuple[Sticker, ...]:
     return tuple(Sticker(one["name"], one["kind"], one["boost"], one["reward"], tuple(one["from"]), one.get("event", "")) for one in known)
 
 
+@lru_cache(maxsize=1)
+def stickers_by_name() -> dict[str, Sticker]:
+    return {one.name: one for one in stickers()}
+
+
 def combo_named(title: str) -> HiveCombo | None:
     """The combo with this name. A letter of it can be misread."""
     letters = lambda name: re.sub("[^a-z0-9]", "", name.lower())

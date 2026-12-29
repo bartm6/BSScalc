@@ -2,7 +2,7 @@
  * The keys of who is logged in, in the table logins. The app gets one when you log in, and shows it every time that it asks
  * something. The table only has the SHA-256 of it. A key works until you log out, or until it wasn't used for 90 days.
  */
-const DAY = 24 * 3600;
+export const DAY = 24 * 3600;
 const LASTS = 90 * DAY;
 const KEY = /^Bearer ([0-9a-f]{64})$/;
 
@@ -27,8 +27,8 @@ export async function logIn(env, { id, username, name }) {
   return key;
 }
 
-/** The number of who asks, or null when that key doesn't work. */
-export async function personOf(request, env) {
+/** The number of who asks, or null when that key doesn't work. firstToday() gets it once a day. */
+export async function personOf(request, env, firstToday) {
   const key = shown(request);
   if (!key) return null;
   const hash = await hashed(key);
@@ -36,6 +36,7 @@ export async function personOf(request, env) {
   if (!login || login.used < now() - LASTS) return null;
   if (login.used < now() - DAY) {
     await env.USERDATA.prepare('UPDATE logins SET used = ?2 WHERE key_hash = ?1').bind(hash, now()).run();
+    await firstToday(login.person);
   }
   return login.person;
 }

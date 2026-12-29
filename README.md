@@ -4,8 +4,9 @@ Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the ga
 bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities. You can also
 change it: click a slot, or the tab Edit on the card of a bee. **Reset** goes back to the hive that was collected, and
 **Delete** empties it. Collectables has all hive combos, stickers and beequips of the game, with a check on the
-stickers in your Sticker Stack. User has your own beequips and your Sticker Book. Character > Honey shows your total
-honey over time. With **Log in** it knows who you are on Roblox, and then what you collected is also on your other computers.
+stickers in your Sticker Stack. User has your own beequips and your Sticker Book, and Market what everybody sells.
+Character > Honey shows your total honey over time. With **Log in** it knows who you are on Roblox. Then what you collected
+is also on your other computers, and you can sell it.
 
 [Download the newest version](https://github.com/bartm6/HiveHub/releases/latest/download/HiveHub.zip),
 open the zip and start HiveHub.exe. After that it finds new versions by itself.
@@ -68,15 +69,29 @@ there have to be the same as in hivehub/roblox.py:
 The secret of that app isn't needed. Never put it in this repository.
 
 
+## The Market
+
+Everybody can look in the Market. To sell something, log in and click **Sell** on the card of one of your own stickers or
+beequips, in the tab User. A price is a number of Star Signs, up to 4 different items, or both. HiveHub only shows who sells what:
+the trade itself is in the game. Everybody can see your Roblox name and username with what you sell.
+
+- You can only sell what Collect data found, and not more than you have. One person can have 60 offers.
+- When Collect data doesn't find something anymore, its offer goes out by itself.
+- So do the offers of somebody who didn't use HiveHub for two weeks.
+
+The names of the items come from beequips.json and stickers.json, on Cloudflare too. So nobody can put a text of their own in
+the Market, and something new in those lists can be sold after `npm run deploy`.
+
+
 ## Cloudflare
 
-The accounts are in two databases on Cloudflare (D1), and the code in worker/ is the only thing that can get to them. The app
-asks that code, and shows it the key that it got when you logged in. The settings are in wrangler.jsonc.
+The accounts and the Market are in two databases on Cloudflare (D1), and the code in worker/ is the only thing that can get to
+them. The app asks that code, and shows it the key that it got when you logged in. The settings are in wrangler.jsonc.
 
 | Database | What is in it |
 | --- | --- |
 | hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
-| hivehub-market | Nothing yet. What people offer in the Market comes here |
+| hivehub-market | `offers`: what people sell and for how much. `sellers`: their number and names. `changes`: counts every change, so that an app only gets the offers when there is something new |
 
 `npm run deploy` does all of this by itself, with your own login at Cloudflare. When your computer doesn't have that yet, a
 page opens in your browser. It writes the address of the code in hivehub/cloud.json, so that the app knows where it is.
@@ -98,7 +113,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/account.py | Log in, and the head of your character, at the top right |
 | hivehub/roblox.py | Asks Roblox who you are |
 | hivehub/mine.py | What is really yours: the hive and the stickers that Collect data found the last time |
-| hivehub/cloud.py | Your account: brings that to Cloudflare, and gets it from there |
+| hivehub/cloud.py | Your account and the Market: brings something to Cloudflare, or gets it from there |
 | hivehub/cloud.json | Where that is. `npm run deploy` makes this file |
 | hivehub/safe.py | Locks the key of your account, so that only you can use it |
 | hivehub/hive.py | Draws the hive and its combos |
@@ -110,6 +125,9 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/stickers.py | Collectables > Stickers, and which stickers you have |
 | hivehub/beequips.py | Collectables > Beequips |
 | hivehub/user.py | User: your own beequips and your Sticker Book |
+| hivehub/market.py | Market: what everybody sells, how a price looks, and the card of an offer |
+| hivehub/selling.py | What you see when you sell something: how many, the Star Signs and the items |
+| hivehub/shop.py | Brings those two, your account and your own things together |
 | hivehub/grid.py | Cards in straight rows with fast scrolling, and a page for them with a field to search in |
 | hivehub/draw.py | Draws text and pictures like the game does |
 | hivehub/bees.json | All bees: the hive bonus of a gifted one, and their abilities |
@@ -132,7 +150,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/game.py | The Roblox window, keys and mouse |
 | hivehub/update.py | Finds and installs a newer version |
 | hivehub/web.py | Asks something on the internet. Only update.py, roblox.py and cloud.py do that |
-| worker/ | The code that runs on Cloudflare: who you are, and what is in your account |
+| worker/ | The code that runs on Cloudflare: who you are, what is in your account, and the Market |
 | migrations/ | The tables of the databases |
 | wrangler.jsonc | The settings for Cloudflare |
 | macros/ | The macro |

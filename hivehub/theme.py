@@ -15,6 +15,7 @@ ALBUM, MOSS, SLATE = "#D9CD43", "#BECBAE", "#8B9EAB"  # behind the stickers, the
 # The tabs inside of a tab have almost the same colour as that one.
 IN_COLLECTABLES = "#F8CC7C", "#F4C26E", "#EFB866"  # Hive combos, Stickers and Beequips
 IN_CHARACTER = "#D3DE8C", "#C9D47E"  # Equipment and Honey
+IN_MARKET = "#AEDBC9", "#A3D3C0", "#98CBB7"  # Stickers, Beequips and Your offers
 IN_USER = "#F8BE95", "#F3B187"  # Beequips and Stickers
 EDGE = "#615833"  # the lines around everything
 OLIVE = "#8F8343"  # a tab that isn't open, and behind what you can change of a bee

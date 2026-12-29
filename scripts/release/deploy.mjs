@@ -129,7 +129,7 @@ export function addressIn(text) {
  * keep using it too. Cloudflare takes every migration only once.
  */
 async function updateCloudflare() {
-  wrangler(['d1', 'migrations', 'apply', 'hivehub-userdata', '--remote']);
+  for (const database of ['hivehub-userdata', 'hivehub-market']) wrangler(['d1', 'migrations', 'apply', database, '--remote']);
   const said = join(tmpdir(), `hivehub-${process.pid}.json`);
   try {
     wrangler(['deploy'], { WRANGLER_OUTPUT_FILE_PATH: said });

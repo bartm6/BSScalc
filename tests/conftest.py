@@ -77,7 +77,7 @@ def make_window(app, monkeypatch):
     monkeypatch.setattr(window_file.Watch, "start", lambda self: None)
     monkeypatch.setattr(window_file, "colour_title", lambda *_: None)
     monkeypatch.setattr(window_file.roblox, "look_again", lambda *_: None)
-    for name in ("sync", "log_out"):
+    for name in ("sync", "log_out", "look", "sell", "take_out"):
         monkeypatch.setattr(window_file.cloud, name, lambda *_: None)
     for name in ("hive.json", "mine.json", "honey.txt", "user.json", *OLD_FILES):
         (files.FOLDER / name).unlink(missing_ok=True)

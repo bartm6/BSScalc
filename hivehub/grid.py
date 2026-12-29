@@ -39,6 +39,7 @@ class Grid(QAbstractScrollArea):
     """
 
     EDGE = 4  # the room around cards that you can click, for the white line around the chosen one
+    AHEAD = 300  # so many cards are drawn before you see them. Of a full Market all of them would need a lot of memory
 
     picked = Signal(object)  # the item that you clicked, or None next to them
 
@@ -109,7 +110,7 @@ class Grid(QAbstractScrollArea):
         self._bar.setPageStep(round(high * ratio))
         self._bar.setSingleStep(round(Glide.NOTCH / 3 * ratio))
         self._bar.setRange(0, max(0, math.ceil((top - gap + edge - high) * ratio)))
-        self._todo = list(range(len(self.items)))[::-1]
+        self._todo = list(range(min(self.AHEAD, len(self.items))))[::-1]
         self._idle.start()
         self.viewport().update()
 
@@ -182,6 +183,11 @@ class Grid(QAbstractScrollArea):
             p.end()
             self._drawn[key] = found
         return found
+
+    def forget(self) -> None:
+        """The pictures of the cards that aren't there anymore. In the Market there are other ones all the time."""
+        there = set(self.items)
+        self._drawn = {key: one for key, one in self._drawn.items() if isinstance(key, str) or key[0] in there}
 
     def _card(self, number: int, over: bool = False) -> QPixmap:
         item, place = self.items[number], self.places[number]
@@ -264,12 +270,16 @@ class Page(QWidget):
         """Before you open it, so that its first cards are already there then."""
         if self._old:
             self.refresh()
+            self.grid.forget()
 
     def renew(self) -> None:
-        """There is something else to show."""
+        """There is something else to show. It stays where it was scrolled to."""
         self._old = True
         if self.isVisible():
-            self.refresh()
+            bar = self.grid.verticalScrollBar()
+            far = bar.value()
+            self.prepare()
+            bar.setValue(far)
 
     def refresh(self) -> None:
         self._old = False

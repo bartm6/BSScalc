@@ -132,6 +132,8 @@ test('the files that belong together agree', async () => {
   assert.match(update, /https:\/\/github\.com\/bartm6\/HiveHub\/releases/);
   for (const file of ['HiveHub.zip', 'HiveHub.exe', 'BBScalc.exe', 'version.json']) assert.ok(publish.includes(`'dist/${file}'`), file);
   assert.match(workflow, /^name: 'app\//m);
-  assert.ok(deploy.includes("'hivehub-userdata', '--remote'") && cloudflare.includes('"hivehub-userdata"'));
+  const databases = [...cloudflare.matchAll(/"database_name": "([\w-]+)"/g)].map((found) => found[1]);
+  assert.deepEqual(databases, ['hivehub-userdata', 'hivehub-market']);
+  for (const database of databases) assert.ok(deploy.includes(`'${database}'`), database); // it gets its tables with every deploy
   for (const command of ['dev', 'build', 'check', 'deploy', 'return']) assert.ok(scripts[command], command);
 });

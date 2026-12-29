@@ -1,4 +1,4 @@
-"""Asks something on the internet. Only the search for a newer version, the login with Roblox and your account do that."""
+"""Asks something on the internet. Only the search for a newer version, the login with Roblox, your account and the Market do that."""
 from __future__ import annotations
 
 import json
