@@ -4,12 +4,11 @@
  *
  *   npm run dev      starts HiveHub from the source files
  *   npm run build    makes dist/HiveHub.exe
- *   npm run lint     looks for mistakes in the code
- *   npm test         tries the parts of the program
  *
- * You don't need Python for npm run deploy: GitHub does lint and test, makes the
- * program and tries it before it publishes anything. When you do have .venv,
- * because you used dev or build before, deploy does lint and test here as well.
+ * You don't need Python for npm run deploy: GitHub looks for mistakes in the
+ * code, tries all parts, makes the program and tries that too, before it
+ * publishes anything. That never happens on your own computer, because it
+ * opens HiveHub over and over.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -78,7 +77,7 @@ const TASKS = {
 function main() {
   const task = process.argv[2];
   if (!TASKS[task]) throw new Error(`Use: node scripts/release/python.mjs ${Object.keys(TASKS).join(' | ')}`);
-  if (!process.env.GITHUB_ACTIONS && (task === 'lint' || task === 'test') && !existsSync(VENV_PYTHON)) {
+  if (!process.env.GITHUB_ACTIONS && (task === 'lint' || task === 'test')) {
     console.log(`GitHub does "${task}" for the Python files, before it publishes.`);
     return;
   }

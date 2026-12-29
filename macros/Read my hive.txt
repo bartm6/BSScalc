@@ -2,9 +2,10 @@
 # name: Read my hive
 #
 # Closes the side panel, opens your hive and goes from bee to bee. It points at a bee, which shows its name, level, star,
-# mutation, beequip and hive combo next to the hive. Then it clicks on it for its bond, and opens its beequip. Every picture
-# is read right away while it goes on, and is gone after that. After that it goes through your Sticker Book and the Index in
-# there. In the end it closes everything that it opened.
+# mutation, beequip and hive combo next to the hive. Then it clicks on it for its bond, and opens its beequip. The mouse goes
+# to every place once and stands still there: the bee, its beequip and the red X. Every picture is read right away while it
+# goes on, and is gone after that. After that it goes through your Sticker Book and the Index in there. In the end it closes
+# everything that it opened.
 
 s = scale()  # 1.5 when Windows is set to 150%
 u = s / 1.5  # one pixel of a screen with 150%, for sizes that were measured on such a screen
@@ -665,6 +666,8 @@ flight = []  # how the first texts fly to their place, for the log
 places = []  # where the texts were, for the log
 last_text = None  # the text of the last bee, because the game can still show that one
 nudge = int(s) + 1  # the smallest movement that the game always notices, which is too small to see
+pushes = 0  # how often the game didn't notice the mouse at a bee, so that it needed such a movement. For the log
+rest = 0  # how long the mouse waits at the red X after a card is gone. This goes up when the game didn't notice the next bee
 
 def same_text(a, b):
     # whether two looks saw exactly the same text at the same place
@@ -715,47 +718,54 @@ def has_level(column, row):
 def point_at(column, row, seconds):
     # Points at a bee, and gives a picture of the text about it, or None when there is none. That text is next to the hive,
     # left or right of the bee. For a bee in a hive combo it's next to one of the other bees of that combo. It has to look
-    # the same twice, because first it flies to its place.
-    global last_text
+    # the same twice, because first it flies to its place. The mouse goes to the bee once, and then it stands still. Only
+    # when no new text comes it gets a tiny push, because then the game didn't notice it.
+    global last_text, pushes, rest
     x, y = place_of(column, row)
     mouse(x, y)
-    start = nudged = clock()
-    nudges = 0
+    start = pushed = clock()
+    after_card = start - shut_at < 1
+    tries = 0
     heights = [middle_of(c, r)[1] for c, r in group_of(column, row)] if combos[column][row] else []
     top, bottom = [min(heights) - 90 * s, max(heights) + 330 * s] if heights else [y - 75 * s, y + 75 * s]
     exactly = None if heights else y
     side = sides[column]
-    sure = False  # whether the last panel is gone, because the game shows no texts while it's there
-    before = since = None
+    sure = False  # whether no card came back, because the game shows no texts while there is one
+    before = since = came = None
+    wait(0.08)  # right at the start it can still be the text about the bee below the red X
     while clock() - start < seconds:
         passed = clock() - start
-        if not sure and clock() - shut_at > 0.35:
-            sure = True
-            if panel_top() is not None:
-                close_panel(True)
-                mouse(x, y)
-                start = nudged = clock()
-                passed = 0
         if exactly is not None and not before and passed > 0.55:
             top, bottom, exactly = 0, height(), None  # it isn't next to its bee, so it looks everywhere next to the hive
         text = find_text(side, top, bottom, exactly)
         if not text and (heights or passed > 0.35):
             text = find_text(-side, top, bottom, exactly)
             side = -side if text else side
+        same_as_last = text and last_text and same_text(last_text, text)
         if text:
+            came = came or clock()
             if len(flight) < 40 and len(seen) < 3:
                 flight.append([round(passed, 2)] + text["place"])
             if not before or not same_text(before, text):
                 since = clock()
             elif clock() - since > 0.025 and (text["complete"] or text["usable"] and passed > 0.7):
-                if passed > 0.45 or not last_text or not same_text(last_text, text):
+                if not same_as_last or passed > 0.65:
+                    if tries and after_card and came - pushed > 0.12:  # otherwise it was already on its way
+                        rest = min(0.3, rest + 0.1)
                     last_text = text
                     places.append(text["place"])
                     return text
-        if clock() - nudged > (0.2 if text else 0.06):  # while the last panel is closing, the game doesn't notice the mouse
-            nudged = clock()
-            nudges += 1
-            mouse(round(x) + (nudge if nudges < 8 else 3 * nudge) * (nudges % 2), y)
+        elif not sure and passed > 0.35:
+            sure = True
+            if panel_top() is not None:
+                close_panel(True)
+                mouse(x, y)
+                start = pushed = clock()
+        if (not text or same_as_last) and clock() - pushed > 0.4 and seconds > 0.6:
+            pushed = clock()
+            pushes += 1
+            tries += 1
+            mouse(round(x) + nudge * (tries % 2), y)
         before = text
         wait(0.004)
     return None
@@ -823,6 +833,10 @@ quick = True  # quick clicks are enough, until the game misses too many of them
 missed_clicks = 0
 too_soon = 0  # how often a click on the red X didn't work, because the panel was only just there
 clicked_at = 0  # when it clicked on a bee for the last time
+card_at = 0  # when the last card showed up
+answer = 0  # how long it took lately until the card of a bee showed up after a click. The game asks its server for that
+extra = 0.12  # how much longer it looks at every card than it really needs
+card = card_before = None  # the bees of the last two cards
 shut_at = 0  # when it clicked the red X for the last time
 moves = []  # how the first panel slides in, for the log
 
@@ -830,12 +844,14 @@ def close_panel(sure=False):
     # Clicks the red X. The next bee can be done right away, so it only waits until the panel is gone when it has to be sure.
     global too_soon, shut_at, stray
     if not sure:
-        wait(max(0, clicked_at + 0.38 - clock()))  # the game doesn't notice a click on the red X so soon after the one on the bee
+        wait(max(0, clicked_at + 0.38 - clock(), card_at + 0.35 - clock()))  # the game doesn't notice an earlier click on the red X
         wait(min(0.3, 0.1 * (too_soon - 1)) if too_soon > 1 else 0)
         click(middle - 133 * s, panel_y + 19 * s, quick=quick)
         shut_at = clock()
         return
-    while clock() - shut_at < 0.35 and panel_top() is not None:
+    while clock() - shut_at < 0.5:
+        if panel_top() is None:
+            return
         wait(0.01)  # it's still closing, or the picture is a bit behind
     for tries in range(4):
         top = still_top()
@@ -848,11 +864,6 @@ def close_panel(sure=False):
         start = clock()
         while panel_top() is not None and clock() - start < 0.5:
             wait(0.01)
-
-def behind_panel(x, y):
-    # whether this place is behind the panel, or behind one of the tags on its left side
-    more = 14 * u
-    return panel_left - 224 * u - more < x < panel_left + 465 * u + more and panel_y - more < y < panel_y + 620 * u + more
 
 def same_bond(a, b):
     # whether the bond is the same on two pictures of the panel
@@ -875,17 +886,21 @@ def see_panel():
     return None
 
 def panel_of(bee, seconds):
-    # Waits until the panel is from this bee and stands still, and gives a picture of it. The name and the bond are there right
-    # away. When the panel of the last bee wasn't gone in between and has the same bond, it can still be that one. So then it
-    # waits a bit longer. When the text next to the hive didn't tell which bee it is, the panel does.
-    global rest_y
+    # Waits until the card of this bee is there and stands still, and gives a picture of it. It looks a bit longer than it
+    # needs, because the game can first show the last bee for a moment. The name and the bond of the next one come at the same
+    # time. So when the bond is still the one of the last card, it waits longer. When the text next to the hive didn't tell
+    # which bee it is, the card does.
+    global rest_y, answer, card_at
     start = seen_at = clock()
-    before = checked = title = since = still = None
+    before = checked = title = since = still = same = same_since = None
     shown = gone = False
     while clock() - start < seconds or since is not None:
         p = see_panel()
         if p:
-            shown = True
+            if not shown:
+                shown = True
+                card_at = clock()
+                answer = max(0.8 * answer, card_at - clicked_at)
             if len(moves) < 40 and last_panel is None:
                 moves.append([round(clock() - start, 2), p.y])
             if not still or abs(p.y - still[0]) > 1 or clock() - seen_at > 0.08:
@@ -893,7 +908,7 @@ def panel_of(bee, seconds):
             seen_at = clock()
         else:
             gone = gone or panel_top() is None
-            if not shown and clock() - start > seconds / 2:
+            if not shown and clock() - start > seconds - 0.35:
                 break  # the game missed the click
         at_rest = p and (rest_y is not None and abs(p.y - rest_y) <= 1 or clock() - still[1] > 0.14)
         if at_rest and before and abs(p.y - before.y) <= 1:
@@ -906,30 +921,31 @@ def panel_of(bee, seconds):
             if not checked or alike(checked, name, 12) < 0.995:
                 checked = name
                 title = name_and_level(line(name))
-            old = last_panel and not gone and same_bond(last_panel, p) or stray and same_bond(stray, p)
+            old = last_panel and same_bond(last_panel, p) or stray and same_bond(stray, p)
             late = clock() - start > seconds * 0.7  # by now it's only a misread letter
             if not bee["name"]:
                 right_one = title is not None and title[0] in names
             else:
                 right_one = title == [bee["name"], bee["level"]] or late and not old and (not title or title[0] == bee["name"])
             if right_one:
-                if since is None:
-                    since = clock()
-                steady = same_bond(before, p)
-                if steady and (not old or clock() - since > 0.8) or clock() - since > 1.2:
+                since = since or clock()
+                if not same or not same_bond(same, p):
+                    same, same_since = p, clock()
+                if clock() - same_since > ((0.4 if gone else 0.8) if old else extra) or clock() - since > 1.5:
                     rest_y = p.y
                     if not bee["name"]:
                         bee["name"], bee["level"] = title
                     return p
             else:
-                since = None
+                since = same = None
         before = p
         wait(0.004)
     return None
 
 def open_bee(bee):
     # Gives a picture of the panel of a bee. The first click on it already happened.
-    global quick, missed_clicks, last_panel, stray
+    global quick, missed_clicks, last_panel, stray, clicked_at, card, card_before
+    patience = max(0.9, answer + 0.6) if answer else 1.6  # the first time it doesn't know yet how slow the game is
     for tries in range(4):
         if tries and panel_top() is None:  # otherwise the game was only a bit late
             missed_clicks += 1
@@ -937,9 +953,11 @@ def open_bee(bee):
             mouse(bee["x"], bee["y"])
             wait(0.1)
             click(quick=False)
-        p = panel_of(bee, 0.9 + 0.5 * tries)
+            clicked_at = clock()
+        p = panel_of(bee, patience + 0.5 * tries)
         if p:
             last_panel, stray = p, None
+            card, card_before = bee, card
             return p
         if tries and panel_top() is not None:
             close_panel(True)  # it's from another bee
@@ -1016,11 +1034,12 @@ last_beequip = None  # the last beequip and its screen, because the game can fir
 name_on_screen = ""  # of that beequip
 not_closed_yet = False  # whether a beequip was opened, and it didn't look yet whether that one is gone again
 
-def beequip_screen(bee, seconds):
-    # a picture of the screen of this beequip, once everything on it shows
+def beequip_screen(bee, seconds, any_name):
+    # A picture of the screen of this beequip, once everything on it shows. With any_name it can also have another name than the
+    # text next to the hive said, because a letter can be misread.
     global last_beequip, name_on_screen
     start = clock()
-    checked = since = before = None
+    checked = since = before = was_old = None
     title = ""
     equal = 0
     while clock() - start < (seconds if since is None else 3.5):
@@ -1030,16 +1049,26 @@ def beequip_screen(bee, seconds):
             if not checked or alike(checked, name, 12) < 0.995:
                 checked = name
                 title = name_on_screen = beequip_name(name)
-            old = last_beequip and last_beequip[0] == title and alike(last_beequip[1], p, 8) > 0.999
-            if title and not old and (title == bee["beequip"] or bee["beequip"] == "?" or clock() - start > seconds * 0.7):
-                since = since or clock()
+            if title and (title == bee["beequip"] or bee["beequip"] == "?" or any_name and clock() - start > seconds * 0.7):
+                old = last_beequip and last_beequip[0] == title and alike(last_beequip[1], p, 8) > 0.999
+                if since is None or old != was_old:
+                    since, was_old = clock(), old
                 equal = equal + 1 if before and alike(before, p, 8) > 0.999 else 0
-                if equal >= 2 and clock() - since > 0.3:  # the small faces and the waxes can show up a moment later
+                # the small faces and the waxes can show up a moment later, and two beequips can be exactly the same
+                if equal >= 2 and clock() - since > (0.8 if old else 0.3):
                     last_beequip = [title, p]
                     return p
             before = p
         wait(0.01)
     return before if since else None
+
+def still_its_card():
+    # whether the open card is still the one of the last bee that it clicked
+    p = see_panel()
+    if not p or not last_panel:
+        return False
+    one, two = [part(q, panel_left + 70 * u, q.y, 388 * u, 57 * u) for q in [last_panel, p]]
+    return alike(one, two, 12) > 0.99
 
 def look_at_beequip(bee):
     # Clicks the icon on the Beequip tag of the open panel, takes a picture of the screen that opens, and closes that again.
@@ -1047,7 +1076,10 @@ def look_at_beequip(bee):
     global quick, last_beequip, not_closed_yet
     start = clock()
     place = screen = None
-    while not place and clock() - start < 1:  # the tag can come a moment after the panel
+    if card_before and card_before["beequip"]:
+        wait(max(0, clicked_at + 2 * answer + 0.15 - clock()))  # when the game is slow, the tag of the last bee is still there
+    waited = clock()
+    while not place and clock() - waited < 1:  # the tag can come a moment after the panel
         p = look(middle - 330 * s, panel_y, 185 * s, 420 * s)
         for x in [285, 280, 290]:
             tag = stripe(p, middle - x * s, label, 18, 60)
@@ -1062,14 +1094,16 @@ def look_at_beequip(bee):
             last_beequip = None
         if bee["beequip"] == "?" and "beequip" not in tags_beside_panel():
             break  # it was the tag of the last bee after all, and now a click would go to the hive behind it
+        if tries and not still_its_card():
+            break  # the last click went to another bee, so later it comes back for this one
         click(place[0], place[1], quick=quick and not tries)
-        screen = beequip_screen(bee, 0.9 + 0.3 * tries)
+        not_closed_yet = True
+        screen = beequip_screen(bee, max(0.9, answer + 0.6) + 0.3 * tries, tries > 0)
         if screen:
             break
     if screen:
         x = open_tab() if icon_fails < 2 else None  # one click on the white icon closes everything, and it doesn't wait for that
         click(x * s if x else 284 * s, icons_y if x else 192 * s, quick=quick)
-        not_closed_yet = True
     note(f"{bee['beequip']} of {bee['name']} took {clock() - start:.2f} s")
     return screen
 
@@ -1500,16 +1534,16 @@ def do_bee(column, row):
     global failed, strange
     start = clock()
     x, y = place_of(column, row)
-    while behind_panel(x, y) and panel_top() is not None and clock() - start < 0.5:
-        wait(0.005)  # the panel of the last bee is still closing
+    close_panel(True)  # the mouse stays at the red X until the card of the last bee is gone
+    wait(rest if clock() - shut_at < 0.6 else 0)
     plain = is_plain(column, row)
-    text = point_at(column, row, 0.5 if plain or seen_before(column, row) else 0.9)
+    text = point_at(column, row, 0.5 if plain or seen_before(column, row) else 1.1)
     there = text is not None
     if not text and not plain:
         there = combos[column][row] is not None or has_level(column, row)
         note(f"no text for {column + 1}-{row + 1}, a bee for sure: {there}, next to the hive: {next_to_the_hive()}")
         start_over(column, row)
-        text = point_at(column, row, 0.9 if there else 1.5)
+        text = point_at(column, row, 1.1 if there else 1.5)
         there = there or text is not None  # with only its panel it knows everything too
         if not there and len(without_text) < 5:
             without_text.append(inside_of(column, row))
@@ -1600,7 +1634,7 @@ for column, row in again:
         do_bee(column, row)
 look_up_combos()
 beequips = len([one for one in seen.values() if one[0]["beequip"]])
-note(f"looked at {len(seen)} bees and {beequips} beequips in {clock() - started:.1f} s, once more: {len(not_read)} and {len(again)}, missed clicks: {missed_clicks}, X too soon: {too_soon}")
+note(f"looked at {len(seen)} bees and {beequips} beequips in {clock() - started:.1f} s, once more: {len(not_read)} and {len(again)}, missed clicks: {missed_clicks}, X too soon: {too_soon}, mouse not noticed: {pushes}, rest: {rest:.1f}, answer: {answer:.2f}")
 note(f"the first panel: {moves}")
 note(f"the first texts, as [seconds, from the edge, too high, height of the name]: {flight}")
 note(f"where the texts were: {places}")

@@ -126,13 +126,13 @@ def test_the_text_about_a_hive_combo(side, outside):
 
 @pytest.mark.parametrize("scaling", [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3])
 def test_the_game_notices_the_mouse_but_you_do_not(scaling):
-    """While there is no text yet, the mouse moves a tiny bit: just more than one of the pixels that the game counts in."""
+    """When no text comes, the mouse moves a tiny bit: just more than one of the pixels that the game counts in."""
     places = []
-    question = "combos = [[None] * 10 for column in range(5)]\nadd(Text=point_at(1, 4, 0.4) is not None)\n"
+    question = "combos = [[None] * 10 for column in range(5)]\nadd(Text=point_at(1, 4, 0.9) is not None)\n"
     nothing = np.full((1080, 1920, 3), (20, 165, 240), np.uint8)
     assert ask_the_macro(nothing, question, scale=lambda: scaling, move_mouse=lambda x, y: places.append((x, y))) == {"Text": False}
     steps = {abs(after[0] - before[0]) for before, after in zip(places, places[1:])}
-    assert len(places) > 2 and len({x for x, _ in places}) == 2 and len({y for _, y in places}) == 1
+    assert len(places) == 3 and len({x for x, _ in places}) == 2 and len({y for _, y in places}) == 1
     assert min(steps) > scaling and max(steps) <= scaling + 1
 
 

@@ -1,7 +1,9 @@
 /* The scripts behind npm run deploy and npm run return. */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { withNewEntry } from '../scripts/release/activity-log.mjs';
 import { getAppVersion, nextVersion, parts } from '../scripts/release/app-version.mjs';
 import {
@@ -51,6 +53,15 @@ test('private and generated files never go to GitHub', () => {
   }
   for (const path of ['hivehub/window.py', 'macros/Read my hive.txt', 'build/icon.ico', '.github/workflows/publish.yml']) {
     assert.ok(!unsafeStagedPath(path), path);
+  }
+});
+
+test('the tests that open HiveHub only run on GitHub', () => {
+  const file = fileURLToPath(new URL('../scripts/release/python.mjs', import.meta.url));
+  for (const task of ['lint', 'test']) {
+    const { status, stdout } = spawnSync(process.execPath, [file, task], { env: { ...process.env, GITHUB_ACTIONS: '' }, encoding: 'utf8' });
+    assert.equal(status, 0);
+    assert.match(stdout, new RegExp(`GitHub does "${task}"`));
   }
 });
 
