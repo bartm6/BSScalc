@@ -1,0 +1,57 @@
+
+> bbscalc@0.0.0 check
+> npm run version:check && npm run lint && npm test
+
+
+> bbscalc@0.0.0 version:check
+> node scripts/release/app-version.mjs
+
+App version: v0.09 · 379e0037 (823 files in this folder)
+
+> bbscalc@0.0.0 lint
+> node scripts/release/python.mjs lint
+
+All checks passed!
+
+> bbscalc@0.0.0 test
+> node --test "tests/*.test.mjs" && node scripts/release/python.mjs test
+
+✔ the version counts up and never becomes 1 by itself (0.929609ms)
+✔ app-version.json has a version and a date (108.05041ms)
+✔ only the own repository counts (0.49168ms)
+✔ private and generated files never go to GitHub (0.408845ms)
+✔ nothing happens when nothing changed (0.200842ms)
+✔ return finds the right version (0.812693ms)
+✔ deploy sees in the activity log that GitHub could not make it (0.389667ms)
+✔ version.json tells what the program needs to update (0.15293ms)
+✔ the files that belong together agree (1.408839ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 167.593263
+............F........................................................... [ 42%]
+........................................................................ [ 84%]
+...........................                                              [100%]
+=================================== FAILURES ===================================
+________________________________ test_the_fonts ________________________________
+
+app = <PySide6.QtWidgets.QApplication(0x560b8b33f090) at 0x7f80fa488780>
+
+    def test_the_fonts(app):
+        """They all come with the program, so that it looks the same on every computer."""
+        for kind, family in theme.GAME.items():
+            assert QFontInfo(theme.game_font(kind, 20)).family() == family
+        letters = {letter for one in kinds_of_bees().values() for name, text in one.abilities for letter in name + text} - {"\n"}
+>       assert "\u263a" in letters and all(QFontMetrics(theme.game_font("text", 20)).inFont(letter) for letter in letters)
+E       assert ('☺' in {' ', '!', '"', '%', "'", '(', ...} and False)
+E        +  where False = all(<generator object test_the_fonts.<locals>.<genexpr> at 0x7f80fa441f30>)
+
+tests/test_bees.py:46: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_bees.py::test_the_fonts - assert ('☺' in {' ', '!', '"', '%', "'", '(', ...} and False)
+ +  where False = all(<generator object test_the_fonts.<locals>.<genexpr> at 0x7f80fa441f30>)
+1 failed, 170 passed in 80.43s (0:01:20)
