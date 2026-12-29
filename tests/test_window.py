@@ -284,7 +284,7 @@ def test_reset_and_delete(window, make_window):
     window._on_row({"Row": 1, "Column": 1, "Locked": "yes"})
     window._on_finished("done", "", "")
     collected = window.hive.contents
-    assert looks(window) == ["Reset", "Delete*"] and window.collected == collected
+    assert looks(window) == ["Reset", "Delete*"] and window.mine.hive == collected
     window.hive.change((1, 8), Level=20)
     window.hive.change((3, 3), Bee="Rage", Level=3)
     changed = window.hive.contents
@@ -308,7 +308,7 @@ def test_reset_and_delete(window, make_window):
 
     window.close()
     again = make_window()
-    assert again.collected == collected and set(again.hive.cells) == {(0, 0)} and looks(again) == ["Reset*", "Delete*"]
+    assert again.mine.hive == collected and set(again.hive.cells) == {(0, 0)} and looks(again) == ["Reset*", "Delete*"]
     press(again.reset)
     assert again.hive.contents == collected
 

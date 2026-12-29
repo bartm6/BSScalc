@@ -10,7 +10,7 @@ from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
-from . import icons, theme
+from . import icons, safe, theme
 from .draw import write
 from .roblox import Person
 from .widgets import LINE, Button, frame
@@ -96,7 +96,7 @@ class _Card(QWidget):
 
 class Account(QWidget):
     wanted = Signal()  # you want to log in
-    left = Signal()  # you logged out
+    left = Signal(object)  # you logged out, and this is who you were
 
     def __init__(self) -> None:
         super().__init__()
@@ -130,21 +130,24 @@ class Account(QWidget):
         self.card.show()
 
     def _leave(self) -> None:
+        person = self.person
         self.card.hide()
         self.put(None)
-        self.left.emit()
+        self.left.emit(person)
 
     # ---------------------------------------------------------- the next time that the program starts
 
     def saved(self) -> str:
         if not self.person:
             return "{}"
-        return json.dumps(self.person._asdict() | {"picture": base64.b64encode(self.person.picture).decode()}, ensure_ascii=False)
+        hidden = {"picture": base64.b64encode(self.person.picture).decode(), "key": safe.lock(self.person.key)}
+        return json.dumps(self.person._asdict() | hidden, ensure_ascii=False)
 
     def load(self, text: str | None) -> None:
         try:
             found = json.loads(text or "{}")
-            if found:
-                self.put(Person(*(str(found[name]) for name in ("number", "name", "username")), base64.b64decode(found["picture"])))
-        except (ValueError, LookupError, TypeError):
+            if found and "key" in found:  # versions before 0.15 didn't have one, so then you have to log in once more
+                names = (str(found[name]) for name in ("number", "name", "username"))
+                self.put(Person(*names, base64.b64decode(found["picture"]), safe.unlock(found["key"])))
+        except (ValueError, LookupError, TypeError, OSError):
             log.exception("Who was logged in couldn't be read")

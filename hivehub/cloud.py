@@ -1,0 +1,100 @@
+"""Your account of HiveHub. What Collect data finds is kept there too, so that you have it on every computer where you log in.
+
+The other side of this is in the folder worker/, and runs on Cloudflare.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import urllib.error
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable
+
+from .web import ask
+
+if TYPE_CHECKING:
+    from .mine import Mine
+    from .roblox import Person
+
+log = logging.getLogger(__name__)
+
+
+def _address() -> str:
+    """Where it is. `npm run deploy` writes that down."""
+    try:
+        return json.loads(Path(__file__).with_name("cloud.json").read_text(encoding="utf-8"))["address"]
+    except (OSError, ValueError, LookupError, TypeError):
+        return ""
+
+
+ADDRESS = os.environ.get("HIVEHUB_CLOUD") or _address()
+
+
+class NoAnswer(Exception):
+    """It can't be reached, or it says that something is wrong."""
+
+
+class KeyEnded(NoAnswer):
+    """You have to log in again."""
+
+
+def _say(way: str, path: str, key: str = "", letter: dict | None = None) -> dict:
+    more = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        with ask(ADDRESS + path, way=way, letter=letter, **more) as page:
+            answer = json.loads(page.read(1_000_000))
+    except urllib.error.HTTPError as problem:
+        said = problem.read(500).decode(errors="replace")
+        raise (KeyEnded if problem.code == 401 else NoAnswer)(f"{way} {path}: {problem.code} {said}") from None
+    except (OSError, ValueError) as problem:  # no internet, or npm run deploy hasn't put it there yet
+        raise NoAnswer(f"{way} {path}: {problem!r}") from None
+    if not isinstance(answer, dict):
+        raise NoAnswer(f"{way} {path}: that isn't an answer")
+    return answer
+
+
+def log_in(proof: str) -> str:
+    """Gives the key of your account. The proof is what Roblox says about you, with its signature under it."""
+    key = _say("POST", "/login", letter={"token": proof}).get("key")
+    if not isinstance(key, str) or not key:
+        raise NoAnswer("POST /login: there was no key in the answer")
+    return key
+
+
+def log_out(person: Person) -> None:
+    """The key doesn't work anymore after this. Without internet it ends by itself, after 90 days."""
+
+    def go() -> None:
+        try:
+            _say("POST", "/logout", person.key, {})
+        except NoAnswer as problem:
+            log.info("Your key couldn't be ended: %s", problem)
+
+    threading.Thread(target=go, name="log out", daemon=True).start()
+
+
+def sync(person: Person, mine: Mine, tell: Callable[..., None]) -> None:
+    """Brings what you collected just now to your account, or asks whether that has something newer from another computer.
+    Tells "synced" with the answer, "not_synced" when it didn't work, or "key_ended" when you have to log in again."""
+    when, letter = mine.when, mine.letter() if mine.is_new_for(person.number) else None
+    after = mine.saved if mine.is_of(person.number) else 0
+
+    def go() -> None:
+        try:
+            answer = _say("PUT", "/mine", person.key, letter) if letter else _say("GET", f"/mine?after={after}", person.key)
+            collected, things = int(answer["collected"]), answer.get("mine")
+            if things is not None and not isinstance(things, dict):
+                raise NoAnswer("that isn't something that you collected")
+        except KeyEnded as problem:
+            log.info("You have to log in again: %s", problem)
+            tell("key_ended", person=person)
+        except (NoAnswer, LookupError, TypeError, ValueError) as problem:
+            log.info("Your account couldn't be reached: %s", problem)
+            tell("not_synced")
+        else:
+            log.info("Your account %s", "has the same now" if things is None else "had something newer")
+            tell("synced", person=person, when=when, collected=collected, things=things)
+
+    threading.Thread(target=go, name="account", daemon=True).start()

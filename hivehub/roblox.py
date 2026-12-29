@@ -1,8 +1,9 @@
 """Logging in with Roblox. You do that on Roblox's own page in your browser, so this program never sees your password.
 
 After that Roblox sends the browser back to a page of this program (BACK) with a code. That only works together with something
-that was made up for this one time (PKCE), so nobody else can do anything with it. It's used once, to ask who you are. Your
-number, your names and your picture stay. Nothing that gives access to your account does.
+that was made up for this one time (PKCE), so nobody else can do anything with it. It's used once, to ask who you are and to get
+into your account of HiveHub. Your number, your names, your picture and the key of that account stay. Nothing that gives access
+to your account at Roblox does.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import time
 import urllib.parse
 from typing import Callable, NamedTuple
 
+from . import cloud
 from .web import ask
 
 log = logging.getLogger(__name__)
@@ -43,6 +45,7 @@ class Person(NamedTuple):
     name: str
     username: str
     picture: bytes = b""  # the head of your character as a png, or nothing
+    key: str = ""  # of your account of HiveHub, see cloud.py
 
 
 def _read(page) -> dict:
@@ -59,16 +62,17 @@ def _picture(address: str | None) -> bytes:
 def _who(code: str, secret: str) -> Person:
     """Who logged in. The code works only once, and only together with the secret."""
     with ask(f"{ROBLOX}/token", {"grant_type": "authorization_code", "client_id": CLIENT, "code": code, "code_verifier": secret}) as page:
-        key = _read(page)["access_token"]
-    with ask(f"{ROBLOX}/userinfo", Authorization=f"Bearer {key}") as page:
+        got = _read(page)
+    with ask(f"{ROBLOX}/userinfo", Authorization=f"Bearer {got['access_token']}") as page:
         found = _read(page)
     number, username = str(found["sub"]), str(found["preferred_username"])
+    key = cloud.log_in(got["id_token"])
     try:
         picture = picture_of(number) or _picture(found.get("picture"))
     except Exception:  # you can do without
         log.exception("Your picture couldn't be read")
         picture = b""
-    return Person(number, str(found.get("name") or username), username, picture)
+    return Person(number, str(found.get("name") or username), username, picture, key)
 
 
 def picture_of(number: str) -> bytes:
@@ -180,8 +184,9 @@ class Login:
         try:
             person = _who(said["code"], self._secret)
         except Exception as problem:
-            log.exception("Roblox didn't say who logged in. %s", _why(problem))
-            self._tell("not_logged_in", login=self, why="Roblox didn't answer right. Try again later.")
+            who = "HiveHub's server" if isinstance(problem, cloud.NoAnswer) else "Roblox"
+            log.exception("%s didn't say who logged in. %s", who, _why(problem))
+            self._tell("not_logged_in", login=self, why=f"{who} didn't answer right. Try again later.")
             return "That didn't work. Go back to HiveHub and try it again."
         log.info("You're logged in")
         self._tell("logged_in", login=self, person=person)

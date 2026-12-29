@@ -1,12 +1,14 @@
 """The button to log in and the head of your character, at the top right of the window."""
+import base64
 import json
+import sys
 
 import pytest
 from PySide6.QtCore import QBuffer, QByteArray, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 
-from hivehub import files, roblox, theme
+from hivehub import files, roblox, safe, theme
 from hivehub import window as window_file
 
 
@@ -20,7 +22,7 @@ def head(colour: str) -> bytes:
 
 
 PAGE = "https://apis.roblox.com/oauth/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Flogin&scope=openid%20profile"
-ME = roblox.Person("4815", "Zoë the Beekeeper", "zoe_bees", head("#C81E1E"))
+ME = roblox.Person("4815", "Zoë the Beekeeper", "zoe_bees", head("#C81E1E"), "the key of my account")
 
 
 @pytest.fixture
@@ -87,11 +89,34 @@ def test_logging_in_and_out(window, browser, app):
     assert saved() == {}
 
 
-def test_nothing_that_opens_your_account_is_saved(window, browser, app):
+def test_what_is_saved_about_you(window, browser, app):
     click(window.account.button)
     window._login.tell("logged_in", login=window._login, person=ME)
     app.processEvents()
-    assert set(saved()) == {"number", "name", "username", "picture"}
+    assert set(saved()) == {"number", "name", "username", "picture", "key"}
+    assert ME.key not in files.saved("user") and safe.unlock(saved()["key"]) == ME.key
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows does this")
+def test_only_you_can_read_the_key():
+    locked = safe.lock(ME.key)
+    assert ME.key.encode() not in base64.b64decode(locked) and safe.unlock(locked) == ME.key
+    changed = base64.b64encode(bytes([*base64.b64decode(locked)[:-1], 0]) + b"x").decode()
+    for wrong in ("", "aGVsbG8=", "?", changed):
+        with pytest.raises((OSError, ValueError)):
+            safe.unlock(wrong)
+
+
+def test_from_before_there_was_a_key(make_window, app):
+    """Then you have to log in once more."""
+    without = {name: value for name, value in json.loads(account_text()).items() if name != "key"}
+    files.save("user", json.dumps(without))
+    window = make_window()
+    assert window.account.person is None and window.account.button.isVisible()
+
+
+def account_text() -> str:
+    return json.dumps({"number": "4815", "name": "Zoë", "username": "zoe_bees", "picture": "", "key": safe.lock(ME.key)})
 
 
 def test_you_are_still_there_the_next_time(make_window, app):
@@ -102,7 +127,7 @@ def test_you_are_still_there_the_next_time(make_window, app):
     assert second.account.person == ME and second.account.head.isVisible() and not second.account.button.isVisible()
 
 
-@pytest.mark.parametrize("text", ["", "{", "[]", "[1]", '{"number": "1"}', '{"number": "1", "name": "a", "username": "b", "picture": 5}'])
+@pytest.mark.parametrize("text", ["", "{", "[]", "[1]", '{"number": "1"}', '{"number": "1", "name": "a", "username": "b", "picture": 5, "key": ""}', '{"number": "1", "name": "a", "username": "b", "picture": "", "key": "?"}'])
 def test_a_broken_file(make_window, text):
     files.save("user", text)
     assert make_window().account.person is None
@@ -184,7 +209,8 @@ def test_a_new_look(window, app):
     window.account.put(ME)
     window._tell("picture", person=ME._replace(picture=head("#1E1EC8")))
     app.processEvents()
-    assert window.account.head.grab().toImage().pixelColor(22, 20).name() == "#1e1ec8" and window.account.saved() == files.saved("user")
+    assert window.account.head.grab().toImage().pixelColor(22, 20).name() == "#1e1ec8" and window.account.person.key == ME.key
+    assert saved()["picture"] == base64.b64encode(head("#1E1EC8")).decode()
     window.account.put(None)
     window._tell("picture", person=ME)  # you logged out in the meantime
     app.processEvents()

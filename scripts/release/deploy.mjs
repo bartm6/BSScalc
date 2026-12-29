@@ -1,11 +1,12 @@
 /*
- * npm run deploy: one command that saves a new version on GitHub. GitHub then
- * makes HiveHub.exe, tries it and publishes it, and every HiveHub finds that
- * update by itself.
+ * npm run deploy: one command that puts the part for Cloudflare there and
+ * saves a new version on GitHub. GitHub then makes HiveHub.exe, tries it and
+ * publishes it, and every HiveHub finds that update by itself.
  */
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import * as activity from './activity-log.mjs';
@@ -16,14 +17,17 @@ const VERSION_FILE = join(ROOT, VERSION_NAME);
 const ADDRESS = 'https://github.com/bartm6/HiveHub';
 const OLD_ADDRESS = 'https://github.com/bartm6/BSScalc'; // GitHub sends everything from here on to the new one
 const OLD_FILES = ['bbscalc', 'build/BBScalc.spec']; // these have another name since 0.10
+const WRANGLER = 'wrangler@4.150.0'; // the program of Cloudflare itself. npm gets it the first time
+const CLOUD_FILE = join(ROOT, 'hivehub/cloud.json'); // where the app finds that part
 const MAX_NORMAL_GIT_FILE = 95 * 1024 * 1024;
 const PATIENCE = 40 * 60; // the most seconds to wait for GitHub
 const PAUSE = Number(process.env.HIVEHUB_PAUSE ?? 10); // seconds between two looks
 
-function invoke(program, args, { capture = false, allowFailure = false } = {}) {
+function invoke(program, args, { capture = false, allowFailure = false, env = {} } = {}) {
   const isWindowsNpm = process.platform === 'win32' && program === 'npm';
   const result = spawnSync(isWindowsNpm ? 'npm.cmd' : program, args, {
     cwd: ROOT,
+    env: { ...process.env, ...env },
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     encoding: 'utf8',
     shell: isWindowsNpm,
@@ -50,6 +54,11 @@ function gitMaybe(...args) {
 }
 function npm(...args) {
   return invoke('npm', args);
+}
+function wrangler(args, env = {}) {
+  invoke('npm', ['exec', '--yes', `--package=${WRANGLER}`, '--', 'wrangler', ...args], {
+    env: { WRANGLER_SEND_METRICS: 'false', WRANGLER_SEND_ERROR_REPORTS: 'false', ...env },
+  });
 }
 
 export function normalizedGithubRemote(url) {
@@ -89,6 +98,7 @@ export function unsafeStagedPath(path) {
     /\.(?:pem|p12|pfx|key|zip|har|exe|log)$/.test(name) ||
     name.startsWith('node_modules/') ||
     name.startsWith('dist/') ||
+    name.startsWith('.wrangler/') ||
     name.startsWith('.venv/')
   );
 }
@@ -101,6 +111,36 @@ export function resultInLog(text, commit) {
     if (/· (?:FAILED|cancelled)\s*$/.test(title)) return { result: 'failed', entry: entry.trim() };
   }
   return null;
+}
+
+/** Where Cloudflare put it, from what wrangler wrote down about its deploy. */
+export function addressIn(text) {
+  for (const line of text.split('\n').filter(Boolean)) {
+    const { type, targets } = JSON.parse(line);
+    const found = type === 'deploy' && targets?.find((one) => /^https:\/\/[\w.-]+\.workers\.dev$/.test(one));
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Tables and columns reach the databases before the code that needs them, and
+ * all of that before anybody can have the new version of the app. Older ones
+ * keep using it too. Cloudflare takes every migration only once.
+ */
+async function updateCloudflare() {
+  wrangler(['d1', 'migrations', 'apply', 'hivehub-userdata', '--remote']);
+  const said = join(tmpdir(), `hivehub-${process.pid}.json`);
+  try {
+    wrangler(['deploy'], { WRANGLER_OUTPUT_FILE_PATH: said });
+    const address = addressIn(await readFile(said, 'utf8'));
+    if (!address) throw new Error("Cloudflare didn't say where it put HiveHub.");
+    const text = `${JSON.stringify({ address }, null, 2)}\n`;
+    if (!existsSync(CLOUD_FILE) || (await readFile(CLOUD_FILE, 'utf8')) !== text) await writeFile(CLOUD_FILE, text);
+    activity.note(`Put the part for Cloudflare at ${address}`);
+  } finally {
+    await rm(said, { force: true });
+  }
 }
 
 async function validateStaged() {
@@ -253,7 +293,7 @@ async function main() {
   const pending = isDeployCommit && !tagExists(currentTag);
   const firstEver = !gitText('tag', '--list', 'v*');
 
-  console.log('\n[1/5] Check the code');
+  console.log('\n[1/6] Check the code');
   npm('run', 'check');
 
   // Do not create empty versions or publish the same thing twice.
@@ -273,21 +313,28 @@ async function main() {
     return;
   }
 
+  console.log('\n[2/6] Update the part on Cloudflare: your databases, and the code that uses them');
+  try {
+    await updateCloudflare();
+  } catch (error) {
+    throw new Error(`${error.message}\nNothing is on GitHub yet. Run npm run deploy again when Cloudflare works.`);
+  }
+
   const originalVersionFile = await readFile(VERSION_FILE, 'utf8');
   if (pending) {
     // The last version didn't get published. It keeps its number, also with your changes.
-    console.log(`\n[2/5] ${currentTag} isn't published yet, so this tries it again with the same number`);
+    console.log(`\n[3/6] ${currentTag} isn't published yet, so this tries it again with the same number`);
     npm('run', 'version:next', '--', 'same');
   } else if (firstEver) {
-    console.log(`\n[2/5] The first version on GitHub: ${currentTag}`);
+    console.log(`\n[3/6] The first version on GitHub: ${currentTag}`);
     npm('run', 'version:next', '--', 'same');
   } else {
-    console.log('\n[2/5] Count the version up');
+    console.log('\n[3/6] Count the version up');
     npm('run', 'version:next');
   }
   const tag = `v${await readVersion()}`;
 
-  console.log('\n[3/5] Save this version on GitHub');
+  console.log('\n[4/6] Save this version on GitHub');
   try {
     if (tagExists(tag)) throw new Error(`Tag ${tag} already exists; not committing.`);
     git('add', '-A'); // .gitignore leaves out what doesn't belong there.
@@ -303,7 +350,7 @@ async function main() {
   git('push', '--quiet', '--set-upstream', 'origin', 'main');
   activity.note(`Pushed ${tag} to GitHub main (${commit.slice(0, 7)})`);
 
-  console.log('\n[4/5] GitHub checks the code, makes HiveHub.exe and tries it (this takes some minutes)');
+  console.log('\n[5/6] GitHub checks the code, makes HiveHub.exe and tries it (this takes some minutes)');
   console.log(`  You can follow it here: ${ADDRESS}/actions`);
   console.log('  You can also close this window. GitHub finishes it anyway.');
   const { result, entry, said } = await waitForGithub(tag, commit);
@@ -318,7 +365,7 @@ async function main() {
   }
   git('fetch', '--quiet', '--force', '--tags', 'origin');
   activity.note(`GitHub published ${tag}`);
-  console.log(`\n[5/5] Published: ${ADDRESS}/releases/tag/${tag}`);
+  console.log(`\n[6/6] Published: ${ADDRESS}/releases/tag/${tag}`);
   console.log(`Done. Every HiveHub finds ${tag} by itself within half an hour, or when it starts.`);
 }
 

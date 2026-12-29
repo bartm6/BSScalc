@@ -12,7 +12,7 @@ import urllib.request
 
 import pytest
 
-from hivehub import roblox
+from hivehub import cloud, roblox
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 OLD = b"how it looked before"
@@ -38,7 +38,7 @@ class Roblox:
             if not right or known != self.sent["code_challenge"] or not 43 <= len(form["code_verifier"]) <= 128 or "client_secret" in form:
                 return 400, "application/json", b'{"error": "invalid_grant"}'
             self.codes.clear()  # it works only once
-            return 200, "application/json", b'{"access_token": "a-key", "refresh_token": "another", "expires_in": 899}'
+            return 200, "application/json", b'{"access_token": "a-key", "refresh_token": "another", "expires_in": 899, "id_token": "who.I.am"}'
         if path == "/v1/userinfo":
             if headers["Authorization"] != "Bearer a-key":
                 return 401, "application/json", b"{}"
@@ -86,6 +86,8 @@ def there(monkeypatch):
     here.address = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setattr(roblox, "ROBLOX", f"{here.address}/v1")
     monkeypatch.setattr(roblox, "PICTURES", f"{here.address}/headshot")
+    here.proofs = []
+    monkeypatch.setattr(roblox.cloud, "log_in", lambda proof: here.proofs.append(proof) or "the key of my account")
     yield here
     server.shutdown()
     server.server_close()
@@ -128,7 +130,8 @@ def place_is_free() -> bool:
 def test_logging_in(there, told, login):
     page = browse(there.page(login.open()))
     assert "You're logged in" in page and "one-time" not in page
-    assert told == [("logged_in", {"login": login, "person": roblox.Person("4815", "Zoë the Beekeeper", "zoe_bees", PNG)})]
+    assert told == [("logged_in", {"login": login, "person": roblox.Person("4815", "Zoë the Beekeeper", "zoe_bees", PNG, "the key of my account")})]
+    assert there.proofs == ["who.I.am"]
     until(place_is_free)  # nobody can come in after that
 
 
@@ -170,6 +173,15 @@ def test_roblox_has_a_problem(there, told, login, part):
     assert "didn't work" in browse(there.page(login.open()))
     (name, details), = told
     assert name == "not_logged_in" and "Try again later" in details["why"]
+
+
+def test_your_account_cannot_be_reached(there, told, login, monkeypatch):
+    def fails(proof):
+        raise cloud.NoAnswer("no internet")
+
+    monkeypatch.setattr(cloud, "log_in", fails)
+    assert "didn't work" in browse(there.page(login.open()))
+    assert told == [("not_logged_in", {"login": login, "why": "HiveHub's server didn't answer right. Try again later."})]
 
 
 def test_you_can_do_without_a_picture(there, told, login):

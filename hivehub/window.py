@@ -9,7 +9,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
-from . import NAME, files, roblox, theme, update
+from . import NAME, cloud, files, roblox, theme, update
 from .account import Account
 from .beequips import Beequips
 from .combos import Combos
@@ -19,10 +19,11 @@ from .hive import NOTHING, SHAPE, Contents, Hive
 from .honey import Diary, Watch
 from .honey_tab import HoneyTab
 from .macro import Macro
+from .mine import Mine
 from .overlay import Overlay
 from .runner import Runner
 from .side import Side
-from .stickers import Album, Stickers
+from .stickers import Stickers
 from .tools import Tools
 from .user import YourBeequips, YourStickers
 from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Section, Tabs, wide_of
@@ -135,7 +136,7 @@ class Window(QWidget):
         self._playing = False
         self._free = False  # whether you can already use the mouse again
         self._new = False  # whether the next bee is the first one of a new hive
-        self.collected = NOTHING  # the hive of the last time that you collected your data, without what you changed after that
+        self.mine = Mine()  # what you collected the last time, without what you changed in the hive after that
         self._before: tuple[Button, Contents] | None = None  # the button of the hive that you clicked just now, and what was in it
         version, made = files.version()
         self.updates = update.Updates(version, tell)
@@ -144,20 +145,18 @@ class Window(QWidget):
 
         self.notice = Notice()
         self.go = Button("Collect data", "green", "play", clicked=self._go)
-        self.reset = Button(*self.RESET, clicked=lambda: self._replace(self.reset, self.collected))
+        self.reset = Button(*self.RESET, clicked=lambda: self._replace(self.reset, self.mine.hive))
         self.delete = Button(*self.DELETE, clicked=lambda: self._replace(self.delete, NOTHING))
         for one in (self.reset, self.delete):
             one.setMinimumWidth(one.sizeHint().width())  # they stay in their places when one of them is Undo
         self.account = Account()
         self.account.wanted.connect(self._log_in)
-        self.account.left.connect(self._save_account)
+        self.account.left.connect(self._on_left)
 
         self.hive = Hive()
         self.side = Side(self.hive)
-        self.album = Album()
-        self.album.load(files.saved("stickers"))
         one, two, three = theme.IN_COLLECTABLES
-        self.combos, self.stickers, self.beequips = Combos(one), Stickers(self.album, two), Beequips(three)
+        self.combos, self.stickers, self.beequips = Combos(one), Stickers(self.mine.album, two), Beequips(three)
         one, two = theme.IN_CHARACTER
         equipment, self.honey = Empty("Your equipment comes here.", one, theme.MOSS), HoneyTab(self._diary.readings, two)
         self.overlay = Overlay(game)
@@ -172,7 +171,7 @@ class Window(QWidget):
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
         one, two = theme.IN_USER
-        self.your_beequips, self.your_stickers = YourBeequips(one), YourStickers(self.album, two)
+        self.your_beequips, self.your_stickers = YourBeequips(one), YourStickers(self.mine.album, two)
         self.user = Section(
             ("Beequips", self.your_beequips, self.your_beequips.search),
             ("Stickers", self.your_stickers, self.your_stickers.search),
@@ -192,6 +191,8 @@ class Window(QWidget):
         self._saver.timeout.connect(self._save_hive)
         self._ahead = QTimer(self, interval=300, singleShot=True)
         self._ahead.timeout.connect(self._prepare)
+        self._later = QTimer(self, interval=5 * 60_000, singleShot=True)  # for when your account can't be reached now
+        self._later.timeout.connect(self._sync)
         self.hive.changed.connect(self._on_hive)
         self.tabs.changed.connect(self._show_tab)
 
@@ -223,6 +224,7 @@ class Window(QWidget):
         self.account.load(files.saved("user"))
         if self.account.person:
             roblox.look_again(self.account.person, tell)
+            self._sync()
         self._show_tab(HIVE)
         self._runner.warm_up()
         self._watch.start()
@@ -272,7 +274,7 @@ class Window(QWidget):
     def _show_buttons(self) -> None:
         """In the corner of the hive are Reset and Delete. The one that you clicked is Undo, until you change something."""
         for one, look, words, works in (
-            (self.reset, self.RESET, "Back to the hive that you collected", self.collected.cells and self.collected != self.hive.contents),
+            (self.reset, self.RESET, "Back to the hive that you collected", self.mine.hive.cells and self.mine.hive != self.hive.contents),
             (self.delete, self.DELETE, "Take all bees out of the hive", self.hive.cells),
         ):  # fmt: skip
             undo = self._before is not None and self._before[0] is one
@@ -366,10 +368,8 @@ class Window(QWidget):
                 self.side.open(None)
                 self.hive.fill({})
             self.hive.put(values)
-        elif self.album.put(values):
-            self.stickers.renew()
-            self.your_stickers.renew()
-            self._save("stickers", self.album.saved())
+        elif self.mine.album.put(values):
+            self._on_mine()
         elif isinstance(values.get("Honey"), int) and self._diary.add(values["Honey"]):
             self._on_honey()
 
@@ -386,7 +386,9 @@ class Window(QWidget):
         self._set_playing(False)
         self._ahead.start()
         if how == "done":  # when it stops halfway, the last one is still there with Reset
-            self._collect()
+            self.mine.hive = self.hive.contents
+            self._on_mine()
+        self._sync()
         self.notice.hide()
         if how != "stopped":
             self.notice.say(title.rstrip("."), detail, colour=theme.BLUE if how == "done" else theme.RED)
@@ -415,13 +417,6 @@ class Window(QWidget):
         self._before = None if undo else (button, now)
         self._show_buttons()
 
-    def _collect(self) -> None:
-        """What is in the hive now is really yours."""
-        self.collected = self.hive.contents
-        self.your_beequips.put(self.collected.cells)
-        self._save("collected", self.collected.text())
-        self._show_buttons()
-
     def _save_hive(self) -> None:
         """The hive is still there the next time."""
         self._save("hive", self.hive.contents.text())
@@ -433,13 +428,50 @@ class Window(QWidget):
             log.exception("The %s couldn't be saved", name)
 
     def _load_hive(self) -> None:
-        hive, collected = Contents.read(files.saved("hive")), files.saved("collected")
-        if collected is None and any("Bond" in bee for bee in hive.cells.values()):  # versions before 0.13 had only one of them
-            self.collected = hive
-        else:
-            self.collected = Contents.read(collected)
-        self.your_beequips.put(self.collected.cells)
-        self.hive.show_all(hive)
+        self.mine.load()
+        self._show_mine()
+        if files.saved("mine") is None:  # it comes from an older version
+            self._save("mine", self.mine.text())
+        self.hive.show_all(Contents.read(files.saved("hive")))
+
+    # ---------------------------------------------------------- what is really yours
+
+    def _on_mine(self) -> None:
+        """Collect data found something of it."""
+        self.mine.found(self.account.person.number if self.account.person else "")
+        self._save("mine", self.mine.text())
+        self._show_mine()
+
+    def _show_mine(self) -> None:
+        self.your_beequips.put(self.mine.hive.cells)
+        self.stickers.renew()
+        self.your_stickers.renew()
+        self._show_buttons()
+
+    def _sync(self) -> None:
+        """What is on this computer and what is in your account become the same: the newest of those two."""
+        if self.account.person and not self._playing:
+            self._later.stop()
+            cloud.sync(self.account.person, self.mine, self._tell)
+
+    def _on_synced(self, person: roblox.Person, when: float, collected: int, things: dict | None) -> None:
+        if not self._is_you(person) or self._playing or when != self.mine.when:
+            return  # by now something else is going on, and that asks it again
+        same = self.hive.contents == self.mine.hive  # so you didn't change anything in it
+        if self.mine.take(person.number, collected, things):
+            if same:
+                self.side.open(None)
+                self.hive.show_all(self.mine.hive)
+            self._show_mine()
+        self._save("mine", self.mine.text())
+
+    def _on_not_synced(self) -> None:
+        self._later.start()
+
+    def _on_key_ended(self, person: roblox.Person) -> None:
+        if self._is_you(person):
+            self.account.put(None)
+            self._save_account()
 
     # ---------------------------------------------------------- who you are
 
@@ -463,6 +495,7 @@ class Window(QWidget):
         self._login = None
         self.account.put(person)
         self._save_account()
+        self._sync()
         if not self._playing:
             self.notice.say(f"Hi {person.name}!", colour=theme.BLUE)
             self._come_forward()
@@ -475,9 +508,17 @@ class Window(QWidget):
             self.notice.say("You're not logged in", why)
 
     def _on_picture(self, person: roblox.Person) -> None:
-        if self.account.person and self.account.person.number == person.number:
+        if self._is_you(person):
             self.account.put(person)
             self._save_account()
+
+    def _is_you(self, person: roblox.Person) -> bool:
+        """Whether that is who is logged in now, since the same time."""
+        return self.account.person is not None and self.account.person.key == person.key
+
+    def _on_left(self, person: roblox.Person) -> None:
+        self._save_account()
+        cloud.log_out(person)
 
     def _save_account(self) -> None:
         self._save("user", self.account.saved())

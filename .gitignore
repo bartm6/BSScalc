@@ -9,6 +9,10 @@ __pycache__/
 
 node_modules
 
+# What the program of Cloudflare keeps on your computer
+.wrangler/
+.dev.vars*
+
 # Logs
 logs
 *.log
@@ -32,6 +36,7 @@ desktop.ini
 
 # Your own hive, honey and settings are in %LOCALAPPDATA%\HiveHub, never in here.
 hive.json
+mine.json
 user.json
 honey.txt
 settings.json

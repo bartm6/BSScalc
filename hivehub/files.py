@@ -64,6 +64,14 @@ def saved(name: str) -> str | None:
         return None
 
 
+def saved_at(name: str) -> float:
+    """When that was, in seconds since 1970, or 0."""
+    try:
+        return (FOLDER / f"{name}.json").stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def save(name: str, text: str) -> None:
     FOLDER.mkdir(parents=True, exist_ok=True)
     file, new = FOLDER / f"{name}.json", FOLDER / f"{name}.new"  # so that there is always a complete one

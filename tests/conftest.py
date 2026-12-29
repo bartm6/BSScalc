@@ -8,6 +8,7 @@ from pathlib import Path
 if sys.platform != "win32":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="hivehub-")
+os.environ["HIVEHUB_CLOUD"] = "http://127.0.0.1:1"  # nothing is there. The tests of the account have their own, see test_cloud.py
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np
@@ -24,6 +25,9 @@ def app():
     app = QApplication.instance() or QApplication([])
     theme.dress(app)
     return app
+
+
+OLD_FILES = "collected.json", "stickers.json"  # what you collected was in these until version 0.14
 
 
 class Game:
@@ -67,13 +71,15 @@ class Camera:
 
 @pytest.fixture
 def make_window(app, monkeypatch):
-    """Opens the window, without really playing a macro, reading your honey or asking Roblox something."""
+    """Opens the window, without really playing a macro, reading your honey, or asking Roblox or your account something."""
     for name in ("start", "warm_up"):
         monkeypatch.setattr(window_file.Runner, name, lambda self, *_: None)
     monkeypatch.setattr(window_file.Watch, "start", lambda self: None)
     monkeypatch.setattr(window_file, "colour_title", lambda *_: None)
     monkeypatch.setattr(window_file.roblox, "look_again", lambda *_: None)
-    for name in ("hive.json", "collected.json", "honey.txt", "stickers.json", "user.json"):
+    for name in ("sync", "log_out"):
+        monkeypatch.setattr(window_file.cloud, name, lambda *_: None)
+    for name in ("hive.json", "mine.json", "honey.txt", "user.json", *OLD_FILES):
         (files.FOLDER / name).unlink(missing_ok=True)
     opened = []
 

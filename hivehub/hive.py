@@ -53,17 +53,27 @@ class Contents(NamedTuple):
     cells: dict[tuple[int, int], dict]  # the bees
     locked: set[tuple[int, int]]  # the slots that you don't have in the game yet
 
-    def text(self) -> str:
-        """To save it."""
+    def bees(self) -> list[dict]:
+        """All of it in one list, to save it."""
         bees = [bee | {"Column": c + 1, "Row": r + 1} for (c, r), bee in self.cells.items()]
-        bees += [{"Column": c + 1, "Row": r + 1, "Locked": "yes"} for c, r in sorted(self.locked)]
-        return json.dumps(bees, ensure_ascii=False)
+        return bees + [{"Column": c + 1, "Row": r + 1, "Locked": "yes"} for c, r in sorted(self.locked)]
+
+    def text(self) -> str:
+        return json.dumps(self.bees(), ensure_ascii=False)
 
     @classmethod
     def read(cls, text: str | None) -> Contents:
+        try:
+            return cls.of(json.loads(text or "[]"))
+        except ValueError:
+            log.exception("A saved hive couldn't be read")
+            return NOTHING
+
+    @classmethod
+    def of(cls, bees: list[dict]) -> Contents:
         cells, locked = {}, set()
         try:
-            for bee in json.loads(text or "[]"):
+            for bee in bees:
                 if Hive.takes(bee) and bee.get("Locked"):
                     locked.add((bee["Column"] - 1, bee["Row"] - 1))
                 elif Hive.takes(bee):

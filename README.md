@@ -5,7 +5,7 @@ bond, beequip and hive combo. A click on a bee shows its card, with its hive bon
 change it: click a slot, or the tab Edit on the card of a bee. **Reset** goes back to the hive that was collected, and
 **Delete** empties it. Collectables has all hive combos, stickers and beequips of the game, with a check on the
 stickers in your Sticker Stack. User has your own beequips and your Sticker Book. Character > Honey shows your total
-honey over time. With **Log in** it knows who you are on Roblox.
+honey over time. With **Log in** it knows who you are on Roblox, and then what you collected is also on your other computers.
 
 [Download the newest version](https://github.com/bartm6/HiveHub/releases/latest/download/HiveHub.zip),
 open the zip and start HiveHub.exe. After that it finds new versions by itself.
@@ -26,9 +26,9 @@ Use these in a terminal in this folder. They need Git and Node.js, and nothing e
 
 **The first time** you only need `npm run deploy`. It connects the folder to this repository by itself.
 
-**What deploy does:** it counts the version up (0.01, 0.02 ... 0.99, 0.100), saves the files on GitHub, and
-then GitHub checks the code, makes HiveHub.exe and tries it. Only when all of that works, the version is
-published and gets its tag. When it doesn't, nobody gets it. Fix it and run `npm run deploy` again.
+**What deploy does:** first it updates the part on [Cloudflare](#cloudflare). Then it counts the version up (0.01, 0.02 ...
+0.99, 0.100), saves the files on GitHub, and GitHub checks the code, makes HiveHub.exe and tries it. Only when all of that
+works, the version is published and gets its tag. When it doesn't, nobody gets it. Fix it and run `npm run deploy` again.
 
 **Going back:** `npm run return 0.05` only changes this folder, so you can try it first. `npm run deploy`
 then publishes it as a new version. Changes that you didn't save are put aside with `git stash`.
@@ -50,7 +50,11 @@ too. It's the same program. It takes your hive, stickers and honey along, and be
 ## Logging in
 
 You log in on Roblox's own page in your browser, so HiveHub never sees your password. After that Roblox tells it your
-number, your name, your username and how your character looks. It keeps that until you log out, and nothing else.
+number, your name, your username and how your character looks.
+
+With that you also have an account of HiveHub. What Collect data finds is kept there: your hive, your Sticker Book and your
+Sticker Stack. On another computer you only have to log in to have it there too. The newest always counts, so it doesn't
+matter on which computer you collected it. Without internet, or when you don't log in, everything stays on your own computer.
 
 Roblox knows HiveHub as [one of your apps](https://create.roblox.com/dashboard/credentials?activeTab=OAuthTab). The settings
 there have to be the same as in hivehub/roblox.py:
@@ -64,6 +68,26 @@ there have to be the same as in hivehub/roblox.py:
 The secret of that app isn't needed. Never put it in this repository.
 
 
+## Cloudflare
+
+The accounts are in two databases on Cloudflare (D1), and the code in worker/ is the only thing that can get to them. The app
+asks that code, and shows it the key that it got when you logged in. The settings are in wrangler.jsonc.
+
+| Database | What is in it |
+| --- | --- |
+| hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
+| hivehub-market | Nothing yet. What people offer in the Market comes here |
+
+`npm run deploy` does all of this by itself, with your own login at Cloudflare. When your computer doesn't have that yet, a
+page opens in your browser. It writes the address of the code in hivehub/cloud.json, so that the app knows where it is.
+
+New tables or columns come in a new file in migrations/, such as `migrations/userdata/0002_name.sql`. Never change a file that
+was deployed already, because Cloudflare takes every file only once. The code always has to work with older versions of the app
+too, because not everybody updates at the same moment.
+
+To see what is in there, open the database in the dashboard of Cloudflare. Mistakes are at Workers & Pages > hivehub > Logs.
+
+
 ## What is where
 
 | File | What it is |
@@ -73,6 +97,10 @@ The secret of that app isn't needed. Never put it in this repository.
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
 | hivehub/account.py | Log in, and the head of your character, at the top right |
 | hivehub/roblox.py | Asks Roblox who you are |
+| hivehub/mine.py | What is really yours: the hive and the stickers that Collect data found the last time |
+| hivehub/cloud.py | Your account: brings that to Cloudflare, and gets it from there |
+| hivehub/cloud.json | Where that is. `npm run deploy` makes this file |
+| hivehub/safe.py | Locks the key of your account, so that only you can use it |
 | hivehub/hive.py | Draws the hive and its combos |
 | hivehub/side.py | What is next to the hive: a card, or a list to choose from |
 | hivehub/cards.py | The card of a bee, with its bond and abilities, and of the beequip that it wears |
@@ -103,14 +131,17 @@ The secret of that app isn't needed. Never put it in this repository.
 | hivehub/book.py | Recognises the stickers in the Sticker Book and in the Index |
 | hivehub/game.py | The Roblox window, keys and mouse |
 | hivehub/update.py | Finds and installs a newer version |
-| hivehub/web.py | Asks something on the internet. Only update.py and roblox.py do that |
+| hivehub/web.py | Asks something on the internet. Only update.py, roblox.py and cloud.py do that |
+| worker/ | The code that runs on Cloudflare: who you are, and what is in your account |
+| migrations/ | The tables of the databases |
+| wrangler.jsonc | The settings for Cloudflare |
 | macros/ | The macro |
 | build/ | Makes HiveHub.exe |
 | scripts/release/ | The commands deploy and return, and the activity log |
 | tests/ | What gets checked before a version is published |
 
-What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, also as it was collected, your stickers, your honey, who
-you are and log.txt. None of that is in this repository. Pictures of the game are only in the memory, and gone as soon
+What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, what you collected, your honey, who you are and log.txt. None of
+that is in this repository. Pictures of the game are only in the memory, and gone as soon
 as they were read.
 
 

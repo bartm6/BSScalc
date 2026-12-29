@@ -9,7 +9,7 @@ import numpy as np
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QColor, QFontInfo, QImage, QPainter
 
-from . import files, theme
+from . import cloud, files, theme
 from .draw import picture, write
 from .macro import Macro
 from .tools import Tools
@@ -34,6 +34,7 @@ def _try_everything(window) -> None:
 
     version, _ = files.version()
     assert version != "0.00", "the number of this version is missing"
+    assert cloud.ADDRESS.startswith("https://"), "the address of your account is missing, see hivehub/cloud.json"
     Macro(files.built_in(), Tools.names())
     reader = Reader()
     for text in ("Spicy Bee (Lvl 15)", "+22% Gather Amount"):

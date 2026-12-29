@@ -1,6 +1,7 @@
-"""Asks something on the internet. Only the search for a newer version and the login with Roblox do that."""
+"""Asks something on the internet. Only the search for a newer version, the login with Roblox and your account do that."""
 from __future__ import annotations
 
+import json
 import ssl
 import urllib.parse
 import urllib.request
@@ -8,8 +9,8 @@ import urllib.request
 from . import NAME
 
 
-def ask(address: str, form: dict[str, str] | None = None, seconds: float = 20, **headers: str):
-    """The answer of a page, to read from. With a form, that is sent to it."""
+def ask(address: str, form: dict[str, str] | None = None, seconds: float = 20, way: str | None = None, letter: dict | None = None, **headers: str):
+    """The answer of a page, to read from. A form or a letter is sent to it."""
     safe = None
     if address.startswith("https:"):
         safe = ssl.create_default_context()
@@ -19,7 +20,8 @@ def ask(address: str, form: dict[str, str] | None = None, seconds: float = 20, *
             safe.load_verify_locations(certifi.where())
         except (ImportError, OSError):
             pass  # then only with the certificates of Windows itself
-    asked = urllib.request.Request(
-        address, urllib.parse.urlencode(form).encode() if form else None, {"User-Agent": NAME, "Cache-Control": "no-cache", **headers}
-    )
+    sent = urllib.parse.urlencode(form).encode() if form else None
+    if letter is not None:
+        sent, headers = json.dumps(letter, ensure_ascii=False).encode(), {"Content-Type": "application/json", **headers}
+    asked = urllib.request.Request(address, sent, {"User-Agent": NAME, "Cache-Control": "no-cache", **headers}, method=way)
     return urllib.request.urlopen(asked, timeout=seconds, context=safe)

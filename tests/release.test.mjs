@@ -5,6 +5,7 @@ import test from 'node:test';
 import { withNewEntry } from '../scripts/release/activity-log.mjs';
 import { getAppVersion, nextVersion, parts } from '../scripts/release/app-version.mjs';
 import {
+  addressIn,
   alreadyDeployedAndUnchanged,
   isOwnRepository,
   normalizedGithubRemote,
@@ -45,7 +46,7 @@ test('only the own repository counts', () => {
 });
 
 test('private and generated files never go to GitHub', () => {
-  for (const path of ['.env', 'a/.env.local', 'dist/HiveHub.exe', 'HiveHub.zip', '.venv/x.py', 'secrets.json', 'log.log', 'a\\b.pem']) {
+  for (const path of ['.env', 'a/.env.local', 'dist/HiveHub.exe', 'HiveHub.zip', '.venv/x.py', 'secrets.json', 'log.log', 'a\\b.pem', '.wrangler/state/x', '.dev.vars']) {
     assert.ok(unsafeStagedPath(path), path);
   }
   for (const path of ['hivehub/window.py', 'macros/Read my hive.txt', 'build/icon.ico', '.github/workflows/publish.yml']) {
@@ -90,6 +91,14 @@ test('deploy sees in the activity log that GitHub could not make it', () => {
   for (const other of ['abcdef2', 'abcdef3', '1234567']) assert.equal(resultInLog(log, other), null);
 });
 
+test('deploy finds the address that Cloudflare gave', () => {
+  const said = (...targets) => `{"type":"wrangler-session","version":1}\n${JSON.stringify({ type: 'deploy', targets })}\n`;
+  assert.equal(addressIn(said('https://hivehub.some-place.workers.dev', 'schedule: 23 4 * * *')), 'https://hivehub.some-place.workers.dev');
+  for (const other of ['', said(), said('schedule: 1 * * * *'), said('http://hivehub.x.workers.dev', 'https://workers.dev.example.com'), '{"type":"deploy"}', '{"type":"command-failed"}']) {
+    assert.equal(addressIn(other), null);
+  }
+});
+
 test('version.json tells what the program needs to update', () => {
   assert.deepEqual(describe(Buffer.from('abc'), { version: '0.02', updatedAt: '2026-12-28T15:00:00.000Z', revision: 'x' }), {
     version: '0.02',
@@ -101,14 +110,17 @@ test('version.json tells what the program needs to update', () => {
 
 test('the files that belong together agree', async () => {
   const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-  const [workflow, update, publish, scripts] = await Promise.all([
+  const [workflow, update, publish, deploy, cloudflare, scripts] = await Promise.all([
     read('.github/workflows/publish.yml'),
     read('hivehub/update.py'),
     read('scripts/release/publish.mjs'),
+    read('scripts/release/deploy.mjs'),
+    read('wrangler.jsonc'),
     read('package.json').then((text) => JSON.parse(text).scripts),
   ]);
   assert.match(update, /https:\/\/github\.com\/bartm6\/HiveHub\/releases/);
   for (const file of ['HiveHub.zip', 'HiveHub.exe', 'BBScalc.exe', 'version.json']) assert.ok(publish.includes(`'dist/${file}'`), file);
   assert.match(workflow, /^name: 'app\//m);
+  assert.ok(deploy.includes("'hivehub-userdata', '--remote'") && cloudflare.includes('"hivehub-userdata"'));
   for (const command of ['dev', 'build', 'check', 'deploy', 'return']) assert.ok(scripts[command], command);
 });

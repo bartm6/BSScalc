@@ -90,7 +90,8 @@ def test_from_before_that_was_kept_apart(make_window):
         files.save("hive", json.dumps([bee]))
         window = make_window()
         window.tabs.go(4)
-        assert names(window.your_beequips) == yours and len(window.hive.cells) == 1 and bool(window.collected.cells) == bool(yours)
+        assert names(window.your_beequips) == yours and len(window.hive.cells) == 1 and bool(window.mine.hive.cells) == bool(yours)
+        (files.FOLDER / "mine.json").unlink()
 
 
 def test_every_beequip_has_a_card(window, user):
@@ -137,9 +138,10 @@ def test_your_sticker_book(window, user, make_window):
     window.grab()
     window.close()
     again = make_window()
-    assert again.album.book == {"Moai": 2, "Red X": 1} and again.album.stack == {"Red X": True, "Saturn": True, "Moai": False}
+    album = again.mine.album
+    assert album.book == {"Moai": 2, "Red X": 1} and album.stack == {"Red X": True, "Saturn": True, "Moai": False}
     again._on_row({"Book": {}, "Stack": {"Moai": True, "TNT": False}})  # and then you gave them away
-    assert again.album.book == {} and again.album.stack == {"Red X": True, "Saturn": True, "Moai": True, "TNT": False}
+    assert album.book == {} and album.stack == {"Red X": True, "Saturn": True, "Moai": True, "TNT": False}
 
 
 def test_the_card_of_your_sticker(window, user):
@@ -160,7 +162,9 @@ def test_the_card_of_your_sticker(window, user):
     assert shown(page) == [("Moai", 2)]
 
 
-def test_a_file_that_is_broken(make_window):
-    files.save("stickers", "{oops")
+@pytest.mark.parametrize("name", ["mine", "stickers"])
+@pytest.mark.parametrize("text", ["{oops", "[]", "5", '{"hive": 5, "book": 3}', '{"hive": [5, {}], "book": {"Moai": "x"}, "stack": [], "owner": "", "when": "a", "saved": 0}'])
+def test_a_file_that_is_broken(make_window, name, text):
+    files.save(name, text)
     window = make_window()
-    assert window.album.book is None and window.album.stack is None
+    assert not window.mine.hive.cells and not window.mine.album.book and not window.mine.album.stack
