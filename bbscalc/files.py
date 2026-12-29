@@ -13,7 +13,6 @@ from . import NAME
 INSIDE = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 FOLDER = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / NAME
 OLD_FOLDER = FOLDER.with_name("Bee Macro data")  # the first name of the program
-PHOTOS = FOLDER / "photos"
 BUILT_IN = INSIDE / "macros" / "Read my hive.txt"
 HONEY = FOLDER / "honey.txt"
 
@@ -29,6 +28,18 @@ def bring_along() -> None:
         for name in ("hive.json", "honey.txt"):
             if (OLD_FOLDER / name).is_file():
                 shutil.copy2(OLD_FOLDER / name, FOLDER / name)
+
+
+def forget_pictures() -> None:
+    """Older versions kept a few pictures of what they couldn't read. Pictures of the game don't belong on your computer."""
+    folder = FOLDER / "photos"
+    try:
+        for file in folder.glob("*.png"):
+            file.unlink()
+        if folder.is_dir():
+            folder.rmdir()
+    except OSError:  # something in it is still open, so the next time
+        pass
 
 
 def version() -> tuple[str, str]:

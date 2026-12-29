@@ -256,6 +256,6 @@ class Side(QWidget):
     def _take_off(self) -> None:
         self._with_beequip = False
         cell = self.hive.selected
-        about = ("Beequip", "Potential", "OnlyFor", "Needs", "Modifiers", "Waxes", "WaxPictures")
+        about = ("Beequip", "Potential", "OnlyFor", "Needs", "Modifiers", "Waxes", "WaxKinds")
         rest = {k: v for k, v in self.values.items() if not k.startswith("Beequip") and k not in about}
         self.hive.fill({**self.hive.cells, cell: rest}, {cell})

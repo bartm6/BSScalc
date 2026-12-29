@@ -26,7 +26,7 @@ _ALIKE = str.maketrans({**dict.fromkeys("Oo", "0"), **dict.fromkeys("Il|!", "1")
 
 
 def number_in(text: str) -> int | None:
-    """'41,393,221,977 (+17,372/sec)' gives 41393221977. When it isn't a complete number it gives nothing."""
+    """'12,345,678,901 (+23,456/sec)' gives 12345678901. When it isn't a complete number it gives nothing."""
     found = re.fullmatch(r"(\d{1,3}(?:,\d{3})*)(?:\(.*)?", re.sub(r"\s+", "", text).translate(_ALIKE))
     return int(found[1].replace(",", "")) if found else None
 
@@ -175,9 +175,9 @@ class Watch:
     EVERY = 30  # seconds
     AGAIN = 1  # so soon it looks again when it didn't work
 
-    def __init__(self, game, camera: Callable, reader: Callable, diary: Diary, tell: Callable[..., None], photo: Path | None = None) -> None:
+    def __init__(self, game, camera: Callable, reader: Callable, diary: Diary, tell: Callable[..., None]) -> None:
         self._game, self._new_camera, self._reader, self._diary, self._tell = game, camera, reader, diary, tell
-        self._photo, self._camera = photo, None
+        self._camera = None
         self.busy = False  # while the macro runs
         self.problem = ""  # why it doesn't work now
         self._tries = 0
@@ -219,32 +219,20 @@ class Watch:
             return "Roblox is minimised."
         width, scale = self._game.area()[2], self._game.scale()
         where = place(width, scale)
-        hidden, picture, honey, sure = not self._game.can_be_seen(*where), None, None, False
+        hidden, honey, sure = not self._game.can_be_seen(*where), None, False
         if not hidden:
             self._camera = self._camera or self._new_camera()
-            picture = self._camera.picture(*where)
-            honey, sure = read(picture, self._reader(), scale)
+            honey, sure = read(self._camera.picture(*where), self._reader(), scale)
         if hidden or not sure and self._tries % 4 == 3:  # Windows doesn't always know that something is in front of it
             behind = self._game.from_behind(*where)
             if behind is not None:
                 other, sure = read(behind, self._reader(), scale)
                 honey = other if sure or hidden else honey
-                picture = behind if picture is None else picture
         self._sure |= sure
         if honey is None or not sure and (self._sure or self._tries < 8):
-            self._remember(picture, honey)
+            if self._tries == 5:
+                log.info("Your honey couldn't be read, it looks like %s", honey)
             return "Another window is in front of your honey." if hidden else "The honey counter can't be read now."
         if self._diary.add(honey):
             self._tell("honey")
         return "" if self._diary.doubt is None else "Looking once more."
-
-    def _remember(self, picture: np.ndarray | None, honey: int | None) -> None:
-        """Keep a photo of what couldn't be read, to find out why."""
-        if self._tries != 5 or picture is None or self._photo is None:
-            return
-        log.info("Your honey couldn't be read, it looks like %s", honey)
-        try:
-            self._photo.parent.mkdir(parents=True, exist_ok=True)
-            self._photo.write_bytes(cv2.imencode(".png", picture)[1].tobytes())
-        except OSError:
-            pass

@@ -1,4 +1,4 @@
-"""What the program knows about the game: its bees, mutations and beequips.
+"""What the program knows about the game: its bees, mutations, beequips and hive combos.
 
 The lists come from the Bee Swarm Simulator wiki and techwiser.com (December 2026). For most hive bonuses
 they have no range, so there the numbers here are only an amount to start with. What the macro reads in
@@ -6,8 +6,12 @@ your own game always goes first.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
+from difflib import get_close_matches
+from functools import lru_cache
+from pathlib import Path
 
 # How rare a bee is, with the colour that it gives a cell of the hive.
 RARITIES = {
@@ -62,6 +66,11 @@ class Bonus:
         """An amount to start with, in the middle of what's possible."""
         middle = (self.low + self.high) / 2
         return round(middle, -3) if middle >= 5000 else round(middle) or 1
+
+    @property
+    def name(self) -> str:
+        """What it is, for on the card of a beequip: "+Convert Amount%"."""
+        return self.before.replace("[Hive Bonus] ", "") + self.after.removeprefix("%").strip() + "%" * self.after.startswith("%")
 
     @property
     def title(self) -> str:
@@ -122,6 +131,7 @@ class Beequip:
     needs: str  # anything else that the bee needs
     beesmas: bool
     bonuses: tuple[Bonus, ...]
+    says: str = ""  # what the game says about it
 
     def fits(self, bee: dict) -> bool:
         """Whether a bee can wear it, as far as the program can tell."""
@@ -187,6 +197,21 @@ Whistle | 8 | Any | 1 | Brave Commander Rascal Demo Cool Rage | | +5-40% Movespe
 """
 
 
+# What the game says about them, as far as that is known.
+_SAYS = {
+    "Camphor Lip Balm": "Soothes chapped lips with a slight cooling sensation.",
+    "Electric Candle": "A battery powered candle that produces an acceptable flicker.",
+    "Festive Wreath": "This ornate wreath was specially made to suit Festive Bee's tastes.",
+    "Paper Angel": "Designs for this folded paper doll came to you in a dream.",
+    "Pinecone": "A seed-producing organ produced by Conifer trees.",
+    "Poinsettia": "A gorgeous red flower so vibrant it is reserved for a special time of the year.",
+    "Reindeer Antlers": "These magic antlers and glowing-red nose help Puppy Bee guide you through darkness!",
+    "Snowglobe": "Keep a little ball of winter wonder with you all year long.",
+    "Toy Drum": "A small percussion instrument that keeps you in step.",
+    "Toy Horn": "This tiny brass instrument can be heard from miles away.",
+}
+
+
 def _bonus(text: str) -> Bonus:
     if text.startswith("ability "):
         return Bonus("+Ability: ", text.removeprefix("ability "))
@@ -197,9 +222,10 @@ def _bonus(text: str) -> Bonus:
 
 def _beequip(line: str) -> Beequip:
     name, level, color, limit, bees, needs, bonuses = [part.strip() for part in line.split("|")]
+    beesmas, name = name.startswith("*"), name.removeprefix("* ")
     return Beequip(
-        name.removeprefix("* "), int(level), color, int(limit), tuple(bees.split()), needs, name.startswith("*"),
-        tuple(_bonus(b.strip()) for b in bonuses.split(";")),
+        name, int(level), color, int(limit), tuple(bees.split()), needs, beesmas,
+        tuple(_bonus(b.strip()) for b in bonuses.split(";")), _SAYS.get(name, ""),
     )  # fmt: skip
 
 
@@ -209,3 +235,64 @@ BEEQUIPS = {b.name: b for b in sorted(map(_beequip, _BEEQUIPS.strip().splitlines
 def only_real(values: dict) -> dict:
     """The same bee, but without its beequip when that doesn't exist in the game."""
     return values | {"Beequip": ""} if values.get("Beequip") and values["Beequip"] not in BEEQUIPS else values
+
+
+def without_gaps(values: dict, before: dict) -> dict:
+    """The same, but when the macro didn't know one of the faces ("?"), the bees that can wear a beequip come from the list."""
+    bees = values.get("OnlyFor")
+    if not isinstance(bees, list) or all(isinstance(bee, str) and bee != "?" for bee in bees):
+        return values
+    known = BEEQUIPS.get((before | values).get("Beequip"))
+    return values | {"OnlyFor": list(known.bees) if known else [bee for bee in bees if isinstance(bee, str) and bee != "?"]}
+
+
+# ---------------------------------------------------------- hive combos
+
+
+@dataclass(frozen=True)
+class HiveCombo:
+    """Bees that do something extra when they sit together in the right shape. All of them are in combos.json."""
+
+    name: str
+    bees: tuple[str, ...]  # "Gifted Riley"
+    does: tuple[str, ...]
+    at: tuple[tuple[int, int], ...] = ()  # where they are, counted from the first one: columns to the right and half rows down
+    mutation: str = ""  # that all of them need
+    reward: str = ""  # for discovering it
+    amount: int = 0
+
+    def places(self, bee: str, column: int, row: int) -> list[dict[tuple[int, int], str]]:
+        """Which bee is in which slot when this one is here. There is more than one way when it has two of them."""
+        found = []
+        for name, (right, down) in zip(self.bees, self.at):
+            left, top = column - right, 2 * row - column % 2 - down  # of the first bee
+            cells = {(left + x, (top + y + (left + x) % 2) // 2): one for one, (x, y) in zip(self.bees, self.at)}
+            if name.split()[-1] == bee and all(0 <= c < 5 and 0 <= r < 10 for c, r in cells):
+                found.append(cells)
+        return found
+
+
+@lru_cache(maxsize=1)
+def hive_combos() -> tuple[HiveCombo, ...]:
+    known = json.loads(Path(__file__).with_name("combos.json").read_text(encoding="utf-8"))
+    known = [HiveCombo(**{k: tuple(map(tuple, v)) if k == "at" else tuple(v) if isinstance(v, list) else v for k, v in one.items()}) for one in known]
+    return tuple(sorted(known, key=lambda combo: combo.name.lower()))
+
+
+def combo_named(title: str) -> HiveCombo | None:
+    """The combo with this name. A letter of it can be misread."""
+    letters = lambda name: re.sub("[^a-z0-9]", "", name.lower())
+    names = {letters(combo.name): combo for combo in hive_combos()}
+    close = get_close_matches(letters(title), names, 1, 0.8)
+    return names[close[0]] if close else None
+
+
+def combos_in(bees: dict[tuple[int, int], str]) -> list[tuple[HiveCombo, dict[tuple[int, int], str]]]:
+    """The combos that these bees make, with where their bees are. No two combos have the same bees in the same shape."""
+    found = []
+    for combo in hive_combos():
+        for (column, row), bee in bees.items():
+            for cells in combo.places(bee, column, row) if combo.bees[0].split()[-1] == bee else ():
+                if all(bees.get(cell) == name.split()[-1] for cell, name in cells.items()) and (combo, cells) not in found:
+                    found.append((combo, cells))
+    return found

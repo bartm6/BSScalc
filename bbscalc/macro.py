@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+from typing import Callable
 
 FIRST_LINE = "# BBScalc"
 
@@ -51,9 +52,17 @@ class Macro:
         _check(tree, words)
         self._code = compile(ast.fix_missing_locations(_Stoppable().visit(tree)), "<macro>", "exec")
 
-    def play(self, words: dict, moment) -> None:
-        """Run it. `moment` is called again and again, so that it can always be stopped."""
-        exec(self._code, {"__builtins__": {}} | _PLAIN | words | {"_moment": moment})
+    def play(self, words: dict, moment: Callable[[], object], after: Callable[[], object] = lambda: None) -> None:
+        """Run it. `moment` is called again and again, so that it can always be stopped, and `after` when it's done.
+
+        Everything that it remembered is gone right after that, also all pictures.
+        """
+        remembered = {"__builtins__": {}} | _PLAIN | words | {"_moment": moment}
+        try:
+            exec(self._code, remembered)
+        finally:
+            after()
+            remembered.clear()
 
 
 def line_of(problem: BaseException) -> int | None:

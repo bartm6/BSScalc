@@ -149,3 +149,16 @@ def slots(pixels: np.ndarray, place=USUAL) -> list[int]:
         scores = [sum(0.36 - v for v in there[:top]) + sum(v - 0.36 for v in there[top:]) for top in range(6)]
         found.append(10 - max(range(6), key=scores.__getitem__))
     return found
+
+
+# Just inside the edges of a cell. Not at the left, because the level is there.
+_INSIDE = np.array([
+    (far * np.cos(np.radians(turn)), far * np.sin(np.radians(turn))) for turn in range(-144, 147, 4) for far in range(60, 81, 3)
+])  # fmt: skip
+
+
+def lit(pixels: np.ndarray, column: int, row: int, place=USUAL) -> bool:
+    """Whether the edges of a cell light up. They do that when the bee in it is gifted."""
+    cell = CELL_X[column], CELL_Y[column] + ROW * row - 1080
+    blue, green, red = _at(pixels, _INSIDE + cell, *place[:3]).T
+    return bool(((red > 225) & (green > 205) & (blue < 120)).mean() > 0.04)

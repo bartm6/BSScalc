@@ -1,12 +1,12 @@
 """The parts that the window is made of. They look like the ones in the game: frames, buttons, tabs, counters and messages."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from . import icons, theme
-from .draw import write
+from .draw import lines_of, write
 
 LINE = 2  # how thick the lines around things are
 
@@ -22,20 +22,28 @@ def frame(p: QPainter, box: QRectF, fill: str, edge: str = theme.EDGE) -> None:
 
 
 class Panel(QWidget):
-    """A framed part of the window."""
+    """A framed part of the window. Where its tab is, there is no line at the top."""
 
     def __init__(self, inside: QWidget | None = None, room: int = 16, fill: str = theme.MENU) -> None:
         super().__init__()
-        self._room, self._inside, self._fill = room, inside, fill
+        self._room, self._inside, self.fill = room, inside, fill
+        self._gap: QRectF | None = None
         if inside:
             inside.setParent(self)
+
+    def open_below(self, tab: QRectF) -> None:
+        self._gap = QRectF(tab.left() + LINE, 0, tab.width() - 2 * LINE, LINE)
+        self.update()
 
     def resizeEvent(self, _) -> None:
         if self._inside:
             self._inside.setGeometry(self.rect().adjusted(self._room, self._room, -self._room, -self._room))
 
     def paintEvent(self, _) -> None:
-        frame(QPainter(self), QRectF(self.rect()), self._fill)
+        p = QPainter(self)
+        frame(p, QRectF(self.rect()), self.fill)
+        if self._gap:
+            p.fillRect(self._gap, QColor(self.fill))
 
 
 class Button(QPushButton):
@@ -135,8 +143,8 @@ class Notice(QWidget):
             write(p, text, middle.x(), middle.y() + y, size, "white", room=self.width() - 20)
 
 
-class Tabs(QWidget):
-    """Names next to each other, like Stats and Use Item: the open one is yellow."""
+class Choices(QWidget):
+    """Names next to each other, like Stats and Use Item: the chosen one is yellow."""
 
     changed = Signal(int)
 
@@ -153,7 +161,7 @@ class Tabs(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Fixed if wide else QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.setAccessibleName("Tabs")
+        self.setAccessibleName(", ".join(names))
 
     def go(self, number: int) -> None:
         if number != self.now and 0 <= number < len(self.names):
@@ -214,6 +222,145 @@ class Tabs(QWidget):
             self.go(self.now + step)
         else:
             super().keyPressEvent(event)
+
+
+class Tabs(Choices):
+    """The tabs of a binder: each has its own colour, and the open one goes on into the page below it, which has the same colour."""
+
+    LOWER, SLANT, ROUND = 5, 9, 8  # a closed tab is a bit lower, and what the sides of a tab look like
+
+    def __init__(self, names: list[str], colours: list[str], size: float, high: int, wide: int = 0, behind: str = "") -> None:
+        """With something `behind` them they are as wide as the window, and draw the line above the page themselves."""
+        super().__init__(names, size, high, wide)
+        self.colours, self._behind = colours, behind
+
+    @property
+    def colour(self) -> str:
+        """Of the open one, and so also of its page."""
+        return self.colours[self.now]
+
+    def place(self, number: int) -> QRectF:
+        """Where a tab is. The slanted sides of two of them are on top of each other."""
+        each = (self.width() - self.SLANT) / len(self.names)
+        left, right = round(number * each), round((number + 1) * each) + self.SLANT
+        return QRectF(left, 0, right - left, self.height())
+
+    def _at(self, x: float) -> int:
+        return next((i for i in range(len(self.names)) if 0 <= x - self.place(i).left() - self.SLANT / 2 < self.place(i).width() - self.SLANT), -1)
+
+    def _edge(self, box: QRectF) -> QPainterPath:
+        """The line around a tab: up on the left side, and down on the right side. The bottom is open."""
+        slant, r = self.SLANT, self.ROUND
+        path = QPainterPath(box.bottomLeft())
+        path.lineTo(box.left() + slant - 2, box.top() + r)
+        path.quadTo(box.left() + slant, box.top(), box.left() + slant + r, box.top())
+        path.lineTo(box.right() - slant - r, box.top())
+        path.quadTo(box.right() - slant, box.top(), box.right() - slant + 2, box.top() + r)
+        path.lineTo(box.bottomRight())
+        return path
+
+    def paintEvent(self, _) -> None:
+        p, whole = QPainter(self), QRectF(self.rect())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._behind:
+            p.fillRect(whole, QColor(self._behind))
+        for i in sorted(range(len(self.names)), key=lambda i: (i == self.now, -abs(i - self.now))):  # the open one is on top
+            on, box = i == self.now, self.place(i).adjusted(LINE / 2, LINE / 2, -LINE / 2, 1)  # and a bit into the page
+            if not on:
+                box.setTop(box.top() + self.LOWER)
+            elif self._behind:
+                p.fillRect(QRectF(0, whole.bottom() - LINE, whole.width(), LINE), QColor(theme.EDGE))  # below all the others
+            colour = QColor(self.colours[i])
+            edge = self._edge(box)
+            p.fillPath(edge, colour if on else colour.darker(108 if i == self._over else 122))
+            p.strokePath(edge, QPen(QColor(theme.EDGE), LINE, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
+            write(p, self.names[i], box.center().x(), box.center().y() + 1, self._size, theme.INK, room=box.width() - 36)
+            if on and self._ring:
+                p.setPen(QPen(QColor(theme.INK), 2, Qt.PenStyle.DotLine))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(box.adjusted(self.SLANT + 6, 6, -self.SLANT - 6, -6))
+
+
+class Prompt(QWidget):
+    """A block that slides into the window from the right, at 30% of its height. It says that there is a new version."""
+
+    wanted = Signal()  # you clicked on the button
+
+    WIDE, TITLE, LINE_HIGH, HOW_HIGH = 306, 38, 21, 0.3
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.lines: list[str] = []
+        self.part: float | None = None  # how much of the download is there
+        self._bad = False
+        self.button = Button("Update", "green", "down", parent=self, clicked=lambda: self.wanted.emit())
+        self._slide = QPropertyAnimation(self, b"pos", self, duration=420, easingCurve=QEasingCurve.Type.OutCubic)
+        self._slide.finished.connect(lambda: self.setVisible(self.open))
+        self.open = False
+        self.setMouseTracking(True)
+        self.hide()
+
+    def say(self, words: str, bad: bool = False, part: float | None = None) -> None:
+        """With `part` there is a bar instead of the button."""
+        self.lines, self._bad, self.part = lines_of(words, 16, self.WIDE - 36, "title"), bad, part
+        self.setFixedSize(self.WIDE, self.TITLE + 74 + self.LINE_HIGH * len(self.lines))
+        self.button.resize(self.button.sizeHint())
+        self.button.move((self.WIDE - self.button.width()) // 2, self.height() - self.button.height() - 10)
+        self.button.setVisible(part is None)
+        self.setAccessibleName(f"New version. {words}")
+        self.update()
+
+    def _place(self, open_: bool) -> QPoint:
+        window = self.parentWidget()
+        return QPoint(window.width() - (self.WIDE if open_ else 0), round(window.height() * self.HOW_HIGH))
+
+    def follow(self) -> None:
+        """The window got another size."""
+        self._slide.stop()
+        self.move(self._place(self.open))
+        self.setVisible(self.open)
+
+    def slide(self, open_: bool) -> None:
+        if open_ == self.open:
+            return
+        self.open = open_
+        self._slide.stop()
+        if open_:
+            if self.isHidden():
+                self.move(self._place(False))
+            self.show()
+            self.raise_()
+        self._slide.setStartValue(self.pos())
+        self._slide.setEndValue(self._place(open_))
+        self._slide.start()
+
+    def _cross(self) -> QRectF:
+        return QRectF(self.WIDE - 36, 6, 26, 26)
+
+    def mouseMoveEvent(self, event) -> None:
+        on = self.part is None and self._cross().contains(event.position())
+        self.setCursor(Qt.CursorShape.PointingHandCursor if on else Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, event) -> None:
+        """Closes it with the X. It comes back when the program starts again."""
+        if event.button() == Qt.MouseButton.LeftButton and self.part is None and self._cross().contains(event.position()):
+            self.slide(False)
+
+    def paintEvent(self, _) -> None:
+        p, whole = QPainter(self), QRectF(self.rect())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        frame(p, QRectF(0, 0, whole.width() + LINE, whole.height()), theme.MENU)  # without a line at the side of the window
+        p.fillRect(QRectF(LINE, LINE, whole.width() - LINE, self.TITLE - LINE), QColor(theme.BOX))
+        write(p, "New version", 16, self.TITLE / 2 + 1, 20, theme.INK, side="left")
+        if self.part is None:
+            icons.paint(p, "cross", self._cross().adjusted(6, 6, -6, -6), theme.INK, 2.6)
+        for i, line in enumerate(self.lines):
+            write(p, line, self.WIDE / 2, self.TITLE + 10 + self.LINE_HIGH * (i + 0.5), 16, theme.RED if self._bad else theme.INK)
+        if self.part is not None:
+            bar = QRectF(18, self.height() - 46, self.WIDE - 36, 24)
+            frame(p, bar, "#6F6D61")
+            p.fillRect(QRectF(bar.left() + LINE, bar.top() + LINE, (bar.width() - 2 * LINE) * self.part, bar.height() - 2 * LINE), QColor("#7BE3B3"))
+            write(p, f"{self.part:.0%}", bar.center().x(), bar.center().y() + 0.5, 15, "white", edge=theme.INK, thick=2.8)
 
 
 class Counter(QWidget):
@@ -312,25 +459,34 @@ class Search(QWidget):
 
 
 class Section(QWidget):
-    """A tab that has tabs of its own. Next to those is what belongs to the open one, such as a field to search in."""
+    """A tab that has tabs of its own. Next to those is what belongs to the open one, such as a field to search in.
+
+    Every page is a Panel or has one as `panel`, in the colour of its tab.
+    """
+
+    HIGH = 47  # the row with the tabs. What is next to them is not against the page
 
     def __init__(self, *parts: tuple[str, QWidget, QWidget | None]) -> None:
         super().__init__()
-        self.tabs = Tabs([name for name, _, _ in parts], 19, 38, 150)
+        self._panels = [page if isinstance(page, Panel) else page.panel for _, page, _ in parts]
+        self.tabs = Tabs([name for name, _, _ in parts], [panel.fill for panel in self._panels], 19, 41, 158)
         self.pages = QStackedWidget()
         self._beside = [beside for _, _, beside in parts]
-        above = QHBoxLayout()
-        above.setSpacing(12)
-        above.addWidget(self.tabs)
+        row = QWidget()
+        row.setFixedHeight(self.HIGH)
+        above = QHBoxLayout(row)
+        above.setContentsMargins(0, 0, 0, 0)
+        above.addWidget(self.tabs, 0, Qt.AlignmentFlag.AlignBottom)
         above.addStretch(1)
-        for _, page, beside in parts:
+        for number, (_, page, beside) in enumerate(parts):
             self.pages.addWidget(page)
+            self._panels[number].open_below(self.tabs.place(number))
             if beside:
-                above.addWidget(beside)
+                above.addWidget(beside, 0, Qt.AlignmentFlag.AlignTop)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(12)
-        box.addLayout(above)
+        box.setSpacing(0)
+        box.addWidget(row)
         box.addWidget(self.pages, 1)
         self.tabs.changed.connect(self._show)
         self._show(0)
@@ -345,8 +501,8 @@ class Section(QWidget):
 class Empty(Panel):
     """A page where nothing is yet. It says what will be there."""
 
-    def __init__(self, words: str) -> None:
-        super().__init__()
+    def __init__(self, words: str, fill: str = theme.MENU) -> None:
+        super().__init__(fill=fill)
         self._words = words
         self.setAccessibleName(words)
 

@@ -9,7 +9,7 @@ from logging.handlers import RotatingFileHandler
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import NAME
-from .files import FOLDER, bring_along
+from .files import FOLDER, bring_along, forget_pictures
 
 
 def _write_a_log() -> None:
@@ -31,6 +31,7 @@ def main() -> int:
         print(f"{NAME} only works on Windows.")
         return 1
     bring_along()
+    forget_pictures()
     _write_a_log()
     # Gives the program its own icon in the taskbar instead of Python's.
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(NAME)

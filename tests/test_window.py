@@ -4,6 +4,7 @@ import time
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -61,11 +62,32 @@ def test_the_tabs(window):
             assert [one.isVisible() for one in section._beside if one] == [i == part for i, one in enumerate(section._beside) if one]
 
 
+def test_a_page_has_the_colour_of_its_tab(window):
+    """Like in a binder: every tab has its own colour, and there is no line between the open one and its page."""
+    for number, tabs in ((0, None), (1, window.collectables.tabs), (2, window.character.tabs), (3, None)):
+        window.tabs.go(number)
+        assert len(set(window.tabs.colours)) == 4
+        for part in range(len(tabs.names) if tabs else 1):
+            if tabs:
+                tabs.go(part)
+            shown = window.grab().toImage()
+            for one, below in ((window.tabs, 6), (tabs, 5)) if tabs else ((window.tabs, 6),):
+                corner = one.mapTo(window, one.rect().topLeft())
+                for i in range(len(one.names)):
+                    middle, bottom = round(corner.x() + one.place(i).center().x()), corner.y() + one.height()
+                    colours = {shown.pixelColor(middle, y).name() for y in range(bottom - 5, bottom + below)}
+                    if i == one.now:
+                        assert colours == {QColor(one.colour).name()}, (one.names, i, colours)
+                    else:
+                        assert QColor(theme.EDGE).name() in colours and len(colours) == 3, (one.names, i, colours)
+
+
 def test_the_version_is_in_the_corner(window):
     version, made = files.version()
-    text = window._corner.text
+    text, corner = window._corner.text, window._corner
     assert text.endswith(f"v{version}") and made[:4] in text
-    assert window.width() - window._corner.geometry().right() < 24 and window.height() - window._corner.geometry().bottom() < 5
+    place = corner.mapTo(window, corner.rect().bottomRight())
+    assert window.width() - place.x() < 24 and window.height() - place.y() < 5
 
 
 def test_errors_are_in_the_red_block(window):
@@ -252,27 +274,59 @@ def test_the_line_around_a_combo(window):
         assert sorted(len(loop) for loop in hive._around(ring)) == [12, 24]
 
 
-def test_the_update_button(window, monkeypatch):
+def test_a_new_version_slides_in(window, monkeypatch):
+    """From the right, at 30% of the height."""
     done = []
     monkeypatch.setattr(window._updates, "install", lambda: done.append("install"))
     monkeypatch.setattr(update, "start_again", lambda: done.append("start again"))
     monkeypatch.setattr(QApplication, "quit", lambda: done.append("quit"))
-    assert not window.newer.isVisible()
+    prompt, slide = window.prompt, window.prompt._slide
+    assert not prompt.isVisible()
     window._updates.found = {"version": "0.02"}
     window._on_newer("0.02")
-    assert window.newer.text() == "Update to v0.02"
-    press(window.newer)
+    assert prompt.isVisible() and prompt.x() == window.width() and prompt.lines == ["Version 0.02 is ready."]
+    until(lambda: slide.state() == slide.State.Stopped)
+    assert prompt.geometry().right() == window.width() - 1 and prompt.y() == round(window.height() * 0.3)
+    window.resize(1100, 700)
+    QApplication.processEvents()
+    assert prompt.geometry().right() == 1099 and prompt.y() == 210
+    press(prompt.button)
     window._on_updating(0.4)
-    assert window.newer.text() == "Updating 40%" and not window.newer.isEnabled() and not window.go.isEnabled()
-    window._on_not_updated("Try again later.")
-    assert window.notice.isVisible() and window.newer.isEnabled() and window.go.isEnabled()
+    window.grab()
+    assert prompt.part == 0.4 and "0.02" in prompt.lines[0] and not prompt.button.isVisible() and not window.go.isEnabled()
+    window._on_not_updated("Put BBScalc.exe in another folder, such as Documents, and try again.")
+    window.grab()
+    assert len(prompt.lines) == 2 and prompt.button.isVisible() and window.go.isEnabled()
+    assert prompt.rect().contains(prompt.button.geometry())
     window._on_updated()
     assert done == ["install", "start again", "quit"]
 
 
+def test_put_the_new_version_away(window):
+    window._updates.found = {"version": "0.02"}
+    window._on_newer("0.02")
+    until(lambda: window.prompt._slide.state() == window.prompt._slide.State.Stopped)
+    QTest.mouseClick(window.prompt, LEFT, pos=window.prompt._cross().center().toPoint())
+    until(lambda: not window.prompt.isVisible())
+    window.resize(1200, 800)
+    QApplication.processEvents()
+    assert not window.prompt.isVisible()
+    window._on_newer("0.03")
+    assert window.prompt.isVisible() and window.prompt.lines == ["Version 0.03 is ready."]
+
+
+def test_no_new_version_while_it_collects_data(window):
+    window._updates.found = {"version": "0.02"}
+    window._on_newer("0.02")
+    window._go()
+    assert not window.prompt.button.isEnabled()
+    window._on_finished("stopped", "Stopped.", "")
+    assert window.prompt.button.isEnabled()
+
+
 def test_the_honey_graph(window, monkeypatch):
     """Your total honey, that goes down when you spend it."""
-    honey = [157_000_000_000 + i * 20_000_000 - (5_000_000_000 if i >= 60 else 0) for i in range(100)]
+    honey = [300_000_000_000 + i * 20_000_000 - (5_000_000_000 if i >= 60 else 0) for i in range(100)]
     now = 1_798_460_000 + 99 * 30
     monkeypatch.setattr(time, "time", lambda: now + 5)
     for i, one in enumerate(honey):
@@ -281,16 +335,43 @@ def test_the_honey_graph(window, monkeypatch):
     window.character.tabs.go(1)
     head, graph = window.honey.head.all, window.honey.graph
     assert list(head) == ["Total honey"] and head["Total honey"].value == f"{honey[-1]:,}"
-    assert window.honey.words.text() == "Your honey was read 5 seconds ago."
     for period in range(4):
         window.honey.periods.go(period)
         graph._look(50)
         window.grab()
         assert [one for _, one in graph.points] == honey
-        assert graph.steps[0] <= min(honey) and graph.steps[-1] >= max(honey) and graph.steps[0] > 0
+        assert graph.steps[0] <= min(honey) and graph.steps[-1] > max(honey) and graph.steps[0] > 0
+        assert graph.place(*max(graph.points, key=lambda point: point[1])).y() > graph._plot().top() + 15
     places = [graph.place(*point) for point in graph.points]
     assert all(b.y() < a.y() for a, b in zip(places[:59], places[1:60])) and places[60].y() > places[59].y() + 100
     assert not [button for button in window.honey.findChildren(QPushButton) if button.isCheckable()]
+
+
+def test_no_pictures_are_kept(window, make_window):
+    """Not a face that the macro didn't know, and not the ones that older versions kept."""
+    scarf = {"Row": 7, "Column": 4, "Bee": "Rad", "Level": 15, "Beequip": "Warm Scarf"}
+    window._on_row(dict(scarf))
+    window._on_row({"Row": 7, "Column": 4, "OnlyFor": ["Basic", "Rad", "?", "Frosty", "Shy"], "Waxes": 2, "WaxKinds": ["Soft Wax", "Hard Wax, failed"]})
+    bee = window.hive.cells[3, 6]
+    assert bee["OnlyFor"] == ["Basic", "Rad", "Exhausted", "Frosty", "Shy"]
+    window._save_hive()
+    assert "Hard Wax, failed" in files.hive()
+    window.close()
+    files.write_hive(json.dumps([scarf | {"OnlyFor": ["Basic", {"png": "iVBO"}], "Waxes": 1, "WaxPictures": [{"png": "iVBO"}]}]))
+    again = make_window()
+    assert again.hive.cells[3, 6]["OnlyFor"] == bee["OnlyFor"] and "WaxPictures" not in again.hive.cells[3, 6]
+    click_cell(again, 3, 6)
+    click(again.side.bee, "show")
+    again.hive.change((3, 6), WaxKinds=["Soft Wax", "Hard Wax, failed", "Swirled Wax", "Caustic Wax", "Wax"], Waxes=5)
+    again.grab()
+    again._save_hive()
+    assert "png" not in files.hive()
+    folder = files.FOLDER / "photos"
+    folder.mkdir(exist_ok=True)
+    (folder / "nothing at 3-8.png").write_bytes(b"picture")
+    files.forget_pictures()
+    assert not folder.exists()
+    files.forget_pictures()
 
 
 def test_only_beequips_that_exist(window, make_window):

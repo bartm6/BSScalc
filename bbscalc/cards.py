@@ -8,10 +8,10 @@ import math
 import re
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPolygonF, QTransform
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from .draw import as_list, combo_box, lines_of, picture, put_picture, write
+from .draw import as_list, combo_box, lines_of, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, without_amount
 from .theme import game_font
 
@@ -386,6 +386,15 @@ def written(bonus: str) -> tuple[str, str, float, float, float]:
     return (*colours, 22.0, 18.2, 27.0) if for_all else (*colours, 26.8, 19.5, 33.0)
 
 
+def row_about(p: QPainter, box: QRectF, name: str, value: str) -> None:
+    """The level, color or limit of a beequip. A color has that color behind it."""
+    paint = {"Red": "#FC482F", "Blue": "#3F8EEA"}.get(value) if name == "Color" else None
+    fill_box(p, box, paint or "#B4C5D0", 6)
+    middle, more = box.center().y(), {"edge": INK, "thick": 3.4} if paint else {}
+    write(p, f"{name}:", box.left() + 6, middle, 22.8, INK, side="left")
+    write(p, value, box.left() + 82, middle, 23.5 if len(value) < 3 else 20.5, "white" if paint else INK, side="left", room=box.width() - 86, **more)
+
+
 class BeequipCard(Card):
     """A beequip. While you change it, there are buttons to change its bonuses and to add the ones that it can have."""
 
@@ -461,10 +470,7 @@ class BeequipCard(Card):
         fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 10)
         put_picture(p, picture("beequips", get("Beequip")), view.center(), 146)
         for i, (name, value) in enumerate((("Level", get("BeequipLevel")), ("Color", get("BeequipColor")), ("Limit", get("BeequipLimit")))):
-            middle = y + 32 + 43.4 * i
-            fill_box(p, QRectF(260, middle - 17, 166, 34), "#B4C5D0", 6)
-            write(p, f"{name}:", 266, middle, 22.8, INK, side="left")
-            write(p, value, 342, middle, 23.5 if len(value) < 3 else 20.5, INK, side="left", room=80)
+            row_about(p, QRectF(260, y + 15 + 43.4 * i, 166, 34), name, value)
         middle = y + 32 + 43.4 * 3
         fill_box(p, QRectF(260, middle - 17, 166, 34), "#B4C5D0", 6)
         write(p, "Potential:", 266, middle, 20.5, INK, side="left", room=85)
@@ -474,7 +480,7 @@ class BeequipCard(Card):
             over = self.changing and self.spot(p, f"stars:{i + 1}", box)
             self._draw_star(p, QPointF(367 + 12.9 * i, middle + 2), 7.4 if over else 6.6, i < stars)
         if get("BeequipTag"):
-            self._draw_tag(p, y + 190, get("BeequipTag"))
+            self.draw_tag(p, y + 190, get("BeequipTag"))
 
     def _draw_only_for(self, p: QPainter, y: float) -> None:
         bees = self.values["OnlyFor"]
@@ -482,8 +488,7 @@ class BeequipCard(Card):
         write(p, "Only For:", 35, y + 32, 22.2, INK, side="left")
         for i, bee in enumerate(bees):
             x, down = 140 + 48.6 * (i % 6), y + 12.5 + 48.6 * (i // 6)
-            face = bee if isinstance(bee, QPixmap) else picture("faces", bee)  # a face that isn't known comes from the game
-            if not put_picture(p, face, QPointF(x + 19.5, down + 19.5), 39):
+            if not put_picture(p, picture("faces", bee), QPointF(x + 19.5, down + 19.5), 39):
                 fill_box(p, QRectF(x, down, 39, 39), "#B4C5D0", 3)
                 write(p, bee, x + 19.5, down + 19.5, 18, INK, room=36)
 
@@ -527,17 +532,22 @@ class BeequipCard(Card):
     def _draw_waxes(self, p: QPainter, y: float) -> None:
         fill_box(p, QRectF(20, y, 421, 145), LIGHT, 18)
         write(p, f"Waxes Used: {self.get('Waxes')}", 42, y + 26, 22.2, INK, side="left", room=380)
-        pictures = [w for w in self.values.get("WaxPictures", []) if isinstance(w, QPixmap)]
+        waxes = [str(wax).split(", ") for wax in as_list(self.values.get("WaxKinds"), "\n")]
         for i, x in enumerate((36, 117, 198, 276, 354)):
             slot = QRectF(x, y + 57, 69, 73)
             fill_box(p, slot, blend(slot, "#75808C", "#8B98A0", down=True), 12)
-            if i < len(pictures):
-                shape = QPainterPath()
-                shape.addRoundedRect(slot, 12, 12)
-                p.save()
-                p.setClipPath(shape)
-                p.drawPixmap(slot, pictures[i], QRectF(pictures[i].rect()))
-                p.restore()
+            if i < len(waxes):
+                put_picture(p, picture("rewards", waxes[i][0]), QPointF(x + 32, y + 57 + 35.5), 60)
+                self._draw_mark(p, slot.topLeft(), len(waxes[i]) == 1)
+
+    @staticmethod
+    def _draw_mark(p: QPainter, corner: QPointF, worked: bool) -> None:
+        """Whether a wax worked: a green check or a red cross."""
+        lines = [[(43, 51), (53, 63), (67, 39)]] if worked else [[(46, 43), (64, 63)], [(64, 43), (46, 63)]]
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(round_pen("#20B60E" if worked else "#E3362A", 7.5))
+        for line in lines:
+            p.drawPolyline(QPolygonF([corner + QPointF(x, y) for x, y in line]))
 
     @staticmethod
     def _draw_star(p: QPainter, middle: QPointF, r: float, full: bool) -> None:
@@ -549,7 +559,7 @@ class BeequipCard(Card):
         p.drawPolygon(QPolygonF(points))
 
     @staticmethod
-    def _draw_tag(p: QPainter, y: float, tag: str) -> None:
+    def draw_tag(p: QPainter, y: float, tag: str) -> None:
         """The label below the picture. In winter most beequips have one that says Beesmas."""
         festive = tag == "Beesmas"
         width = 117 if festive else min(210, 24 + 12 * len(tag))

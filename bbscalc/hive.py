@@ -8,8 +8,8 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from .draw import as_list, combo_box, from_game, label, picture, put_picture, round_pen, write
-from .facts import RARITIES, mutation_colour, only_real, rarity
+from .draw import as_list, combo_box, label, picture, put_picture, round_pen, write
+from .facts import RARITIES, mutation_colour, only_real, rarity, without_gaps
 
 COLUMNS, ROWS = 5, 10
 
@@ -79,8 +79,7 @@ class Hive(QWidget):
         if values.get("Locked"):
             self.fill({k: v for k, v in self.cells.items() if k != cell}, {cell}, self.locked | {cell})
             return
-        simple = lambda v: from_game(v) if hasattr(v, "shape") else v
-        self.change(cell, **{k: [simple(one) for one in v] if isinstance(v, list) else simple(v) for k, v in only_real(values).items()})
+        self.change(cell, **without_gaps(only_real(values), self.cells.get(cell, {})))
 
     def change(self, cell: tuple[int, int], **values) -> None:
         self.fill({**self.cells, cell: self.cells.get(cell, {}) | values}, {cell})

@@ -1,4 +1,4 @@
-"""Reads text and faces from pictures of the game. All of it happens on this computer."""
+"""Reads text, faces and waxes from pictures of the game. All of it happens on this computer."""
 from __future__ import annotations
 
 import re
@@ -11,12 +11,18 @@ import cv2
 import numpy as np
 
 
-_FACES = Path(__file__).parent / "pictures" / "faces"
+_PICTURES = Path(__file__).parent / "pictures"
 _FACE = (24, 24)  # the size at which faces are compared
+_WAXES = ("Soft Wax", "Hard Wax", "Swirled Wax", "Caustic Wax")
+_WAX = (69, 73)  # the size of its slot at 150%
+
+
+def _load(file: Path, how: int = cv2.IMREAD_COLOR) -> np.ndarray:
+    return cv2.imdecode(np.frombuffer(file.read_bytes(), np.uint8), how)
 
 
 class Reader:
-    """Create one and keep it, because loading takes a second."""
+    """Create one and keep it, because loading takes a second. To read two things at the same time, there have to be two."""
 
     def __init__(self) -> None:
         from rapidocr import RapidOCR  # slow to import, so only when it is needed
@@ -32,10 +38,15 @@ class Reader:
             }
         )
         self._one = threading.Lock()  # the macro and the honey reading both use it
-        files = sorted(_FACES.glob("*.png"))
-        faces = (cv2.imdecode(np.frombuffer(f.read_bytes(), np.uint8), cv2.IMREAD_COLOR) for f in files)
+        files = sorted((_PICTURES / "faces").glob("*.png"))
         self._names = [f.stem for f in files]
-        self._faces = np.stack([cv2.resize(face, _FACE, interpolation=cv2.INTER_AREA) for face in faces]).astype(np.int16)
+        self._faces = np.stack([cv2.resize(_load(f), _FACE, interpolation=cv2.INTER_AREA) for f in files]).astype(np.int16)
+        self._waxes = {name: _load(_PICTURES / "rewards" / f"{name}.png", cv2.IMREAD_UNCHANGED) for name in _WAXES}
+
+    def warm_up(self) -> None:
+        """The first time that it reads something takes a lot longer."""
+        self.lines(np.full((48, 200, 3), 255, np.uint8), 1, 0, 9999)
+        self.line(np.full((32, 200, 3), 255, np.uint8))
 
     def face(self, picture: np.ndarray) -> str:
         """The name of the bee whose face this is, or nothing when no face is close enough."""
@@ -51,6 +62,21 @@ class Reader:
         first, second = np.argsort(apart)[:2]
         ahead = apart[second] - apart[first]
         return self._names[first] if apart[first] < 18 and ahead > 4 or apart[first] < 34 and ahead > 9 else ""
+
+    def wax(self, picture: np.ndarray) -> str:
+        """Which wax is in this slot of a beequip, or nothing when it looks like none of them."""
+        slot = cv2.resize(picture, _WAX, interpolation=cv2.INTER_AREA).astype(np.int16)
+        apart = {}
+        for name, icon in self._waxes.items():
+            wide = round(65 * icon.shape[1] / icon.shape[0])
+            small = cv2.resize(icon, (wide, 65), interpolation=cv2.INTER_AREA).astype(np.int16)
+            left = 32 - wide // 2
+            there = slot[20:62, left + 6 : 36]  # not where the green check is
+            wax = small[17:59, 6 : 36 - left]
+            solid = wax[:, :, 3] > 200
+            apart[name] = np.abs(there - wax[:, :, :3])[solid].mean()
+        first, second = sorted(apart, key=apart.get)[:2]
+        return first if apart[first] < 45 and apart[second] - apart[first] > 12 else ""
 
     def line(self, picture: np.ndarray) -> str:
         """The text on a picture of a single line."""

@@ -19,6 +19,7 @@ class Runner:
     def __init__(self, game, camera: Callable, tell: Callable[..., None]) -> None:
         self._game, self._camera, self._tell = game, camera, tell
         self._reader: Reader | None = None
+        self._second: Reader | None = None  # reads what the macro already saw, while the macro goes on
         self._loading = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -33,12 +34,19 @@ class Runner:
                 self._reader = Reader()
             return self._reader
 
+    def second_reader(self) -> Reader:
+        with self._loading:
+            if self._second is None:
+                self._second = Reader()
+            return self._second
+
     def warm_up(self) -> None:
         """Load the reader now, so that it doesn't have to happen after you press Collect data."""
 
         def load():
             try:
-                self.reader()
+                self.reader().warm_up()
+                self.second_reader().warm_up()
             except Exception:
                 log.exception("The reader couldn't be loaded")
 
@@ -67,9 +75,9 @@ class Runner:
             if not self._game.bring_to_front() and not self._game.find():
                 raise GameClosed
             camera = self._camera()
-            tools = Tools(self._game, camera, self.reader(), self._stop, self._tell)
+            tools = Tools(self._game, camera, self.reader(), self._stop, self._tell, self.second_reader())
             tools.wait(0.15)  # also waits for a click on Roblox if Windows didn't put it in front
-            macro.play(tools.words(), lambda: tools.wait(0))
+            macro.play(tools.words(), lambda: tools.wait(0), tools.close)
         except Finished as end:
             how, title, detail = "done" if end.ok else "failed", end.title, end.detail
         except Stopped:

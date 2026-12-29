@@ -6,16 +6,15 @@ multiplies them by scale(), so that they are right with every display scaling.
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import threading
 import time
 from typing import Callable
 
-import cv2
 import numpy as np
 
-from . import comb
-from .files import PHOTOS
+from . import comb, facts
 from .honey import place as honey_place
 from .honey import read as read_honey
 from .reader import Reader, has_words, to_number
@@ -40,9 +39,9 @@ class Finished(Exception):
 
 
 class Picture:
-    """A piece of the game window at one moment."""
+    """A piece of the game window at one moment. It's only in the memory, and gone as soon as it was read."""
 
-    __slots__ = ("pixels", "x", "y", "w", "h")
+    __slots__ = ("pixels", "x", "y", "w", "h", "__weakref__")
 
     def __init__(self, pixels: np.ndarray, x: int, y: int) -> None:
         self.pixels, self.x, self.y, self.h, self.w = pixels, x, y, *pixels.shape[:2]
@@ -63,17 +62,24 @@ class Tools:
     Every action goes through wait(), which checks many times per second whether you want to stop and
     whether Roblox is still in front. When it isn't, all keys are released and the macro pauses, so
     nothing is ever typed into another program. After free() Roblox doesn't have to be in front anymore.
+
+    What the macro gives to later() happens in a second thread, with a reader of its own.
     """
 
-    def __init__(self, game, camera, reader: Reader, stop: threading.Event, tell: Callable[..., None]) -> None:
+    def __init__(self, game, camera, reader: Reader, stop: threading.Event, tell: Callable[..., None], second: Reader | None = None) -> None:
         self._game, self._camera, self._reader, self._stop, self._tell = game, camera, reader, stop, tell
+        self._second = second or reader
         self._paused = 0.0  # seconds spent paused so far
         self._busy = True  # whether it needs the game, or only reads pictures that it already has
-        self._photos = 0
+        self._helper: threading.Thread | None = None
+        self._jobs: queue.SimpleQueue = queue.SimpleQueue()
+        self._asked = self._ready = 0  # how many things there were for later, and how many of those are done
+        self._over = False
+        self.mishaps = 0  # how many of those went wrong
 
     @staticmethod
     def names() -> set[str]:
-        return {name for name in vars(Tools) if not name.startswith("_") and name not in ("names", "words")}
+        return {name for name in vars(Tools) if not name.startswith("_") and name not in ("names", "words", "close")}
 
     def words(self) -> dict[str, Callable]:
         return {name: getattr(self, name) for name in self.names()}
@@ -92,6 +98,41 @@ class Tools:
             if left <= 0:
                 return
             time.sleep(min(left, 0.015))
+
+    def later(self, job: Callable[[], object]) -> None:
+        """Do this while the macro goes on: reading a picture that it already has. It starts right away, one after the other."""
+        if self._helper is None:
+            self._helper = threading.Thread(target=self._help, name="read pictures", daemon=True)
+            self._helper.start()
+        self._asked += 1
+        self._jobs.put(job)
+
+    def to_read(self) -> int:
+        """How many things from later() still have to be done."""
+        self.wait(0)
+        return self._asked - self._ready
+
+    def _help(self) -> None:
+        while (job := self._jobs.get()) is not None:
+            try:
+                job()
+            except Stopped:
+                pass
+            except Exception:
+                log.exception("A picture couldn't be read")
+                self.mishaps += 1
+            del job  # and with it the picture
+            self._ready += 1
+
+    def close(self) -> None:
+        """The macro is done, so nothing has to be read anymore."""
+        self._over = True
+        if self._helper:
+            self._jobs.put(None)
+            self._helper.join(3)
+
+    def _eyes(self) -> Reader:
+        return self._second if threading.current_thread() is self._helper else self._reader
 
     # ---------------------------------------------------------- keys and mouse
 
@@ -191,7 +232,7 @@ class Tools:
 
     def read(self, picture: Picture, shortest: float = 0, longest: float = 99999) -> list[Line]:
         """Every line of text, from top to bottom. Skipping lines by their width makes it faster."""
-        found = self._reader.lines(picture.pixels, max(1.0, self.scale()), shortest, longest)
+        found = self._eyes().lines(picture.pixels, max(1.0, self.scale()), shortest, longest)
         lines = [Line(t, picture.x + left, picture.y + top, r - left, b - top) for t, left, top, r, b in found]
         log.info("Read %s", [one.text for one in lines])
         self.wait(0)
@@ -199,7 +240,8 @@ class Tools:
 
     def line(self, picture: Picture, sure: bool = False) -> str:
         """The text on a picture of one line. With sure=True it is empty unless two looks agree."""
-        text = self._reader.sure_line(picture.pixels) if sure else self._reader.line(picture.pixels)
+        reader = self._eyes()
+        text = reader.sure_line(picture.pixels) if sure else reader.line(picture.pixels)
         log.info("Line %r", text)
         self.wait(0)
         return text
@@ -227,17 +269,40 @@ class Tools:
         """The name of the bee whose face is on a small square picture. Empty when it is none of them."""
         return self._reader.face(picture.pixels)
 
+    def wax(self, picture: Picture) -> str:
+        """The name of the wax in a slot of a beequip. Empty when it is none of them."""
+        return self._reader.wax(picture.pixels)
+
     def find_hive(self, picture: Picture) -> list:
         """Where your open hive is on a picture of the whole game: [size, right, down, slots]. The game doesn't always show
         it at the same size. `slots` is how many slots are unlocked in each of the 5 columns, from the bottom to the top."""
         place = comb.find(picture.pixels)
         slots = comb.slots(picture.pixels, place)
         log.info("Hive %.3f of its usual size, %.0f to the right, %.0f down, fits %.2f, slots %s", *place, slots)
-        if place[3] < comb.CLEAR:
-            self.photo("hive that is hard to measure", picture)
         if place[3] <= comb.POOR or max(slots) - min(slots) > 1:
             slots = [10] * 5  # this can't be right, so rather look at too many slots than miss a bee
         return [*place[:3], slots]
+
+    def lit(self, picture: Picture, place: list, column: int, row: int) -> bool:
+        """Whether a bee is gifted, because then the edges of its cell light up. `place` is what find_hive() gave."""
+        return comb.lit(picture.pixels, column, row, place)
+
+    # ---------------------------------------------------------- what is known about the game
+
+    def combo(self, title: str) -> dict | None:
+        """The hive combo with this name, as its "name" and what it "does". A letter of it can be misread."""
+        found = facts.combo_named(title)
+        return {"name": found.name, "does": [f"[Hive Bonus] {text}" for text in found.does]} if found else None
+
+    def combo_places(self, title: str, bee: str, column: int, row: int) -> list[dict]:
+        """Every hive combo has its own shape. So this gives which bee is in which slot, as {(column, row): "Gifted Riley"}, when
+        this bee of it is in this slot. That's a list, because it can have the same bee in it twice."""
+        found = facts.combo_named(title)
+        return found.places(bee, column, row) if found else []
+
+    def combos_in(self, bees: dict) -> list:
+        """The hive combos that bees make: {(column, row): "Riley"} gives [[name, places], ...]. For when the name can't be read."""
+        return [[combo.name, places] for combo, places in facts.combos_in(bees)]
 
     # ---------------------------------------------------------- text
 
@@ -277,14 +342,12 @@ class Tools:
         """Show a row of data in the window. The names become the columns of a table.
 
         With Row and Column (1 to 10 and 1 to 5) it becomes a cell of the hive instead. Adding the same
-        cell again adds to what is already there. A value can be a list, also of pictures.
+        cell again adds to what is already there. A value can be a list, but never a picture.
         """
         log.info("Row %s", values)
         self._tell("row", values={k: self._simple(v) for k, v in values.items()})
 
     def _simple(self, value):
-        if isinstance(value, Picture):
-            return value.pixels.copy()
         if isinstance(value, (list, tuple)):
             return [self._simple(one) for one in value[:50]]
         return value if isinstance(value, (int, float)) else str(value)[:300]
@@ -299,17 +362,11 @@ class Tools:
         """Write something in the log."""
         log.info("Note %s", str(text)[:1000])
 
-    def photo(self, name: str, picture: Picture | None = None) -> None:
-        """Save a picture of the game window in the photos folder, to find out what went wrong."""
-        self._photos += 1
-        if self._photos <= 200:
-            PHOTOS.mkdir(parents=True, exist_ok=True)
-            file = PHOTOS / (re.sub(r"[^\w -]", "", str(name))[:60] + ".png")
-            file.write_bytes(cv2.imencode(".png", (picture or self.look()).pixels)[1].tobytes())
-
     # ---------------------------------------------------------- stopping and pausing
 
     def _need_game(self) -> None:
+        if threading.current_thread() is self._helper:
+            raise RuntimeError("Something for later can't use the game")
         self._busy = True
         self._check()
 
@@ -318,6 +375,10 @@ class Tools:
 
     def _check(self) -> None:
         """Stop or pause if needed."""
+        if threading.current_thread() is self._helper:  # it only reads, and has nothing to do with the game
+            if self._over or self._stop.is_set():
+                raise Stopped
+            return
         if self._should_stop():
             raise Stopped
         if not self._busy or self._game.in_front():

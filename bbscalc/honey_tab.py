@@ -7,14 +7,15 @@ from bisect import bisect_left
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from . import theme
 from .draw import round_pen, write
-from .widgets import Counters, Panel, Tabs, frame, wide_of
+from .widgets import Choices, Counters, Panel, frame, wide_of
 
 PERIODS = (("Last hour", 3600), ("Today", 0), ("7 days", 7 * 86400), ("Everything", 1e12))
 APART = 600  # with more seconds between two readings you weren't playing
+ABOVE = 0.4  # at least so much of a step is above the highest point
 _NAMES = ("", "K", "M", "B", "T", "Qa", "Qi", "Sx")
 
 
@@ -33,18 +34,12 @@ def on_side(steps: list[float]) -> list[str]:
     return [f"{step / 1000**power:,.{decimals}f}{_NAMES[power]}" if step else "0" for step in steps]
 
 
-def length(seconds: float) -> str:
-    """How long: 45 min, or 3 h 20 min."""
-    minutes = max(1, round(seconds / 60))
-    return f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" + (f" {minutes % 60} min" if minutes % 60 else "")
-
-
 def _steps(low: float, high: float, about: int = 4) -> list[float]:
-    """Round numbers for the side of the graph, from at most `low` to at least `high`."""
+    """Round numbers for the side of the graph, from at most `low` to well above `high`, so that the line never touches the top."""
     rough = max(1.0, (high - low) / about)
     size = 10 ** math.floor(math.log10(rough))
     step = next(m * size for m in (1, 2, 2.5, 5, 10) if m * size >= rough * 0.999)
-    return [i * step for i in range(math.floor(low / step + 1e-9), math.ceil(high / step - 1e-9) + 1)]
+    return [i * step for i in range(math.floor(low / step + 1e-9), math.ceil(high / step + ABOVE - 1e-9) + 1)]
 
 
 def _between(low: int, high: int) -> tuple[float, float]:
@@ -230,41 +225,21 @@ class HoneyTab(QWidget):
         super().__init__()
         self._readings = readings
         self.head = Counters("Total honey")
-        self.periods = Tabs([name for name, _ in PERIODS], 16, 34, 116)
+        self.periods = Choices([name for name, _ in PERIODS], 16, 34, 116)
         self.periods.now = 1
         self.periods.changed.connect(lambda _: self.refresh())
-        self.words = QLabel()
-        self.words.setFont(theme.font(16))
-        self.words.setObjectName("quiet")
-        above = QHBoxLayout()
-        above.addWidget(self.words, 1)
-        above.addWidget(self.periods)
-
         self.graph = Graph()
         inside = QWidget()
         rows = QVBoxLayout(inside)
         rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(14)
-        rows.addLayout(above)
+        rows.addWidget(self.periods, 0, Qt.AlignmentFlag.AlignRight)
         rows.addWidget(self.graph, 1)
+        self.panel = Panel(inside, 18)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        box.addWidget(Panel(inside, 18))
+        box.addWidget(self.panel)
         self.refresh()
-
-    def tell(self, problem: str) -> None:
-        self.words.setText(self.about(problem))
-
-    def about(self, problem: str = "") -> str:
-        """How long ago your honey was read. When that should have been sooner, `problem` tells why it wasn't."""
-        if not self._readings:
-            return f"{problem} " * bool(problem) + "Your honey shows up here once it has been read."
-        ago = time.time() - self._readings[-1][0]
-        seconds = max(0, round(ago))
-        when = f"{seconds} second{'s' * (seconds != 1)} ago" if seconds < 90 else f"{length(ago)} ago"
-        if ago > 86400:
-            when = "on " + time.strftime("%d %b, %H:%M", time.localtime(self._readings[-1][0])).lstrip("0")
-        return f"Your honey was read {when}." + f" {problem}" * bool(problem and ago > 32)
 
     def refresh(self) -> None:
         now, (_, period) = time.time(), PERIODS[self.periods.now]

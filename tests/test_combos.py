@@ -1,17 +1,15 @@
-"""The hive combos: the list that comes with the program, and their cards."""
+"""The hive combos: the list that comes with the program, their shapes and their cards."""
 import time
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QPixmap
-from PySide6.QtTest import QTest
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
 from bbscalc.combos import BEE, ICON, ON_ICON, SIDE, Cards, all_known, file_name
 from bbscalc.draw import PICTURES
-from bbscalc.facts import BEES, MUTATIONS
-from bbscalc.grid import BETWEEN, GAP
-from bbscalc.hive import Combo
+from bbscalc.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos
+from bbscalc.grid import BETWEEN
+from bbscalc.hive import Combo, Hive
 
 KNOWN = all_known()
 RED_FACTION = [
@@ -33,33 +31,6 @@ def names(grid):
     return [item.name for item in grid.items]
 
 
-def number(grid, name):
-    return names(grid).index(name)
-
-
-def mouse(grid, spot, kind=QEvent.Type.MouseMove, button=Qt.MouseButton.NoButton):
-    where = grid.viewport().mapToGlobal(spot)
-    QApplication.sendEvent(grid.viewport(), QMouseEvent(kind, spot, where, button, button, Qt.KeyboardModifier.NoModifier))
-
-
-def middle(grid, name):
-    """Of a card, as a place on the window."""
-    return grid.places[number(grid, name)].center() - QPointF(0, grid.verticalScrollBar().value())
-
-
-def point_at(grid, name):
-    mouse(grid, middle(grid, name))
-    end = time.monotonic() + 10
-    while (grid.over is None or grid._grow.currentValue() < 1) and time.monotonic() < end:
-        QTest.qWait(10)
-    grid.grab()
-
-
-def click(grid, name):
-    mouse(grid, middle(grid, name), QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton)
-    grid.grab()
-
-
 def test_the_list():
     assert len(KNOWN) == len({file_name(entry.name).lower() for entry in KNOWN}) == 204
     mutations = {bonus.after.strip(" %") for bonus in MUTATIONS} | {""}
@@ -70,27 +41,73 @@ def test_the_list():
 
 
 def test_the_icons(app):
-    """There is one for every combo and every reward, and those of the combos fit on a card."""
+    """There is one for every combo and every reward, and they fit on a card."""
     for entry in KNOWN:
         icon = QPixmap(str(PICTURES / "combos" / f"{file_name(entry.name)}.png"))
         assert not icon.isNull(), entry.name
-        assert icon.width() * BEE / ON_ICON <= Cards.WIDE - 2 * SIDE and icon.height() * BEE / ON_ICON <= ICON, entry.name
+        assert icon.width() * BEE / ON_ICON <= Cards.WIDE - 2 * SIDE, entry.name
         assert not QPixmap(str(PICTURES / "rewards" / f"{file_name(entry.reward)}.png")).isNull(), entry.reward
 
 
-def test_every_card_is_equally_big(window, combos):
+def test_every_combo_has_its_own_shape():
+    """The bees are next to each other in the hive, and the bees alone already tell which combo it is."""
+    without = [combo.name for combo in hive_combos() if not combo.at]
+    assert without == ["Honey Buds"]  # its icon isn't known yet
+    for combo in hive_combos():
+        if combo.name in without:
+            continue
+        assert len(combo.at) == len(combo.bees) and combo.at[0] == (0, 0)
+        first = combo.bees[0].split()[-1]
+        places = next(found[0] for row in range(3, 7) for column in range(5) if (found := combo.places(first, column, row)))
+        assert sorted(places.values()) == sorted(combo.bees) and len(places) == len(combo.bees)
+        group, check = set(), [next(iter(places))]
+        while check:
+            cell = check.pop()
+            group.add(cell)
+            check += [other for other in Hive._neighbours(*cell) if other in places and other not in group]
+        assert group == set(places), combo.name
+        assert combos_in({cell: bee.split()[-1] for cell, bee in places.items()}) == [(combo, places)], combo.name
+
+
+def test_one_bee_tells_where_the_others_are():
+    red = combo_named("Red Factlon")
+    assert red.name == "Red Faction" and combo_named("Nothing Like It") is None
+    there = {(2, 7): "Gifted Precise", (2, 6): "Gifted Riley", (3, 6): "Gifted Rad"}
+    for bee, column, row in (("Riley", 2, 6), ("Precise", 2, 7), ("Rad", 3, 6)):
+        assert red.places(bee, column, row) == [there]
+    assert not red.places("Rad", 0, 5) and not red.places("Riley", 2, 9) and not red.places("Basic", 2, 6)  # outside the hive
+    assert len(combo_named("Anger Unmanagement").places("Rage", 2, 4)) == 2  # it has two of them
+
+
+def test_what_a_card_shows(combos):
+    """Its icon, the reward, its name and all that it does. Every card is as high as it has to be."""
     grid, bar = combos.grid, combos.grid.verticalScrollBar()
+    heights = {item.name: place.height() for item, place in zip(grid.items, grid.places)}
+    assert len({round(high) for high in heights.values()}) > 10
+    for entry in KNOWN:
+        lines = sum(len(box) for box in Cards.bonuses(entry, grid._wide))
+        assert lines >= len(entry.texts) and heights[entry.name] > ICON + 24 + 22 * lines
+        assert len(Cards.parts(entry, grid._wide, 1.0)) == 3 + len(entry.texts)
+    window = combos.window()
     for wide, high in ((940, 600), (1387, 1040), (2400, 900)):
         window.resize(wide, high)
         QApplication.processEvents()
-        assert len(grid.places) == 204 and len({(place.width(), place.height()) for place in grid.places}) == 1
+        assert len(grid.places) == 204 and len({place.width() for place in grid.places}) == 1
         assert not any(a.intersects(b) for i, a in enumerate(grid.places) for b in grid.places[:i])
         assert all(place.width() >= Cards.WIDE - 1 and place.right() <= grid.viewport().width() for place in grid.places)
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
             bar.setValue(place)
             window.grab()
         bar.setValue(bar.maximum())
-        assert abs(grid.places[-1].bottom() - bar.maximum() - grid.viewport().height()) <= 1 or not bar.maximum()
+        assert abs(max(place.bottom() for place in grid.places) - bar.maximum() - grid.viewport().height()) <= 1
+
+
+def test_first_the_ones_with_the_fewest_bees(combos):
+    entries = combos.grid.items
+    assert [len(entry.bees) for entry in entries] == sorted(len(entry.bees) for entry in entries)
+    for many in (3, 4, 5, 6):
+        some = [entry.name.lower().replace("'", "") for entry in entries if len(entry.bees) == many]
+        assert some == sorted(some) and some
 
 
 def test_cards_are_ready_before_you_scroll_to_them(combos):
@@ -98,73 +115,6 @@ def test_cards_are_ready_before_you_scroll_to_them(combos):
     while combos.grid._todo and time.monotonic() < end:
         QApplication.processEvents()
     assert set(combos.grid._parts) == set(combos.grid.items)
-
-
-def test_open_and_keep_open(combos):
-    """It opens under the mouse, on top of the others. After a click it stays open, and the ones below it move down."""
-    grid = combos.grid
-    before = [place.y() for place in grid.places]
-    point_at(grid, "Aphid Hunters")
-    one = number(grid, "Aphid Hunters")
-    assert grid.over == one and grid.place_of_open().height() == Cards.height(grid.items[one], grid._wide) > Cards.HIGH + 60
-    assert [place.y() for place in grid.places] == before
-    mouse(grid, middle(grid, "Baby Hate"))
-    assert grid.over is None
-    point_at(grid, "Aphid Hunters")
-    click(grid, "Aphid Hunters")
-    QApplication.sendEvent(grid.viewport(), QEvent(QEvent.Type.Leave))
-    assert grid.over is None and grid.is_open(one) and grid.places[one].height() > Cards.HIGH
-    moved = [new.y() - old for new, old in zip(grid.places, before)]
-    below = [i for i, place in enumerate(grid.places) if place.x() == grid.places[one].x() and i > one]
-    row = Cards.HIGH + GAP
-    down = (grid.places[one].height() + GAP) // row * row  # it takes whole rows, so the others stay next to each other
-    assert down and all(moved[i] == (down if i in below else 0) for i in range(204)), moved[:20]
-    assert not any(a.intersects(b) for i, a in enumerate(grid.places) for b in grid.places[:i])
-    click(grid, "Aphid Hunters")
-    assert not grid.is_open(one) and [place.y() for place in grid.places] == before
-    QTest.qWait(150)
-    mouse(grid, middle(grid, "Aphid Hunters") + QPointF(3, 3))
-    QTest.qWait(150)
-    assert grid.over is None  # you just closed it, so the mouse has to go somewhere else first
-    mouse(grid, middle(grid, "Baby Hate"))
-    point_at(grid, "Aphid Hunters")
-    assert grid.over == one
-
-
-def test_a_card_at_the_bottom_opens_upwards(combos):
-    grid, bar = combos.grid, combos.grid.verticalScrollBar()
-    bar.setValue(bar.maximum())
-    QTest.qWait(300)
-    last = names(grid)[-1]
-    point_at(grid, last)
-    place = grid.place_of_open()
-    assert place.contains(grid.places[-1]) and place.top() < grid.places[-1].top() and place.bottom() <= bar.value() + grid.viewport().height() + 1
-    on_window = place.top() - bar.value()
-    click(grid, last)
-    assert grid.is_open(203) and abs(grid.places[-1].top() - bar.value() - on_window) <= 1
-
-
-def test_a_quick_click_brings_it_into_view(combos):
-    grid, bar = combos.grid, combos.grid.verticalScrollBar()
-    bar.setValue(400)
-    low = max(i for i, place in enumerate(grid.places) if place.top() < bar.value() + grid.viewport().height() - 20)
-    spot = grid.places[low].topLeft() + QPointF(20, 10 - bar.value())
-    mouse(grid, spot, QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton)
-    end = time.monotonic() + 10
-    while grid._glide.state() == grid._glide.State.Running and time.monotonic() < end:
-        QTest.qWait(10)
-    assert grid.is_open(low) and abs(grid.places[low].bottom() - bar.value() - grid.viewport().height()) <= 1
-
-
-def test_nothing_opens_while_it_scrolls(combos):
-    grid = combos.grid
-    point_at(grid, "Baby Hate")
-    grid.verticalScrollBar().setValue(300)
-    assert grid.over is None
-    mouse(grid, QPointF(400, 300))
-    QTest.qWait(120)
-    assert grid.over is None
-    grid.grab()
 
 
 def test_search(combos):
@@ -180,7 +130,7 @@ def test_search(combos):
 
 def test_your_own_are_on_top_with_a_gap(window, combos):
     grid = combos.grid
-    assert not grid._lines and number(grid, "Red Faction") > 100
+    assert not grid._lines and names(grid).index("Red Faction") > 50
     for bee in RED_FACTION:
         window._on_row(dict(bee))
     assert names(grid)[0] == "Red Faction" and len(grid.items) == len(set(names(grid))) == 204
@@ -196,5 +146,4 @@ def test_a_misread_name_and_a_new_combo(window, combos):
     combos.put([Combo("Something New", ("[Hive Bonus] +5% Pollen",), "#FFFA62", frozenset(cells))], cells)
     new = combos.grid.items[0]
     assert (new.name, new.texts, new.reward) == ("Something New", ("+5% Pollen",), "") and len(combos.grid.items) == 205
-    point_at(combos.grid, "Something New")
     window.grab()

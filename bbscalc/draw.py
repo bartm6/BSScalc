@@ -1,13 +1,11 @@
 """Draws pictures and text like the game does. The hive and the cards both use it."""
 from __future__ import annotations
 
-import base64
-
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 
 from .theme import game_font
 
@@ -19,26 +17,6 @@ def picture(kind: str, name: str) -> QPixmap | None:
     """One of the pictures that come with the program. kind is the folder: bees, models, faces or beequips."""
     found = QPixmap(str(PICTURES / kind / f"{name}.png"))
     return None if found.isNull() else found
-
-
-def from_game(pixels) -> QPixmap:
-    """A piece of the game window that a macro looked at."""
-    high, wide = pixels.shape[:2]
-    return QPixmap.fromImage(QImage(pixels.tobytes(), wide, high, wide * 3, QImage.Format.Format_BGR888))
-
-
-def to_text(drawn: QPixmap) -> str:
-    """A picture as text, to save it."""
-    buffer = QBuffer()
-    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    drawn.save(buffer, "PNG")
-    return base64.b64encode(buffer.data().data()).decode()
-
-
-def from_text(text: str) -> QPixmap:
-    drawn = QPixmap()
-    drawn.loadFromData(base64.b64decode(text), "PNG")
-    return drawn
 
 
 def as_list(value, between: str = ", ") -> list:

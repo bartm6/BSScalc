@@ -10,6 +10,8 @@ from PySide6.QtWidgets import QApplication
 
 INK = "#1B2A35"  # text
 YELLOW, BODY = "#FFE85D", "#FFEA6D"  # the title of a bee panel, and the rest of it
+TABS = "#FFEA6D", "#FFD884", "#DDE79A", "#FFCBA0"  # the tabs Hive, Collectables, Character and Upgrades, and their pages
+SAND, MOSS, SLATE = "#D5CBB1", "#BECBAE", "#8B9EAB"  # the tabs Stickers, Equipment and Beequips
 EDGE = "#615833"  # the lines around everything
 OLIVE = "#8F8343"  # a tab that isn't open, and behind the numbers of a bee
 OLIVE_EDGE = "#3A3620"  # around white letters on it
@@ -20,7 +22,6 @@ BOARD = "#9BCDD1"  # behind the hive
 GOLD, GOLD_DEEP = "#F2A50F", "#B9730A"  # the wood of the hive
 FAINT = "#8C9AA4"  # can't be used right now
 RED, BLUE = "#C8372D", "#3B82DC"  # the messages of the game
-WHISPER = "#E6D05A"  # on the yellow, for what you only see when you look for it
 
 
 def font(size: float) -> QFont:

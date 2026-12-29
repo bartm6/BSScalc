@@ -7,13 +7,14 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from . import NAME, files, theme, update
+from .beequips import Beequips
 from .combos import Combos
-from .draw import from_text, to_text, write
-from .facts import only_real
+from .draw import write
+from .facts import only_real, without_gaps
 from .game import STOP_KEY, colour_title
 from .hive import SHAPE, Hive
 from .honey import Diary, Watch
@@ -23,11 +24,11 @@ from .overlay import Overlay
 from .runner import Runner
 from .side import Side
 from .tools import Tools
-from .widgets import LINE, Button, Empty, Notice, Panel, Search, Section, Tabs, wide_of
+from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Search, Section, Tabs, wide_of
 
 log = logging.getLogger(__name__)
 HIVE, COLLECTABLES, CHARACTER, UPGRADES = range(4)
-EDGE, GAP, ABOVE = 14, 12, 114  # the room around everything, between two parts, and what is above the hive
+EDGE, GAP, ABOVE = 14, 12, 120  # the room around everything, between two parts, and what is above the hive
 WAIT = 1.0  # seconds between the overlay that goes to the side and the start of the macro
 
 
@@ -77,13 +78,26 @@ class _Bar(QWidget):
         QPainter(self).fillRect(self.rect(), theme.QColor(theme.YELLOW))
 
 
+class _Page(QWidget):
+    """What is below the tabs. It has the colour of the open one."""
+
+    def __init__(self, tabs: Tabs) -> None:
+        super().__init__()
+        self._tabs = tabs
+        tabs.changed.connect(lambda _: self.update())
+
+    def paintEvent(self, _) -> None:
+        QPainter(self).fillRect(self.rect(), theme.QColor(self._tabs.colour))
+
+
 class _Corner(QWidget):
     """The date and the number of this version, in the bottom right corner. Only for who looks for it."""
 
     SIZE = 10
 
-    def __init__(self, parent: QWidget, version: str, made: str) -> None:
-        super().__init__(parent)
+    def __init__(self, page: QWidget, tabs: Tabs, version: str, made: str) -> None:
+        super().__init__(page)
+        self._tabs = tabs
         try:
             day = time.strptime(made[:10], "%Y-%m-%d")
             when = f"{day.tm_mday} {time.strftime('%b %Y', day)}  "
@@ -95,7 +109,7 @@ class _Corner(QWidget):
     def paintEvent(self, _) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        write(p, self.text, self.width() - 2, self.height() / 2, self.SIZE, theme.WHISPER, side="right")
+        write(p, self.text, self.width() - 2, self.height() / 2, self.SIZE, theme.QColor(self._tabs.colour).darker(112), side="right")
 
 
 class Window(QWidget):
@@ -109,7 +123,7 @@ class Window(QWidget):
         self._runner = Runner(game, camera, tell)
         self._macro = Macro(files.built_in(), Tools.names())
         self._diary = Diary(files.HONEY)
-        self._watch = Watch(game, camera, self._runner.reader, self._diary, tell, files.PHOTOS / "honey.png")
+        self._watch = Watch(game, camera, self._runner.reader, self._diary, tell)
         self._playing = False
         self._free = False  # whether you can already use the mouse again
         self._new = False  # whether the next bee is the first one of a new hive
@@ -118,8 +132,6 @@ class Window(QWidget):
         self._updates = update.Updates(version, tell)
 
         self.notice = Notice()
-        self.newer = Button("Update", "yellow", "down", clicked=self._update)
-        self.newer.hide()
         self.go = Button("Collect data", "green", "play", clicked=self._go)
         self.undo = Button("Undo", "yellow", "undo", clicked=self._undo)
         self.reset = Button("Reset", "red", "trash", clicked=self._reset)
@@ -127,23 +139,23 @@ class Window(QWidget):
 
         self.hive = Hive()
         self.side = Side(self.hive)
-        self.combos = Combos()
+        self.combos, self.beequips = Combos(), Beequips()
         self.honey = HoneyTab(self._diary.readings)
         self.overlay = Overlay(game)
         self.collectables = Section(
             ("Hive combos", self.combos, self.combos.search),
-            ("Stickers", Empty("The stickers come here."), Search("Search a sticker")),
-            ("Beequips", Empty("The beequips come here."), Search("Search a beequip")),
+            ("Stickers", Empty("The stickers come here.", theme.SAND), Search("Search a sticker")),
+            ("Beequips", self.beequips, self.beequips.search),
         )
         self.character = Section(
-            ("Equipment", Empty("Your equipment comes here."), None),
+            ("Equipment", Empty("Your equipment comes here.", theme.MOSS), None),
             ("Honey", self.honey, self.honey.head),
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
         self.pages = QStackedWidget()
         for page in (_Board(self.hive, self.side, self.undo, self.reset), self.collectables, self.character, Empty("The upgrades that give you the most honey come here.")):
             self.pages.addWidget(page)
-        self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], 23, 42)
+        self.tabs = Tabs(["Hive", "Collectables", "Character", "Upgrades"], list(theme.TABS), 23, 48, behind=theme.OLIVE)
 
         self._soon = QTimer(self, interval=round(WAIT * 1000), singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._soon.timeout.connect(self._start)
@@ -160,9 +172,10 @@ class Window(QWidget):
         buttons.setContentsMargins(0, 0, EDGE, LINE)
         buttons.setSpacing(8)
         buttons.addStretch(1)
-        for one in (self.newer, self.notice, self.go):
+        for one in (self.notice, self.go):
             buttons.addWidget(one)
-        inside = QVBoxLayout()
+        page = _Page(self.tabs)
+        inside = QVBoxLayout(page)
         inside.setContentsMargins(EDGE, EDGE, EDGE, EDGE)
         inside.addWidget(self.pages)
         box = QVBoxLayout(self)
@@ -170,17 +183,16 @@ class Window(QWidget):
         box.setSpacing(0)
         box.addWidget(bar)
         box.addWidget(self.tabs)
-        box.addLayout(inside, 1)
+        box.addWidget(page, 1)
 
-        self._corner = _Corner(self, version, made)
+        self._corner = _Corner(page, self.tabs, version, made)
+        self.prompt = Prompt(self)
+        self.prompt.wanted.connect(self._update)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumSize(940, 600)
         self._size_for_the_screen()
         self._load_hive()
         self._show_tab(HIVE)
-        self._looker = QTimer(self, interval=1000)
-        self._looker.timeout.connect(self._tell_honey)
-        self._looker.start()
         self._runner.warm_up()
         self._watch.start()
         self._updates.start()
@@ -194,8 +206,11 @@ class Window(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._corner.move(self.width() - self._corner.width() - EDGE + 2, self.height() - self._corner.height())
+        self.layout().activate()
+        page = self._corner.parentWidget()
+        self._corner.move(page.width() - self._corner.width() - EDGE + 2, page.height() - self._corner.height())
         self._corner.raise_()
+        self.prompt.follow()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -210,9 +225,12 @@ class Window(QWidget):
         self._show_buttons()
         if number == CHARACTER:
             self.honey.refresh()
-            self._tell_honey()
         elif number == COLLECTABLES:
-            self.combos.put(self.hive.combos, self.hive.cells)
+            self._put_collectables()
+
+    def _put_collectables(self) -> None:
+        self.combos.put(self.hive.combos, self.hive.cells)
+        self.beequips.put(self.hive.cells)
 
     def _show_buttons(self) -> None:
         """In the corner of the hive is Reset, and after that Undo."""
@@ -272,7 +290,7 @@ class Window(QWidget):
 
     def _set_playing(self, playing: bool) -> None:
         self._playing = playing
-        self.newer.setEnabled(not playing and not self._updates.busy)
+        self.prompt.button.setEnabled(not playing)
         self.go.change(f"Stop ({STOP_KEY})" if playing else "Collect data", "red" if playing else "green", "stop" if playing else "play")
         self._show_buttons()
 
@@ -309,12 +327,6 @@ class Window(QWidget):
         """There is a new reading in the diary."""
         if self.tabs.now == CHARACTER:
             self.honey.refresh()
-            self._tell_honey()
-
-    def _tell_honey(self) -> None:
-        """How long ago your honey was read."""
-        if self.tabs.now == CHARACTER:
-            self.honey.tell(self._watch.problem)
 
     def _on_finished(self, how: str, title: str, detail: str) -> None:
         self._keys.stop()
@@ -342,7 +354,7 @@ class Window(QWidget):
         self._show_buttons()
         self._saver.start()
         if self.tabs.now == COLLECTABLES:
-            self.combos.put(self.hive.combos, self.hive.cells)
+            self._put_collectables()
 
     def _reset(self) -> None:
         cells = self.hive.cells, self.hive.locked
@@ -356,8 +368,7 @@ class Window(QWidget):
 
     def _save_hive(self) -> None:
         """The hive is still there the next time."""
-        simple = lambda v: [simple(one) for one in v] if isinstance(v, list) else {"png": to_text(v)} if isinstance(v, QPixmap) else v
-        bees = [{k: simple(v) for k, v in (bee | {"Column": c + 1, "Row": r + 1}).items()} for (c, r), bee in self.hive.cells.items()]
+        bees = [bee | {"Column": c + 1, "Row": r + 1} for (c, r), bee in self.hive.cells.items()]
         bees += [{"Column": c + 1, "Row": r + 1, "Locked": "yes"} for c, r in sorted(self.hive.locked)]
         try:
             files.write_hive(json.dumps(bees, ensure_ascii=False))
@@ -365,14 +376,14 @@ class Window(QWidget):
             log.exception("The hive couldn't be saved")
 
     def _load_hive(self) -> None:
-        full = lambda v: [full(one) for one in v] if isinstance(v, list) else from_text(v["png"]) if isinstance(v, dict) else v
         cells, locked = {}, set()
         try:
             for bee in json.loads(files.hive() or "[]"):
                 if Hive.takes(bee) and bee.get("Locked"):
                     locked.add((bee["Column"] - 1, bee["Row"] - 1))
                 elif Hive.takes(bee):
-                    cells[bee["Column"] - 1, bee["Row"] - 1] = {k: full(v) for k, v in only_real(bee).items()}
+                    bee.pop("WaxPictures", None)  # older versions kept those
+                    cells[bee["Column"] - 1, bee["Row"] - 1] = without_gaps(only_real(bee), {})
         except (ValueError, TypeError, KeyError, AttributeError):
             log.exception("The saved hive couldn't be read")
         self.hive.fill(cells, locked=locked)
@@ -380,17 +391,16 @@ class Window(QWidget):
     # ---------------------------------------------------------- a newer version
 
     def _on_newer(self, version: str) -> None:
-        self.newer.change(f"Update to v{version}", "yellow", "down")
-        self.newer.setToolTip("Downloads the new version and starts it. Your hive and your honey stay.")
-        self.newer.show()
+        self.prompt.say(f"Version {version} is ready.")
+        self.prompt.slide(True)
 
     def _update(self) -> None:
-        self.newer.setEnabled(False)
         self.go.setEnabled(False)  # the program starts again in a moment
+        self._on_updating(0)
         self._updates.install()
 
     def _on_updating(self, part: float) -> None:
-        self.newer.change(f"Updating {part:.0%}", "yellow", "down")
+        self.prompt.say(f"Getting version {self._updates.found['version']}\u2026", part=part)
 
     def _on_updated(self) -> None:
         """The new version is in place, so make room for it."""
@@ -399,10 +409,8 @@ class Window(QWidget):
         QApplication.quit()
 
     def _on_not_updated(self, why: str) -> None:
-        self._on_newer(self._updates.found["version"])
-        self.newer.setEnabled(True)
         self.go.setEnabled(True)
-        self.notice.say("Couldn't update", why)
+        self.prompt.say(why, bad=True)
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and self.tabs.now == HIVE:
