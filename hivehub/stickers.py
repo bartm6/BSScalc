@@ -1,10 +1,14 @@
-"""Stickers, in the tab Collectables: small icons like in the Sticker Index of the game, and a field to search in them. A click
-on one of them shows its card next to them, with what it gives and where it's from. Your own ones are in the tab User.
+"""Stickers, in the tab Collectables: small icons like in the Sticker Index of the game, and a field to search in them. The ones
+in your Sticker Stack have a green check. A click on one of them shows its card next to them, with what it gives and where it's
+from. Your Sticker Book is in the tab User.
 """
 from __future__ import annotations
 
+import json
+import logging
 import math
 from functools import lru_cache
+from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPixmap
@@ -12,14 +16,49 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .cards import Card, blend, fill_box
-from .draw import PICTURES, lines_of, picture, put_picture, put_sharp, write
+from .draw import PICTURES, lines_of, picture, put_picture, put_sharp, round_pen, write
 from .facts import Sticker, stickers
 from .grid import Grid, Group, Page
 
-CELL, OVER = "#B5AB38", "#C6BC3F"  # behind an icon, and with the mouse on it
+log = logging.getLogger(__name__)
+
+CELL, OVER, CHECK = "#B5AB38", "#C6BC3F", "#77B255"  # behind an icon, and with the mouse on it, and behind the check
 BAR, BODY, BOX, INK = "#FFF940", "#EBD844", "#D8C441", "#26272B"
 EVENT = {"Beesmas": "#D9555A", "Limited": "#8A6BD1"}
 GROUPS = {"Cub Skins": "Cub Skin", "Hive Skins": "Hive Skin", "Vouchers": "Voucher", "Stickers": "Sticker"}  # like in the Index
+
+
+class Album:
+    """Your own stickers. They come from your game, see collect_stickers() in the macro."""
+
+    def __init__(self) -> None:
+        self.book: dict[str, int] | None = None  # how many you have of each in your Sticker Book
+        self.stack: dict[str, bool] | None = None  # whether each of them is in your Sticker Stack
+
+    def put(self, values: dict) -> bool:
+        """What the macro found. Gives whether something changed."""
+        before = self.book, self.stack
+        known = {one.name for one in stickers()}
+        if isinstance(values.get("Book"), dict):
+            self.book = {name: amount for name, amount in values["Book"].items() if name in known and isinstance(amount, int) and amount > 0}
+        if isinstance(values.get("Stack"), dict):  # it can have missed some, and those stay as they were
+            self.stack = (self.stack or {}) | {name: bool(there) for name, there in values["Stack"].items() if name in known}
+        return before != (self.book, self.stack)
+
+    def saved(self) -> str:
+        return json.dumps({"Book": self.book, "Stack": self.stack}, ensure_ascii=False)
+
+    def load(self, text: str | None) -> None:
+        try:
+            self.put(json.loads(text or "{}"))
+        except (ValueError, AttributeError):
+            log.exception("The saved stickers couldn't be read")
+
+
+class Icon(NamedTuple):
+    sticker: Sticker
+    amount: int = 1  # it says how many when there are more
+    check: bool = False
 
 
 class Icons:
@@ -36,13 +75,21 @@ class Icons:
         return wide, wide
 
     @staticmethod
-    def draw(p: QPainter, one: Sticker, wide: float, high: float, over: bool) -> None:
+    def draw(p: QPainter, one: Icon, wide: float, high: float, over: bool) -> None:
         fill_box(p, QRectF(0, 0, wide, high), OVER if over else CELL, 5)
-        ratio, icon = p.device().devicePixelRatioF(), QPixmap(str(PICTURES / "stickers" / f"{one.name}.png"))
+        ratio, icon = p.device().devicePixelRatioF(), QPixmap(str(PICTURES / "stickers" / f"{one.sticker.name}.png"))
         size = round(wide * 0.92 * ratio)
         icon = icon.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         icon.setDevicePixelRatio(ratio)
         put_sharp(p, icon, QPointF(wide / 2, high / 2))
+        if one.amount > 1:
+            write(p, f"x{one.amount}", wide - 5, high - 11, 17, "white", "bold", "right", edge=theme.INK, thick=3.4)
+        if one.check:
+            side = wide * 0.27
+            p.translate(wide - side - 2, high - side - 2)
+            fill_box(p, QRectF(0, 0, side, side), CHECK, side * 0.16)
+            p.setPen(round_pen("white", side * 0.15))
+            p.drawPolyline([QPointF(side * 0.22, side * 0.54), QPointF(side * 0.42, side * 0.74), QPointF(side * 0.79, side * 0.27)])
 
 
 class StickerCard(Card):
@@ -112,9 +159,9 @@ class _Shelf(QWidget):
 
     ROOM = 16  # between the two
 
-    def __init__(self, icons) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.grid = Grid(icons, theme.ALBUM, choosing=True)
+        self.grid = Grid(Icons, theme.ALBUM, choosing=True)
         self.grid.setParent(self)
         self.card = StickerCard(self)
 
@@ -143,20 +190,18 @@ class _Shelf(QWidget):
 
 
 class Stickers(Page):
-    ICONS = Icons
-
-    def __init__(self) -> None:
-        shelf = _Shelf(self.ICONS)
+    def __init__(self, album: Album) -> None:
+        shelf = _Shelf()
         super().__init__("Search a sticker", shelf.grid, theme.ALBUM, shelf)
-        self.shelf, self.card = shelf, shelf.card
+        self.album, self.shelf, self.card = album, shelf, shelf.card
         self.grid.picked.connect(self.open)
         self.card.clicked.connect(lambda part: part == "close" and self.open(None))
 
-    def about(self, one) -> dict:
+    def about(self, one: Icon) -> dict:
         """What is on the card of one of the icons."""
-        return {"Sticker": one}
+        return {"Sticker": one.sticker}
 
-    def open(self, one) -> None:
+    def open(self, one: Icon | None) -> None:
         self.shelf.open(one, self.about(one) if one else {})
 
     def refresh(self) -> None:
@@ -172,5 +217,5 @@ class Stickers(Page):
 
     def groups(self, words: list[str]) -> list[Group]:
         """In the order of the game."""
-        found = [one for one in stickers() if self.fits(one, words)]
-        return [Group([one for one in found if one.kind == kind], name) for name, kind in GROUPS.items()]
+        found, stack = [one for one in stickers() if self.fits(one, words)], self.album.stack or {}
+        return [Group([Icon(one, check=stack.get(one.name, False)) for one in found if one.kind == kind], name) for name, kind in GROUPS.items()]

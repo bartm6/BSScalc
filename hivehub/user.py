@@ -4,8 +4,6 @@ They look the same as in the tab Collectables, only with what yours have: their 
 """
 from __future__ import annotations
 
-import json
-import logging
 from typing import NamedTuple
 
 from PySide6.QtGui import QPainter
@@ -13,12 +11,9 @@ from PySide6.QtGui import QPainter
 from . import theme
 from .beequips import Cards, by_event
 from .cards import BeequipCard
-from .draw import write
-from .facts import BEEQUIPS, Sticker, stickers
+from .facts import BEEQUIPS, stickers
 from .grid import Grid, Group, Page
-from .stickers import Icons, Stickers
-
-log = logging.getLogger(__name__)
+from .stickers import Icon, Stickers
 
 
 # ---------------------------------------------------------- your beequips
@@ -88,62 +83,15 @@ class YourBeequips(Page):
 # ---------------------------------------------------------- your stickers
 
 
-class Yours(NamedTuple):
-    """A sticker in your Sticker Book, or one in your Sticker Stack. Of those you can have only one."""
-
-    sticker: Sticker
-    amount: int = 0  # in the book
-
-
-class _Icons(Icons):
-    @staticmethod
-    def draw(p: QPainter, one: Yours, wide: float, high: float, over: bool) -> None:
-        Icons.draw(p, one.sticker, wide, high, over)
-        if one.amount > 1:
-            write(p, f"x{one.amount}", wide - 5, high - 11, 17, "white", "bold", "right", edge=theme.INK, thick=3.4)
-
-
 class YourStickers(Stickers):
-    """What you have comes from your own game, see collect_stickers() in the macro."""
+    """Your Sticker Book. What is in your Sticker Stack has a check in the tab Collectables."""
 
     NOTHING = "Press Collect data to see your stickers here."
-    ICONS = _Icons
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.book: dict[str, int] | None = None  # how many you have of each
-        self.stack: dict[str, bool] | None = None  # whether each of them is in your Sticker Stack
-
-    def put(self, values: dict) -> bool:
-        """What the macro found. Gives whether something changed."""
-        before = self.book, self.stack
-        known = {one.name for one in stickers()}
-        if isinstance(values.get("Book"), dict):
-            self.book = {name: amount for name, amount in values["Book"].items() if name in known and isinstance(amount, int) and amount > 0}
-        if isinstance(values.get("Stack"), dict):  # it can have missed some, and those stay as they were
-            self.stack = (self.stack or {}) | {name: bool(there) for name, there in values["Stack"].items() if name in known}
-        if before == (self.book, self.stack):
-            return False
-        self.renew()
-        return True
-
-    def saved(self) -> str:
-        return json.dumps({"Book": self.book, "Stack": self.stack}, ensure_ascii=False)
-
-    def load(self, text: str | None) -> None:
-        try:
-            self.put(json.loads(text or "{}"))
-        except (ValueError, AttributeError):
-            log.exception("The saved stickers couldn't be read")
-
-    def about(self, one: Yours) -> dict:
-        name, book, stack = one.sticker.name, self.book or {}, self.stack or {}
-        return {"Sticker": one.sticker, "Yours": (f"In Book: {book.get(name, 0)}", f"In Stack: {'Yes' if stack.get(name) else 'No'}")}
+    def about(self, one: Icon) -> dict:
+        return super().about(one) | {"Yours": (f"In Book: {one.amount}",)}
 
     def groups(self, words: list[str]) -> list[Group]:
         """In the order of the game."""
-        found, book, stack = [one for one in stickers() if self.fits(one, words)], self.book or {}, self.stack or {}
-        return [
-            Group([Yours(one, book[one.name]) for one in found if one.name in book], "Sticker Book"),
-            Group([Yours(one) for one in found if stack.get(one.name)], "Sticker Stack"),
-        ]
+        book = self.album.book or {}
+        return [Group([Icon(one, book[one.name]) for one in stickers() if one.name in book and self.fits(one, words)], "Sticker Book")]

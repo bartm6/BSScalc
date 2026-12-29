@@ -126,7 +126,7 @@ def place_is_free() -> bool:
 
 
 def test_logging_in(there, told, login):
-    page = browse(there.page(login.start()))
+    page = browse(there.page(login.open()))
     assert "You're logged in" in page and "one-time" not in page
     assert told == [("logged_in", {"login": login, "person": roblox.Person("4815", "Zoë the Beekeeper", "zoe_bees", PNG)})]
     until(place_is_free)  # nobody can come in after that
@@ -134,12 +134,12 @@ def test_logging_in(there, told, login):
 
 def test_you_say_no(there, told, login):
     there.agrees = False
-    assert "You didn't log in" in browse(there.page(login.start()))
+    assert "You didn't log in" in browse(there.page(login.open()))
     assert told == [("not_logged_in", {"login": login, "why": ""})] and "/v1/token" not in there.asked
 
 
 def test_only_your_own_page_counts(there, told, login):
-    page = login.start()
+    page = login.open()
     for wrong in (there.page(page, state="something else"), there.page(page, state="é"), f"http://localhost:{roblox.PORT}/favicon.ico"):
         with pytest.raises(urllib.error.HTTPError) as problem:
             browse(wrong)
@@ -149,7 +149,7 @@ def test_only_your_own_page_counts(there, told, login):
 
 
 def test_opening_it_twice_uses_the_code_once(there, told, login):
-    back, seen = there.page(login.start()), []
+    back, seen = there.page(login.open()), []
     both = [threading.Thread(target=lambda: seen.append(browse(back))) for _ in range(2)]
     for one in both:
         one.start()
@@ -167,25 +167,25 @@ def test_every_login_has_its_own_secret(there):
 @pytest.mark.parametrize("part", ["/v1/token", "/v1/userinfo"])
 def test_roblox_has_a_problem(there, told, login, part):
     there.broken = {part}
-    assert "didn't work" in browse(there.page(login.start()))
+    assert "didn't work" in browse(there.page(login.open()))
     (name, details), = told
     assert name == "not_logged_in" and "Try again later" in details["why"]
 
 
 def test_you_can_do_without_a_picture(there, told, login):
     there.broken = {"/headshot"}
-    assert "You're logged in" in browse(there.page(login.start()))
+    assert "You're logged in" in browse(there.page(login.open()))
     assert told[0][1]["person"].picture == b"" and told[0][1]["person"].name == "Zoë the Beekeeper"
 
 
 def test_the_other_picture_when_yours_is_not_ready(there, told, login, monkeypatch):
     monkeypatch.setattr(roblox, "picture_of", lambda number: b"")
-    browse(there.page(login.start()))
+    browse(there.page(login.open()))
     assert told[0][1]["person"].picture == OLD
 
 
 def test_stopping(there, told, login):
-    back = there.page(login.start())
+    back = there.page(login.open())
     login.stop()
     until(place_is_free)
     with pytest.raises(urllib.error.URLError):
@@ -196,12 +196,12 @@ def test_stopping(there, told, login):
 def test_stopping_while_roblox_answers(there, told, login, monkeypatch):
     """The window doesn't listen to it any more, so the page shouldn't say that you're logged in."""
     monkeypatch.setattr(roblox, "_who", lambda code, secret: login.stop() or roblox.Person("1", "a", "a"))
-    assert "too old" in browse(there.page(login.start()))
+    assert "too old" in browse(there.page(login.open()))
 
 
 def test_not_waiting_forever(there, told, login, monkeypatch):
     monkeypatch.setattr(login, "PATIENCE", 0.1)
-    login.start()
+    login.open()
     until(lambda: told)
     assert told == [("not_logged_in", {"login": login, "why": ""})]
     until(place_is_free)
@@ -209,21 +209,30 @@ def test_not_waiting_forever(there, told, login, monkeypatch):
 
 def test_the_window_never_waits_for_the_name_of_this_computer(there, login, monkeypatch):
     monkeypatch.setattr(socket, "getfqdn", lambda *_: pytest.fail("on Windows that can take seconds"))
-    login.start()
+    login.open()
 
 
 @pytest.mark.parametrize("answer", [b"", b"[]", b"{}", b"<html>", b'{"access_token": null}'])
 def test_a_strange_answer(there, told, login, monkeypatch, answer):
     was = there.answer
     monkeypatch.setattr(there, "answer", lambda path, *rest: (200, "text/html", answer) if path == "/v1/userinfo" else was(path, *rest))
-    assert "didn't work" in browse(there.page(login.start()))
+    assert "didn't work" in browse(there.page(login.open()))
     assert told[0][0] == "not_logged_in"
 
 
+def test_clicking_again_opens_the_same_page_and_waits_longer(there, told, login, monkeypatch):
+    monkeypatch.setattr(login, "PATIENCE", 1.0)
+    page, start = login.open(), time.monotonic()
+    time.sleep(0.6)
+    assert login.open() == page and not login.over
+    until(lambda: told)
+    assert time.monotonic() - start > 1.5 and login.over
+
+
 def test_another_program_has_the_place(there, told, login):
-    login.start()
+    login.open()
     with pytest.raises(OSError):
-        roblox.Login(lambda *_, **__: None).start()
+        roblox.Login(lambda *_, **__: None).open()
 
 
 def test_a_new_look(there, told):

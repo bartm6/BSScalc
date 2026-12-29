@@ -95,31 +95,31 @@ def test_search_your_beequips(window, user):
 
 
 def shown(page):
-    """What is in the book and in the stack."""
-    found = {group.name: [(one.sticker.name, one.amount) for one in group.items] for _, group in page.grid.bars}
-    return found.get("Sticker Book", []), found.get("Sticker Stack", [])
+    return [(one.sticker.name, one.amount) for one in page.grid.items]
 
 
-def test_your_stickers(window, user, make_window):
+def test_your_sticker_book(window, user, make_window):
+    """The ones in your Sticker Stack aren't here, but in Collectables with a check."""
     user.tabs.go(1)
     page = window.your_stickers
     assert page.isVisible() and not page.grid.items and page.grid.words == "Press Collect data to see your stickers here."
     window._on_row({"Book": {"Moai": 2, "Red X": 1, "Nothing Like It": 4}, "Stack": {"Red X": True, "Saturn": True, "Moai": False, "Nothing Like It": True}})
-    assert shown(page) == ([("Red X", 1), ("Moai", 2)], [("Red X", 0), ("Saturn", 0)]), "in the order of the game"
+    assert shown(page) == [("Red X", 1), ("Moai", 2)], "in the order of the game"
+    assert [group.name for _, group in page.grid.bars] == ["Sticker Book"] and not any(one.check for one in page.grid.items)
     window.grab()
     window.close()
     again = make_window()
-    assert again.your_stickers.book == {"Moai": 2, "Red X": 1} and again.your_stickers.stack == {"Red X": True, "Saturn": True, "Moai": False}
+    assert again.album.book == {"Moai": 2, "Red X": 1} and again.album.stack == {"Red X": True, "Saturn": True, "Moai": False}
     again._on_row({"Book": {}, "Stack": {"Moai": True, "TNT": False}})  # and then you gave them away
-    assert again.your_stickers.book == {} and again.your_stickers.stack == {"Red X": True, "Saturn": True, "Moai": True, "TNT": False}
+    assert again.album.book == {} and again.album.stack == {"Red X": True, "Saturn": True, "Moai": True, "TNT": False}
 
 
 def test_the_card_of_your_sticker(window, user):
     user.tabs.go(1)
     page, grid = window.your_stickers, window.your_stickers.grid
     window._on_row({"Book": {"Moai": 2, "Red X": 1}, "Stack": {"Red X": True}})
-    for name, amount, says in (("Moai", 2, ("In Book: 2", "In Stack: No")), ("Red X", 0, ("In Book: 1", "In Stack: Yes"))):
-        number = next(i for i, one in enumerate(grid.items) if (one.sticker.name, one.amount) == (name, amount))
+    for name, says in (("Moai", ("In Book: 2",)), ("Red X", ("In Book: 1",))):
+        number = [one.sticker.name for one in grid.items].index(name)
         place = grid.places[number].center() - QPointF(0, grid._shift)
         QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=place.toPoint())
         assert page.card.isVisible() and page.card.values["Sticker"].name == name and page.card.values["Yours"] == says
@@ -129,10 +129,10 @@ def test_the_card_of_your_sticker(window, user):
     QTest.keyClick(window, Qt.Key.Key_Escape)
     assert not page.card.isVisible() and grid.chosen is None
     page.search.entry.setText("moai")
-    assert shown(page) == ([("Moai", 2)], [])
+    assert shown(page) == [("Moai", 2)]
 
 
 def test_a_file_that_is_broken(make_window):
     files.save("stickers", "{oops")
     window = make_window()
-    assert window.your_stickers.book is None and window.your_stickers.stack is None
+    assert window.album.book is None and window.album.stack is None

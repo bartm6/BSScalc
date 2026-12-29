@@ -5,13 +5,14 @@ import cv2
 import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from hivehub import book, files
 from hivehub.facts import stickers
 from hivehub.macro import Macro
-from hivehub.stickers import StickerCard
+from hivehub.stickers import CHECK, Icon, StickerCard
 from hivehub.tools import Tools
 
 NAMES = [one.name for one in stickers()]
@@ -205,7 +206,7 @@ def tab(window):
 
 
 def names(tab):
-    return [one.name for one in tab.grid.items]
+    return [one.sticker.name for one in tab.grid.items]
 
 
 def click(tab, name):
@@ -238,7 +239,7 @@ def test_a_click_shows_its_card(window, tab):
     assert not card.isVisible()
     for name in ("Brown Cub Skin", "Basic White Hive Skin", "Shy Brown Bear", NAMES[-1]):
         click(tab, name)
-        assert card.isVisible() and card.values["Sticker"].name == name == tab.grid.chosen.name
+        assert card.isVisible() and card.values["Sticker"].name == name == tab.grid.chosen.sticker.name
         assert page.contains(card.geometry()) and card.x() > tab.grid.geometry().right()
     card.grab()
     QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=dict(card._spots)["close"].boundingRect().center().toPoint())
@@ -250,9 +251,37 @@ def test_a_click_shows_its_card(window, tab):
     for size in ((940, 600), (1360, 1040)):
         window.resize(*size)
         for one in stickers():
-            tab.open(one)
+            tab.open(Icon(one))
             card.grab()
             assert tab.shelf.rect().contains(card.geometry()), one.name
+
+
+def test_a_check_for_what_is_in_your_sticker_stack(window, tab, make_window):
+    """At the bottom right of the icon, like in the Index of the game."""
+
+    def checked(tab):
+        """What you see: the name of every icon on the first screen with the green of a check in it."""
+        grid, found = tab.grid, []
+        for number, one in enumerate(grid.items[:40]):
+            drawn = grid._card(number).toImage()
+            wide, green = drawn.width(), QColor(CHECK).rgb()
+            seen = [(x / wide, y / wide) for x in range(0, wide, 2) for y in range(0, wide, 2) if drawn.pixel(x, y) == green]
+            assert all(x > 0.65 and y > 0.65 for x, y in seen) or not one.check
+            if one.check:
+                assert len(seen) > 10
+                found.append(one.sticker.name)
+        return found
+
+    assert checked(tab) == [] and not any(one.check for one in tab.grid.items)
+    window._on_row({"Book": {"Moai": 2}, "Stack": {NAMES[1]: True, NAMES[2]: False, NAMES[30]: True, NAMES[-1]: True}})
+    assert checked(tab) == [NAMES[1], NAMES[30]] and [one.sticker.name for one in tab.grid.items if one.check] == [NAMES[1], NAMES[30], NAMES[-1]]
+    window._on_row({"Stack": {NAMES[1]: False}})
+    assert checked(tab) == [NAMES[30]]
+    window.close()
+    again = make_window()
+    again.tabs.go(1)
+    again.collectables.tabs.go(1)
+    assert [one.sticker.name for one in again.stickers.grid.items if one.check] == [NAMES[30], NAMES[-1]]
 
 
 def test_search(tab):

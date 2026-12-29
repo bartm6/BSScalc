@@ -24,7 +24,7 @@ from .macro import Macro
 from .overlay import Overlay
 from .runner import Runner
 from .side import Side
-from .stickers import Stickers
+from .stickers import Album, Stickers
 from .tools import Tools
 from .user import YourBeequips, YourStickers
 from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Section, Tabs, wide_of
@@ -147,7 +147,9 @@ class Window(QWidget):
 
         self.hive = Hive()
         self.side = Side(self.hive)
-        self.combos, self.stickers, self.beequips = Combos(), Stickers(), Beequips()
+        self.album = Album()
+        self.album.load(files.saved("stickers"))
+        self.combos, self.stickers, self.beequips = Combos(), Stickers(self.album), Beequips()
         self.honey = HoneyTab(self._diary.readings)
         self.overlay = Overlay(game)
         self.collectables = Section(
@@ -160,7 +162,7 @@ class Window(QWidget):
             ("Honey", self.honey, self.honey.head),
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
-        self.your_beequips, self.your_stickers = YourBeequips(), YourStickers()
+        self.your_beequips, self.your_stickers = YourBeequips(), YourStickers(self.album)
         self.user = Section(
             ("Beequips", self.your_beequips, self.your_beequips.search),
             ("Stickers", self.your_stickers, self.your_stickers.search),
@@ -208,7 +210,6 @@ class Window(QWidget):
         self.setMinimumSize(940, 600)
         self._size_for_the_screen()
         self._load_hive()
-        self.your_stickers.load(files.saved("stickers"))
         self.account.load(files.saved("user"))
         if self.account.person:
             roblox.look_again(self.account.person, tell)
@@ -327,7 +328,7 @@ class Window(QWidget):
         self.overlay.step(title, detail, part)
 
     def _on_paused(self) -> None:
-        self.notice.say("Paused", "Click on Roblox to go on.", colour=theme.BLUE, stays=True)
+        self.notice.say("Paused", "Click on Roblox to go on.", colour=theme.BLUE)
         self.overlay.pause()
 
     def _on_resumed(self) -> None:
@@ -347,8 +348,10 @@ class Window(QWidget):
                 self.side.open(None)
                 self.hive.fill({})
             self.hive.put(values)
-        elif self.your_stickers.put(values):
-            self._save("stickers", self.your_stickers.saved())
+        elif self.album.put(values):
+            self.stickers.renew()
+            self.your_stickers.renew()
+            self._save("stickers", self.album.saved())
         elif isinstance(values.get("Honey"), int) and self._diary.add(values["Honey"]):
             self._on_honey()
 
@@ -363,6 +366,7 @@ class Window(QWidget):
         self._watch.busy = False
         self.overlay.end()
         self._set_playing(False)
+        self._ahead.start()
         self.notice.hide()
         if how != "stopped":
             self.notice.say(title.rstrip("."), detail, colour=theme.BLUE if how == "done" else theme.RED)
@@ -424,28 +428,22 @@ class Window(QWidget):
     # ---------------------------------------------------------- who you are
 
     def _log_in(self) -> None:
-        """Opens the page of Roblox in your browser. When that is already open, it doesn't wait for it any longer."""
-        if self._login:
-            self._login.stop()
-            self._on_not_logged_in(self._login, "")
-            return
-        login = roblox.Login(self._tell)
+        """Opens the page of Roblox in your browser."""
+        if not self._login or self._login.over:
+            self._login = roblox.Login(self._tell)
         try:
-            page = login.start()
+            page = self._login.open()
         except OSError:
             log.exception("There is no place to come back to")
+            self._login = None
             self.notice.say("Logging in doesn't work now", "Close other windows of HiveHub, or restart your computer.")
             return
-        self._login = login
-        self.account.wait(True)
-        self.notice.say("Log in on the page of Roblox", "It opens in your browser.", colour=theme.BLUE, stays=True)
         if not QDesktopServices.openUrl(QUrl(page)):
-            login.stop()
-            self._on_not_logged_in(login, "Your browser didn't open.")
+            self.notice.say("You're not logged in", "Your browser didn't open.")
 
     def _on_logged_in(self, login: roblox.Login, person: roblox.Person) -> None:
         if login is not self._login:
-            return  # you stopped it just before that
+            return
         self._login = None
         self.account.put(person)
         self._save_account()
@@ -457,9 +455,8 @@ class Window(QWidget):
         if login is not self._login:
             return
         self._login = None
-        self.account.wait(False)
-        if not self._playing:
-            self.notice.say("You're not logged in", why) if why else self.notice.hide()
+        if why and not self._playing:
+            self.notice.say("You're not logged in", why)
 
     def _on_picture(self, person: roblox.Person) -> None:
         if self.account.person and self.account.person.number == person.number:

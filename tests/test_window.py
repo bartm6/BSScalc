@@ -104,6 +104,63 @@ def test_errors_are_in_the_red_block(window):
     assert window.notice.isVisible() and window.notice.colour == theme.RED and window.go.text() == "Collect data"
 
 
+def test_a_message_drops_down_and_fades_away(window):
+    """Below, half way and gone: red is only where the block is at that moment."""
+    notice = window.notice
+    notice.say("Roblox isn't open", "Start Bee Swarm Simulator first.")
+    until(lambda: notice._life.state() == notice._life.State.Running)
+    notice._life.pause()
+    bar, at = notice.parentWidget(), notice.geometry()
+    assert at.top() == 0
+
+    def look(milliseconds: int) -> tuple[int, int]:
+        """The first and the last line of the bar with red in it, at the left edge of the message where no letters are."""
+        notice._life.setCurrentTime(milliseconds)
+        picture = bar.grab().toImage()
+        red = [y for y in range(picture.height()) if picture.pixelColor(at.left() + 4, y).name() == theme.RED.lower()]
+        return (red[0], red[-1]) if red else (-1, -1)
+
+    drop, stay, fade = notice.DROP, notice.STAY, notice.FADE
+    assert (drop, stay) == (260, 3000)
+    first, below = look(0), look(drop // 6)
+    assert first == (-1, -1) and below[0] == 0 and 0 < below[1] < 50  # it comes from behind the top
+    assert look(drop + 10) == look(drop + stay - 10) == (5, 50)
+    assert look(drop + stay + fade // 2) == (-1, -1) and notice.isVisible()  # not as red as before
+    half = bar.grab().toImage().pixelColor(at.left() + 4, 20)
+    assert theme.QColor(theme.RED).green() < half.green() < theme.QColor(theme.YELLOW).green()
+    notice._life.setCurrentTime(drop + stay + fade)
+    assert not notice.isVisible()
+
+
+def test_the_mouse_does_nothing_with_a_message(window):
+    window.notice.say("Roblox isn't open", "Start Bee Swarm Simulator first.")
+    QApplication.processEvents()
+    bar, at = window.notice.parentWidget(), window.notice.geometry().center()
+    assert bar.childAt(at) is None and not window.notice.toolTip()
+    QTest.mouseClick(window.windowHandle(), Qt.MouseButton.LeftButton, pos=bar.mapTo(window, at))
+    assert window.notice.isVisible()
+
+
+def test_a_message_waits_until_you_can_see_it(window):
+    window.hide()
+    window.notice.say("Couldn't find a free hive")
+    QApplication.processEvents()
+    assert window.notice._life.state() == window.notice._life.State.Stopped
+    window.show()
+    until(lambda: window.notice._life.state() == window.notice._life.State.Running)
+
+
+def test_the_next_message_starts_again(window):
+    notice = window.notice
+    notice.say("One")
+    QApplication.processEvents()
+    notice._life.setCurrentTime(notice.DROP + notice.STAY + 10)
+    notice.say("Two")
+    assert (notice._down, notice._clear) == (0.0, 1.0)
+    until(lambda: notice._down == 1.0)
+    assert notice.isVisible() and notice._life.currentTime() < 1500
+
+
 def test_fill_in_a_bee_yourself(window):
     side = window.side
     click_cell(window, 1, 2)
@@ -397,7 +454,7 @@ def test_no_new_version_while_it_collects_data(window):
 
 def test_the_next_tabs_are_ready(window):
     """Shortly after the start their first cards are drawn, so that they are there right away when you open them."""
-    window.your_stickers.put({"Book": {"Moai": 2}})
+    window._on_row({"Book": {"Moai": 2}})
     pages = window.combos, window.stickers, window.beequips, window.your_beequips, window.your_stickers
     until(lambda: not window._ahead.isActive() and not any(page.grid._idle.isActive() for page in pages))
     for page, tabs, number in zip(pages, [window.collectables.tabs] * 3 + [window.user.tabs] * 2, (0, 1, 2, 0, 1)):

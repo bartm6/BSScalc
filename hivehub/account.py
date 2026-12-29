@@ -6,7 +6,7 @@ import base64
 import json
 import logging
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
@@ -16,6 +16,37 @@ from .roblox import Person
 from .widgets import LINE, Button, frame
 
 log = logging.getLogger(__name__)
+
+
+class _LogIn(Button):
+    """After a click it fades for 3 seconds, and counts those where its icon was. By then the page of Roblox is open."""
+
+    WAIT = 3
+
+    def __init__(self, **more) -> None:
+        super().__init__("Log in", "light", "person", **more)
+        self.left = 0  # seconds until you can click again
+        self._clock = QTimer(self, interval=1000)
+        self._clock.timeout.connect(self._count)
+        self.clicked.connect(self._cool_down)
+
+    def _cool_down(self) -> None:
+        self.left = self.WAIT
+        self.setEnabled(False)
+        self._clock.start()
+
+    def _count(self) -> None:
+        self.left -= 1
+        if not self.left:
+            self._clock.stop()
+            self.setEnabled(True)
+        self.update()
+
+    def _draw_icon(self, p: QPainter, spot: QRectF, ink: str, around: str) -> None:
+        if self.left:
+            write(p, str(self.left), spot.center().x(), spot.center().y() + 0.5, 20, ink)
+        else:
+            super()._draw_icon(p, spot, ink, around)
 
 
 class _Head(Button):
@@ -64,13 +95,13 @@ class _Card(QWidget):
 
 
 class Account(QWidget):
-    wanted = Signal()  # you want to log in, or stop with that
+    wanted = Signal()  # you want to log in
     left = Signal()  # you logged out
 
     def __init__(self) -> None:
         super().__init__()
         self.person: Person | None = None
-        self.button = Button("Log in", "light", "person", clicked=lambda: self.wanted.emit())
+        self.button = _LogIn(clicked=lambda: self.wanted.emit())
         self.button.setToolTip("With your Roblox account, on the page of Roblox")
         self.head = _Head(clicked=self._open)
         self.card = _Card(self)
@@ -84,7 +115,6 @@ class Account(QWidget):
     def put(self, person: Person | None) -> None:
         """Show who is logged in, or the button to do that."""
         self.person = person
-        self.wait(False)
         self.button.setVisible(person is None)
         self.head.setVisible(person is not None)
         self.head.head = QPixmap()
@@ -94,10 +124,6 @@ class Account(QWidget):
             self.head.setToolTip(person.name)
             self.head.setAccessibleName(f"Logged in as {person.name}")
         self.head.update()
-
-    def wait(self, waiting: bool) -> None:
-        """The page of Roblox is open in your browser."""
-        self.button.change(*("Cancel", "red", "cross") if waiting else ("Log in", "light", "person"))
 
     def _open(self) -> None:
         self.card.move(self.head.mapToGlobal(QPoint(self.head.width() - self.card.width(), self.head.height() + 6)))

@@ -19,6 +19,7 @@ def head(colour: str) -> bytes:
     return bytes(raw.data())
 
 
+PAGE = "https://apis.roblox.com/oauth/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Flogin&scope=openid%20profile"
 ME = roblox.Person("4815", "Zoë the Beekeeper", "zoe_bees", head("#C81E1E"))
 
 
@@ -34,23 +35,22 @@ def browser(monkeypatch):
             return works[0]
 
     class Login:
-        stopped = False
+        stopped = over = False
 
         def __init__(self, tell):
             self.tell = tell
 
-        def start(self):
+        def open(self):
             if not works[-1]:
                 raise OSError("busy")
-            return "https://apis.roblox.com/oauth/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Flogin&scope=openid%20profile"
+            return PAGE
 
         def stop(self):
             self.stopped = True
 
     monkeypatch.setattr(window_file, "QDesktopServices", Pretend)
     monkeypatch.setattr(roblox, "Login", Login)
-    pages_and_works = pages, works
-    return pages_and_works
+    return pages, works
 
 
 def click(widget):
@@ -68,8 +68,7 @@ def test_logging_in_and_out(window, browser, app):
     assert account.x() > window.go.x() and window.width() - account.geometry().right() - 1 == window_file.EDGE
 
     click(account.button)
-    assert pages == ["https://apis.roblox.com/oauth/v1/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A43117%2Flogin&scope=openid%20profile"]
-    assert account.button.text() == "Cancel" and "page of Roblox" in window.notice.lines[0] and window.notice.colour == theme.BLUE
+    assert pages == [PAGE] and account.button.text() == "Log in" and not window.notice.isVisible()
 
     login = window._login
     login.tell("logged_in", login=login, person=ME)
@@ -109,18 +108,43 @@ def test_a_broken_file(make_window, text):
     assert make_window().account.person is None
 
 
-def test_cancel(window, browser, app):
+def test_it_counts_down_before_you_can_click_again(window, browser, app):
+    pages, _ = browser
+    button = window.account.button
+    looks, wide = [button.grab().toImage()], button.width()
+    click(button)
+    for left in (3, 2, 1):
+        assert button.left == left and not button.isEnabled() and button.width() == wide
+        looks.append(button.grab().toImage())
+        click(button)
+        assert len(pages) == 1
+        button._count()
+    assert not button.left and button.isEnabled() and not button._clock.isActive()
+    assert button.grab().toImage() == looks[0] and all(a != b for i, a in enumerate(looks) for b in looks[:i])
+    login = window._login
+    click(button)
+    assert pages == [PAGE] * 2 and window._login is login  # the same one, so it doesn't matter which page you use
+    login.over = True  # but not when it doesn't wait any more
+    button._count(), button._count(), button._count()
+    click(button)
+    assert len(pages) == 3 and window._login is not login
+
+
+def test_only_the_last_one_counts(window, browser, app):
     click(window.account.button)
     login = window._login
-    click(window.account.button)
-    assert login.stopped and window._login is None and window.account.button.text() == "Log in" and not window.notice.isVisible()
-    login.tell("logged_in", login=login, person=ME)  # it was just too late
+    window._login = None
+    login.tell("logged_in", login=login, person=ME)
+    login.tell("not_logged_in", login=login, why="Something else.")
     app.processEvents()
-    assert window.account.person is None
+    assert window.account.person is None and not window.notice.isVisible()
+
+
+def test_saying_no_is_not_a_problem(window, browser, app):
     click(window.account.button)
-    login.tell("not_logged_in", login=login, why="")  # and it doesn't stop the next one
+    window._login.tell("not_logged_in", login=window._login, why="")
     app.processEvents()
-    assert window.account.button.text() == "Cancel"
+    assert window._login is None and not window.notice.isVisible()
 
 
 def test_what_can_go_wrong(window, browser, app):
@@ -129,15 +153,14 @@ def test_what_can_go_wrong(window, browser, app):
     window._login.tell("not_logged_in", login=window._login, why="Roblox didn't answer right. Try again later.")
     app.processEvents()
     assert window.notice.lines == ("You're not logged in", "Roblox didn't answer right. Try again later.") and window.notice.colour == theme.RED
-    assert window.account.button.text() == "Log in"
 
     works[:] = [False, True]  # there is no browser
-    click(window.account.button)
-    assert window.notice.lines[1] == "Your browser didn't open." and window._login is None and window.account.button.text() == "Log in"
+    window._log_in()
+    assert window.notice.lines[1] == "Your browser didn't open."
 
     works[:] = [True, False]  # another program is in the way
-    click(window.account.button)
-    assert "Logging in doesn't work now" in window.notice.lines[0] and window._login is None and window.account.button.text() == "Log in"
+    window._log_in()
+    assert "Logging in doesn't work now" in window.notice.lines[0] and window._login is None
 
 
 def test_not_while_the_macro_uses_the_mouse(window):
@@ -150,7 +173,6 @@ def test_not_while_the_macro_uses_the_mouse(window):
 def test_coming_back_while_the_macro_runs(window, browser, app, monkeypatch):
     """It counts, but it doesn't take the game away."""
     click(window.account.button)
-    window.notice.hide()
     window._set_playing(True)
     monkeypatch.setattr(window, "_come_forward", lambda: pytest.fail("the game has to stay in front"))
     window._login.tell("logged_in", login=window._login, person=ME)

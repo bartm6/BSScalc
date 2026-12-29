@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QRect, QRectF, QSequentialAnimationGroup, QSize, Qt, QTimer,
+    QVariantAnimation, Signal,
+)  # fmt: skip
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QScrollBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
@@ -150,54 +153,74 @@ class Button(QPushButton):
         """The icon and the text."""
         _, _, _, ink, around = self.LOOKS[self._look]
         y = face.center().y()
-        spot = QRectF(face.left() + 14, y - 10, 20, 20)
+        self._draw_icon(p, QRectF(face.left() + 14, y - 10, 20, 20), ink, around)
+        write(p, self.text(), face.left() + 43, y + 0.5, 20, ink, side="left", edge=around, thick=3)
+
+    def _draw_icon(self, p: QPainter, spot: QRectF, ink: str, around: str) -> None:
         if around:
             icons.paint(p, self._picture, spot, around, 5)
         icons.paint(p, self._picture, spot, ink, 2.4)
-        write(p, self.text(), face.left() + 43, y + 0.5, 20, ink, side="left", edge=around, thick=3)
 
 
 class Notice(QWidget):
-    """A red or blue block with white letters, like the messages of the game. It goes away by itself."""
+    """A red or blue block with white letters, like the messages of the game. It drops down from the top of the window, and
+    fades away after 3 seconds. The mouse goes straight through it."""
 
-    SECONDS, HIGH = 14, 46
+    DROP, STAY, FADE = 260, 3000, 450  # milliseconds
+    HIGH, ROOM = 46, 5  # of the block, and what is above and below it
 
     def __init__(self) -> None:
         super().__init__()
         self.lines: tuple[str, ...] = ()
         self.colour = theme.RED
-        self._timer = QTimer(self, singleShot=True, interval=self.SECONDS * 1000)
-        self._timer.timeout.connect(self.hide)
+        self._new = False  # nobody has seen it yet
+        self._down, self._clear = 1.0, 1.0  # how far it has dropped, and how much of it is still there
+        drop = QVariantAnimation(self, startValue=0.0, endValue=1.0, duration=self.DROP, easingCurve=QEasingCurve.Type.OutCubic)
+        fade = QVariantAnimation(self, startValue=1.0, endValue=0.0, duration=self.FADE)
+        drop.valueChanged.connect(lambda down: self._move(down, 1.0))
+        fade.valueChanged.connect(lambda clear: self._move(1.0, clear))
+        self._life = QSequentialAnimationGroup(self)
+        self._life.addAnimation(drop)
+        self._life.addPause(self.STAY)
+        self._life.addAnimation(fade)
+        self._life.finished.connect(self.hide)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(120)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hide()
 
-    def say(self, *lines: str, colour: str = theme.RED, stays: bool = False) -> None:
-        """Red is for when something went wrong. With `stays` it's there until something else happens."""
+    def say(self, *lines: str, colour: str = theme.RED) -> None:
+        """Red is for when something went wrong."""
         self.lines, self.colour = tuple(line for line in lines if line), colour
         self.setAccessibleName(" ".join(self.lines))
-        self.setToolTip("\n".join(self.lines))
+        self._life.stop()
+        self._new = True
+        self._move(0.0, 1.0)
         self.updateGeometry()
-        self.update()
         self.show()
-        self._timer.stop() if stays else self._timer.start()
+
+    def _move(self, down: float, clear: float) -> None:
+        self._down, self._clear = down, clear
+        self.update()
 
     def _sizes(self) -> list[tuple[str, float]]:
         """The first line is a bit bigger when there are two."""
         return list(zip(self.lines, (17, 15) if len(self.lines) > 1 else (19,)))
 
     def sizeHint(self) -> QSize:
-        return QSize(round(max((wide_of(text, size) for text, size in self._sizes()), default=0)) + 36, self.HIGH)
-
-    def mousePressEvent(self, _) -> None:
-        self.hide()
+        wide = max((wide_of(text, size) for text, size in self._sizes()), default=0)
+        return QSize(round(wide) + 36, self.HIGH + 2 * self.ROOM)
 
     def paintEvent(self, _) -> None:
+        if self._new:  # the time only starts when you can see it, so not when the window is minimised
+            self._new = False
+            self._life.start()
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor(self.colour))
-        middle = QRectF(self.rect()).center()
+        p.setOpacity(self._clear)
+        block = QRectF(0, self.ROOM - (self.ROOM + self.HIGH) * (1 - self._down), self.width(), self.HIGH)
+        p.fillRect(block, QColor(self.colour))
+        middle = block.center()
         for (text, size), y in zip(self._sizes(), (-9.5, 11) if len(self.lines) > 1 else (1,)):
             write(p, text, middle.x(), middle.y() + y, size, "white", room=self.width() - 20)
 

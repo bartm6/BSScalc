@@ -106,9 +106,20 @@ class Login:
         self._secret, self._state = secrets.token_urlsafe(64), secrets.token_urlsafe(24)
         self._answer = ""  # what the page says that you come back to
         self._once, self._done = threading.Lock(), threading.Event()
+        self._page, self._until = "", 0.0
 
-    def start(self) -> str:
-        """Gives the address of the page of Roblox. It raises an OSError when another program is in the way."""
+    @property
+    def over(self) -> bool:
+        return bool(self._answer)
+
+    def open(self) -> str:
+        """Gives the address of the page of Roblox, and waits for you to come back from there. The next time it's the same page,
+        and then it waits longer. It raises an OSError when another program is in the way."""
+        self._until = time.monotonic() + self.PATIENCE
+        self._page = self._page or self._start()
+        return self._page
+
+    def _start(self) -> str:
         login = self
 
         class Page(http.server.BaseHTTPRequestHandler):
@@ -140,13 +151,12 @@ class Login:
         return f"{ROBLOX}/authorize?{urllib.parse.urlencode(about, quote_via=urllib.parse.quote)}"
 
     def stop(self) -> None:
-        """You don't want to wait for it any longer."""
+        """It doesn't have to wait any longer."""
         self._answer = self._answer or self.TOO_LATE
         self._done.set()
 
     def _wait(self, door: _Door) -> None:
-        end = time.monotonic() + self.PATIENCE
-        while not self._done.is_set() and time.monotonic() < end:
+        while not self._done.is_set() and time.monotonic() < self._until:
             door.handle_request()
         door.server_close()
         with self._once:  # when you came back just now, that goes first
@@ -159,7 +169,7 @@ class Login:
         with self._once:
             if not self._answer:
                 answer = self._finish(said)
-                self._answer = self._answer or answer  # you could have stopped it in the meantime
+                self._answer = self._answer or answer  # it could have been stopped in the meantime
             return self._answer
 
     def _finish(self, said: dict[str, str]) -> str:
