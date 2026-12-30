@@ -465,9 +465,8 @@ class Counter(QWidget):
         self._name, self.value = name, "\u2013"
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
-    def put(self, value: str, tip: str = "") -> None:
+    def put(self, value: str) -> None:
         self.value = value or "\u2013"
-        self.setToolTip(tip)
         self.setAccessibleName(f"{self._name}: {self.value}")
         self.updateGeometry()
         self.update()
@@ -502,8 +501,8 @@ class Counters(QWidget):
         for one in self.all.values():
             row.addWidget(one)
 
-    def put(self, name: str, value: str, tip: str = "") -> None:
-        self.all[name].put(value, tip)
+    def put(self, name: str, value: str) -> None:
+        self.all[name].put(value)
 
 
 class Search(QWidget):

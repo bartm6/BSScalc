@@ -107,7 +107,6 @@ def dress(app: QApplication) -> None:
 _SHEET = f"""
 QWidget {{ color: {INK}; }}
 #quiet {{ color: {SOFT}; }}
-QToolTip {{ background: #12110A; border: 2px solid {EDGE}; color: #FFF5E1; padding: 5px 8px; font-size: 15px; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: 0; }}
 QScrollBar:vertical {{ background: {STRIPE}; border: 2px solid {EDGE}; width: 26px; margin: 0 0 0 10px; }}
 QScrollBar::handle:vertical {{ background: #EEF2F5; border-radius: 3px; min-height: 40px; margin: 1px; }}

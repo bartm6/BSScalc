@@ -7,17 +7,18 @@ import time
 from bisect import bisect_left, bisect_right
 from typing import NamedTuple
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from . import theme
 from .draw import round_pen, write
-from .widgets import Choices, Counters, Panel, frame, wide_of
+from .widgets import LINE, Choices, Counters, Panel, frame, wide_of
 
-PERIODS = "Last hour", "Today", "7 days", "Everything"
+PERIODS = "Last hour", "24 hours", "7 days", "Everything"
 APART = 600  # with more seconds between two readings you weren't playing
 ABOVE = 0.15  # at least so much of a step is above the highest point
+AHEAD = 1 / 6  # so much time that still has to come is at the right: 10 minutes behind the last hour, and as wide in the others
 _NAMES = ("", "K", "M", "B", "T", "Qa", "Qi", "Sx")
 
 
@@ -139,14 +140,14 @@ def draw_dot(p: QPainter, where: QPointF, r: float = 6) -> None:
 
 
 def draw_about(p: QPainter, whole: QRectF, spot: QPointF, title: str, words: str) -> None:
-    """What it says about this spot: the same box as the text next to a bee in the game."""
-    wide = max(wide_of(title, 18), wide_of(words, 15, "code")) + 28
+    """What it says about this spot, in a box next to it."""
+    wide = max(wide_of(title, 18), wide_of(words, 15)) + 28
     left = spot.x() + 14 if spot.x() + 14 + wide < whole.width() else spot.x() - 14 - wide
     top = min(max(4, spot.y() - 36), whole.height() - 70)
     frame(p, QRectF(left, top, wide, 32), theme.YELLOW)
     write(p, title, left + wide / 2, top + 16.5, 18, theme.INK)
-    p.fillRect(QRectF(left, top + 32, wide, 30), QColor("#12110A"))
-    write(p, words, left + wide / 2, top + 47, 15, "#FFF5E1", "code")
+    frame(p, QRectF(left, top + 32 - LINE, wide, 32), "white")
+    write(p, words, left + wide / 2, top + 47, 15, theme.INK)
 
 
 def fill_below(p: QPainter, plot: QRectF, line: list[QPointF]) -> None:
@@ -173,7 +174,7 @@ class Graph(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName("Your total honey over time")
         self.points: list[tuple[float, int]] = []  # time and honey
-        self.start, self.end = 0.0, 1.0  # the times at both sides
+        self.start, self.now, self.end = 0.0, 1.0, 1.1  # the times at both sides, and where the line ends
         self._in_days = False
         self._runs: list[list[tuple[float, float]]] = []  # what to draw: the readings, with how they come in and go out
         self._lines: list[list[QPointF]] = []  # the same as places on the graph
@@ -182,23 +183,26 @@ class Graph(QWidget):
         self._left = 60.0  # the room for those
         self._at: int | None = None  # the reading under the mouse
 
-    def put(self, readings: list[tuple[float, int]], start: float, end: float, in_days: bool) -> None:
-        """Show these times of all your readings. When you weren't playing at the start or the end, the line goes on there."""
-        end = max(end, start + 1)  # when the first reading is only just there
-        first, last = bisect_left(readings, (start, 0)), bisect_right(readings, (end, math.inf))
-        self.points, self.start, self.end, self._in_days = readings[first:last], start, end, in_days
+    def put(self, readings: list[tuple[float, int]], start: float, now: float, in_days: bool) -> None:
+        """Show your readings since `start`. When you weren't playing then or now, the line goes on there. It ends at the time that
+        it is now, with some empty time behind it."""
+        now = max(now, start + 1)  # when the first reading is only just there
+        looked = None if self._at is None else self.points[self._at]
+        first, last = bisect_left(readings, (start, 0)), bisect_right(readings, (now, math.inf))
+        self.points, self.start, self.now, self.end, self._in_days = readings[first:last], start, now, now + AHEAD * (now - start), in_days
         shown: list[tuple[float, float]] = list(self.points)
         if first:
-            (before, had), (after, have) = readings[first - 1], shown[0] if shown else (end, readings[first - 1][1])
+            (before, had), (after, have) = readings[first - 1], shown[0] if shown else (now, readings[first - 1][1])
             shown.insert(0, (start, had + (have - had) * (start - before) / max(1, after - before)))
         if shown:
-            shown.append((end, shown[-1][1]))
+            shown.append((now, shown[-1][1]))
             self.steps = _steps(max(honey for _, honey in shown))
             self._names = on_side(self.steps)
             self._left = max(wide_of(name, 15) for name in self._names) + 30
         self._runs = runs_of(shown)
-        if self._at is not None and self._at >= len(self.points):
-            self._at = None
+        if looked:
+            i = bisect_left(self.points, looked)
+            self._at = i if looked in self.points[i : i + 1] else None
         self._lines = []
         self.update()
 
@@ -244,7 +248,7 @@ class Graph(QWidget):
             self.update()
 
     def paintEvent(self, _) -> None:
-        p, plot, points = QPainter(self), self._plot(), self.points
+        p, plot = QPainter(self), self._plot()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QPen(QColor(theme.INK), 2) if self.hasFocus() else Qt.PenStyle.NoPen)
         p.setBrush(QColor(theme.CARD))
@@ -272,15 +276,14 @@ class Graph(QWidget):
         p.setPen(round_pen(theme.GOLD_DEEP, 3.5))
         for line in lines:
             p.drawPolyline(QPolygonF(line))
-        if points:
-            draw_dot(p, self.place(*points[-1]))
+        draw_dot(p, lines[-1][-1])
         if self._at is not None:
-            self._draw_reading(p, plot, self.place(*points[self._at]), points[self._at])
+            self._draw_reading(p, plot, self.place(*self.points[self._at]), self.points[self._at])
 
     def _draw_times(self, p: QPainter, plot: QRectF) -> None:
         """Hours below the place where they are, or a column for every day."""
         if self._in_days:
-            draw_days(p, plot, self.start, self.end, self.width())
+            draw_days(p, plot, self.start, self.end, plot.right())
             return
         for at, words in _moments(self.start, self.end, max(2, int(plot.width() // 110))):
             write(p, words, self._x(at), plot.bottom() + 20, 15, theme.SOFT)
@@ -297,6 +300,8 @@ class Graph(QWidget):
 
 
 class HoneyTab(QWidget):
+    AGAIN = 3000  # milliseconds
+
     def __init__(self, readings: list[tuple[float, int]], fill: str) -> None:
         """`readings` is the list that keeps growing, with (time, honey)."""
         super().__init__()
@@ -316,11 +321,23 @@ class HoneyTab(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.panel)
+        self._clock = QTimer(self, interval=self.AGAIN, timeout=self._go_on)
         self.refresh()
+
+    def showEvent(self, _) -> None:
+        self._clock.start()
+
+    def hideEvent(self, _) -> None:
+        self._clock.stop()
+
+    def _go_on(self) -> None:
+        """The time goes on, also when there is no new reading. It's only drawn again when you can see that."""
+        if time.time() - self.graph.now > (self.graph.end - self.graph.start) / max(1, self.graph.width()):
+            self.refresh()
 
     def refresh(self) -> None:
         now = time.time()
         if self._readings:
             self.head.put("Total honey", full(self._readings[-1][1]))
-        starts = now - 3600, day(now), day(now, -6), self._readings[0][0] if self._readings else now
+        starts = now - 3600, now - 86400, day(now, -6), self._readings[0][0] if self._readings else now
         self.graph.put(self._readings, starts[self.periods.now], now, in_days=self.periods.now > 1)

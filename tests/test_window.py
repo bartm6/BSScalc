@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from hivehub import files, hive, honey_tab, overlay, theme, update
 from hivehub.facts import BEEQUIPS, BEES
+from hivehub.roblox import Person
 
 LEFT = Qt.MouseButton.LeftButton
 PUPPY = {
@@ -133,11 +134,21 @@ def test_a_message_drops_down_and_fades_away(window):
     assert not notice.isVisible()
 
 
+def test_no_black_boxes(window):
+    """No text shows up when the mouse stays on something, also not on what only comes with somebody who is logged in."""
+    window.account.put(Person("4815", "Zoë", "zoe_bees"))
+    window._show_buttons()
+    for page in range(5):
+        window.tabs.go(page)
+        QApplication.processEvents()
+    assert not [one for one in (window, *window.findChildren(QWidget)) if one.toolTip()]
+
+
 def test_the_mouse_does_nothing_with_a_message(window):
     window.notice.say("Roblox isn't open", "Start Bee Swarm Simulator first.")
     QApplication.processEvents()
     bar, at = window.notice.parentWidget(), window.notice.geometry().center()
-    assert bar.childAt(at) is None and not window.notice.toolTip()
+    assert bar.childAt(at) is None
     QTest.mouseClick(window.windowHandle(), Qt.MouseButton.LeftButton, pos=bar.mapTo(window, at))
     assert window.notice.isVisible()
 
@@ -774,7 +785,8 @@ def test_the_honey_graph(window, monkeypatch):
 
 
 def test_the_times_of_the_honey_graph(window, monkeypatch):
-    """Every choice always shows that time: the last hour, today since midnight, 7 whole days, or everything since the first reading."""
+    """Every choice always shows that time: the last hour, the last 24 hours, 7 whole days, or everything since the first reading.
+    The line ends at the time that it is now. Behind it is a bit of time that still has to come."""
     now = time.mktime((2026, 12, 29, 15, 14, 0, 0, 0, -1))
     first, written, graph = now - 41 * 3600, [], window.honey.graph
     readings = [(first + i * 30, 10**9 + i * 10**6) for i in range(20)] + [(now - 5 * 3600 + i * 30, 2 * 10**9 + i * 10**6) for i in range(20)]
@@ -785,22 +797,62 @@ def test_the_times_of_the_honey_graph(window, monkeypatch):
     monkeypatch.setattr(honey_tab, "write", lambda p, text, *_, **__: written.append(text))
     days = ["Wed 23 Dec", "Thu 24 Dec", "Fri 25 Dec", "Sat 26 Dec", "Sun 27 Dec", "Mon 28 Dec", "Tue 29 Dec"]
     midnight = now - 15 * 3600 - 14 * 60
-    for period, start, amount, below in ((0, now - 3600, 0, "14:20"), (1, midnight, 20, "10:00"), (2, midnight - 6 * 86400, 40, days), (3, first, 40, days[-3:])):
+    for period, start, amount, below in ((0, now - 3600, 0, "14:20"), (1, now - 86400, 20, "21:00"), (2, midnight - 6 * 86400, 40, days), (3, first, 40, days[-3:])):
         window.honey.periods.go(period)
         window.honey.refresh()
         written.clear()
         window.grab()
-        assert (graph.start, graph.end, len(graph.points)) == (start, now, amount)
+        assert (graph.start, graph.now, len(graph.points)) == (start, now, amount)
+        assert graph.end == now + (now - start) / 6 and not graph._plot().contains(graph.place(graph.end + (now - start) * 0.01, 1))
         times = [text for text in written if ":" in text or "Dec" in text]
         assert times[: len(days)] == below if isinstance(below, list) else below in times and not any("Dec" in text for text in times)
         assert graph._runs[-1][-1] == (now, readings[-1][1]), "you still have it now"
+        seen, tip, high = graph.grab().toImage(), graph.place(now, readings[-1][1]), graph.height()
+        at = lambda right, up: seen.pixelColor(round(tip.x()) + right, round(high - 44 - (high - 70) * up)).name().upper()
+        below_line = readings[-1][1] / graph.steps[-1] * 0.45
+        assert abs((tip.x() - graph._plot().left()) / graph._plot().width() - 6 / 7) < 0.001
+        assert seen.pixelColor(tip.toPoint()).name().upper() == theme.GOLD.upper(), "the dot is at the end of the line"
+        assert at(-12, below_line) != theme.CARD == at(12, below_line), "and nothing is behind it"
         assert graph._runs[0][0][0] == max(start, first), "the line comes in from the left"
+    now = midnight + 8 * 60  # there is no room for the name of a day that only just is in the empty part
+    window.honey.periods.go(2)
+    window.honey.refresh()
+    written.clear()
+    window.grab()
+    assert [text for text in written if "Dec" in text] == ["Wed 23 Dec", "Thu 24 Dec", "Fri 25 Dec", "Sat 26 Dec", "Sun 27 Dec", "Mon 28 Dec", "Tue 29 Dec"]
     for some in ([], [(now, 5)], [(now + 0.4, 5)], [(now - 1, 5), (now, 6)]):  # when you only just started
         window.honey._readings[:] = some
         for period in range(4):
             window.honey.periods.go(period)
             window.honey.refresh()
             window.grab()
+
+
+def test_the_line_goes_on_while_you_look(window, monkeypatch):
+    """Also when there is no new reading. And the reading that you look at stays the same one."""
+    now = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    graph, tab = window.honey.graph, window.honey
+    tab._readings[:] = [(now[0] - 3700 + i * 30, 10**9 + i * 10**6) for i in range(120)]
+    window.resize(1360, 1000)
+    window.tabs.go(2)
+    tab.parent().parent().tabs.go(1)
+    tab.periods.go(0)
+    QApplication.processEvents()
+    assert tab._clock.isActive() and tab._clock.interval() == 3000 and graph.now == now[0]
+    graph._look(40)
+    seen = graph.points[40]
+    now[0] += 1
+    tab._go_on()
+    assert graph.now == now[0] - 1  # that is less than one pixel
+    now[0] += 60
+    tab._go_on()
+    assert graph.now == now[0] and graph.points[graph._at] == seen and graph._at < 40
+    now[0] += 3600
+    tab._go_on()
+    assert graph._at is None
+    window.tabs.go(0)
+    assert not tab._clock.isActive()
 
 
 def test_no_pictures_are_kept(window, make_window):

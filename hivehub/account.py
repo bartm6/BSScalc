@@ -133,7 +133,6 @@ class Account(QWidget):
         super().__init__()
         self.person: Person | None = None
         self.button = _LogIn(clicked=lambda: self.wanted.emit())
-        self.button.setToolTip("With your Roblox account, on the page of Roblox")
         self.head = _Head(clicked=lambda: self.card.turn())
         self.card = _Card(self.head)
         self.card.leave.clicked.connect(self._leave)
@@ -152,7 +151,6 @@ class Account(QWidget):
         if person:
             self.head.head.loadFromData(person.picture)
             self.card.name, self.card.username = person.name, person.username
-            self.head.setToolTip(person.name)
             self.head.setAccessibleName(f"Logged in as {person.name}")
         self.head.update()
 

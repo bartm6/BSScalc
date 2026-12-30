@@ -151,8 +151,6 @@ class Window(QWidget):
         self.go = Button("Inspect hive", "green", "play", clicked=self._go)
         self.clear, self.undo = Button("Clear", "red", "trash", clicked=self._clear), Button("Undo", "yellow", "undo", clicked=self._undo)
         self.load = Button("Load hive", "green", "down", clicked=self._load)
-        self.clear.setToolTip("Take all bees out of the hive")
-        self.undo.setToolTip("Undo the last thing that you changed (Ctrl+Z)")
         self.account = Account()
         self.account.wanted.connect(self._log_in)
         self.account.left.connect(self._on_left)
@@ -295,7 +293,6 @@ class Window(QWidget):
         """The ones in the corner of the hive. They are gray when there is nothing to do for them."""
         for one, works in ((self.clear, self.hive.cells or self.hive.locked), (self.undo, self._steps), (self.load, self.mine.hive.cells)):
             one.setEnabled(not self._playing and bool(works))
-        self.load.setToolTip("Your own hive" if self.mine.hive.cells else "Press Inspect hive first, or log in")
         self.side.source = "Load hive" if self.mine.hive.cells else "Inspect hive"
         self.side.update()
 
