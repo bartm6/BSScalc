@@ -16,7 +16,8 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VERSION_FILE = join(ROOT, VERSION_NAME);
 const ADDRESS = 'https://github.com/bartm6/HiveHub';
 const OLD_ADDRESS = 'https://github.com/bartm6/BSScalc'; // GitHub sends everything from here on to the new one
-const OLD_FILES = ['bbscalc', 'build/BBScalc.spec']; // these have another name since 0.10
+// These have another name since 0.10, or aren't there anymore since 0.26. Unzipping a new version doesn't take them away.
+const OLD_FILES = ['bbscalc', 'build/BBScalc.spec', 'hivehub/shape.py', 'tests/test_shape.py'];
 const WRANGLER = 'wrangler@4.150.0'; // the program of Cloudflare itself. npm gets it the first time
 const CLOUD_FILE = join(ROOT, 'hivehub/cloud.json'); // where the app finds that part
 const MAX_NORMAL_GIT_FILE = 95 * 1024 * 1024;

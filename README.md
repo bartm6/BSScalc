@@ -2,8 +2,8 @@
 
 Shows your hive of Bee Swarm Simulator. **Inspect hive** plays a macro in the game that reads every bee, with its
 bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities. You can also
-change it: click a slot, or the tab Edit on the card of a bee. **Reset** goes back to your own hive, and
-**Delete** empties it. Collectables has all hive combos, stickers and beequips of the game, with a check on the
+change it: click a slot, or the tab Edit on the card of a bee. **Undo** takes back the last 20 things that you changed, one
+by one. **Clear** empties the hive, and **Load hive** shows your own hive again. Collectables has all hive combos, stickers and beequips of the game, with a check on the
 stickers in your Sticker Stack. User has your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
 Character > Honey shows your total honey over time. With **Log in** it knows who you are on Roblox. Then what you collected
 is also on your other computers, and you can sell it.
@@ -143,7 +143,6 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | File | What it is |
 | --- | --- |
 | hivehub/window.py | The window: the tabs, the messages and Inspect hive |
-| hivehub/shape.py | Keeps the window in its shape when you make it bigger or smaller |
 | hivehub/theme.py | The colours and fonts, measured on the menus of the game |
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
 | hivehub/account.py | Log in, and the head of your character, at the top right |

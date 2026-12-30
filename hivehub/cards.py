@@ -62,7 +62,7 @@ def _hanging(box: QRectF, round_by: float) -> QPainterPath:
 
 
 def draw_button(p: QPainter, box: QRectF, text: str, size: float = 21, look: str = "green", on: bool = False, works: bool = True, down: bool = False) -> None:
-    """One like Inspect hive and Delete, see Button. `on` is whether the mouse is on it, and `down` whether you press it."""
+    """One like Inspect hive and Clear, see Button. `on` is whether the mouse is on it, and `down` whether you press it."""
     (front, over, edge, ink, around), low = Button.LOOKS[look], Button.DEEP - 1 if down else 0
     p.save()
     p.setOpacity(1 if works else 0.45)
@@ -88,6 +88,7 @@ class Card(QWidget):
         self._again = QTimer(self)  # a button to change an amount goes on while you hold it
         self._again.timeout.connect(self._click_again)
         self._held = ""
+        self.holding = False  # whether it's clicked again because you hold a button down
         self._deep: set[str] = set()  # the parts that are a button like Inspect hive
         self._down = ""  # the one of those that you press
         self._entry: QLineEdit | None = None
@@ -152,7 +153,7 @@ class Card(QWidget):
         write(p, text, box.center().x(), box.center().y(), size, "white", room=box.width() - 16, edge="#D03A3620", thick=3.2)
 
     def deep_button(self, p: QPainter, box: QRectF, name: str, text: str, size: float = 21, look: str = "green", works: bool = True) -> None:
-        """One like Inspect hive and Delete, see Button. It does something when you let go of it."""
+        """One like Inspect hive and Clear, see Button. It does something when you let go of it."""
         if works:
             self._deep.add(name)
         draw_button(p, box, text, size, look, self.spot(p, name if works else "", box), works, works and self._down == name)
@@ -248,7 +249,9 @@ class Card(QWidget):
     def _click_again(self) -> None:
         if self._held in (name for name, _ in self._spots):
             self._again.start(70)
+            self.holding = True
             self.clicked.emit(self._held)
+            self.holding = False
         else:
             self._again.stop()
 

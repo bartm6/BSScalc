@@ -40,7 +40,6 @@ def main() -> int:
 
     from . import theme, update
     from .game import Camera, Game
-    from .shape import Shape
     from .window import Window
 
     theme.dress(app)
@@ -51,7 +50,6 @@ def main() -> int:
 
         return run(app, window)
     update.clean_up()
-    window.shape = Shape(window)
     window.show()
     result = app.exec()
     if not window.updates.done:  # otherwise that file is the newer version, and it's starting now

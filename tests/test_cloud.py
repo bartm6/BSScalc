@@ -10,6 +10,7 @@ from conftest import OLD_FILES
 from PySide6.QtWidgets import QApplication
 
 from hivehub import cloud, files, roblox
+from hivehub import window as window_file
 
 SYNC, LOG_OUT = cloud.sync, cloud.log_out  # the real ones, because the windows of the other tests don't have those
 ME, OTHER = roblox.Person("4815", "Zoë", "zoe_bees", b"", "my key"), roblox.Person("99", "Bob", "bob", b"", "his key")
@@ -48,6 +49,8 @@ class Cloudflare:
         if way == "PUT":
             assert set(letter) == {"age", "hive", "book", "stack"} and letter["age"] >= 0
             collected = round(time.time() - letter.pop("age"))
+            if letter == self.accounts.get(person, (0, None))[1]:  # it's the same as what is there
+                return 200, json.dumps({"collected": self.accounts[person][0]}).encode()
             if collected >= self.accounts.get(person, (0, None))[0]:
                 self.accounts[person] = collected, letter
                 return 200, json.dumps({"collected": collected}).encode()
@@ -160,7 +163,7 @@ def test_it_is_on_your_other_computer(there, computer):
     two.collectables.tabs.go(1)
     QApplication.processEvents()
     assert [one.sticker.name for one in two.stickers.grid.items if one.check] == ["Red X", "Saturn"]
-    assert not two.reset.isEnabled()  # because nothing is different
+    assert two.load.isEnabled() and not two.undo.isEnabled()
     two.close()
 
     there.asked.clear()
@@ -179,9 +182,51 @@ def test_what_you_changed_in_the_hive_stays(there, computer):
     there.accounts["4815"] = round(time.time()) + 60, {"hive": [RAGE], "book": {"Moai": 5}, "stack": None}  # from your other computer
     window._sync()
     settle()
-    assert yours(window) == (["Photon", "Spicy"], [], {"Moai": 5}) and window.reset.isEnabled() and window.hive.selected == (4, 4)
-    window._replace(window.reset, window.mine.hive)
+    assert yours(window) == (["Photon", "Spicy"], [], {"Moai": 5}) and window.load.isEnabled() and window.hive.selected == (4, 4)
+    window._load()
     assert yours(window)[0] == ["Rage"]
+    window._undo()
+    assert yours(window)[0] == ["Photon", "Spicy"]
+
+
+def test_load_hive(there, computer):
+    """It's there at once. And at most once a minute it asks whether another computer has something newer."""
+    window = computer()
+    log_in(window)
+    collect(window, SPICY)
+    window.hive.change((4, 4), Bee="Photon", Level=20)
+    there.asked.clear()
+    window._load()
+    settle()
+    assert yours(window)[0] == ["Spicy"] and there.asked == []
+    there.accounts["4815"] = newer = round(time.time()) + 60, {"hive": [RAGE], "book": {}, "stack": None}
+    window._asked -= window_file.FRESH
+    there.wait.clear()
+    window._load()
+    assert yours(window)[0] == ["Spicy"]
+    there.wait.set()
+    settle()
+    assert yours(window)[0] == ["Rage"] and len(there.asked) == 1 and window.mine.saved == newer[0]
+    window._load()
+    settle()
+    assert len(there.asked) == 1 and window.undo.isEnabled()
+    window._undo()
+    assert yours(window)[0] == ["Photon", "Spicy"]  # what came from the other computer isn't something that you did
+
+
+def test_the_same_hive_again(there, computer):
+    """Then nothing is written in your account. What is there stays from the time before."""
+    window = computer()
+    log_in(window)
+    collect(window, SPICY)
+    there.accounts["4815"] = 1000, there.accounts["4815"][1]
+    window.mine.saved = 1000
+    there.asked.clear()
+    collect(window, SPICY)
+    assert there.asked == ["PUT /mine"] and there.accounts["4815"][0] == window.mine.saved == 1000 and window.mine.when > 1000
+    window._sync()
+    settle()
+    assert there.asked[1:] == ["GET /mine?after=1000"] and yours(window)[0] == ["Spicy"]
 
 
 def test_the_newest_counts(there, computer):
@@ -211,7 +256,7 @@ def test_nobody_was_logged_in(there, computer):
     settle()
     assert there.keys == {"his key": "99"} and yours(window)[0] == ["Spicy"]  # it's still on this computer
     log_in(window, OTHER)
-    assert yours(window) == ([], [], {}) and "99" not in there.accounts and not window.reset.isEnabled()
+    assert yours(window) == ([], [], {}) and "99" not in there.accounts and not window.load.isEnabled()
     collect(window, RAGE)
     assert there.accounts["99"][1]["hive"][0]["Bee"] == "Rage"
 
@@ -247,7 +292,7 @@ def test_nothing_changes_while_the_macro_runs(there, computer):
     assert yours(window)[0] == ["Spicy"] and not window.mine.hive.cells
     window._on_finished("stopped", "", "")
     settle()
-    assert yours(window) == (["Spicy"], [], {}) and window.mine.hive.cells[1, 8]["Bee"] == "Rage" and window.reset.isEnabled()
+    assert yours(window) == (["Spicy"], [], {}) and window.mine.hive.cells[1, 8]["Bee"] == "Rage" and window.load.isEnabled()
 
 
 def test_something_new_while_your_account_answers(there, computer):

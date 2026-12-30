@@ -30,6 +30,7 @@ class Side(QWidget):
         self._with_beequip = False  # whether you clicked the beequip of the bee, to see its card too
         self._level = 15  # a new bee starts with the level that you used last
         self.above = 0  # how much room the buttons in the top right corner need
+        self.source = "Inspect hive"  # the button to press for your own hive
         self.setMinimumWidth(300)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -144,7 +145,9 @@ class Side(QWidget):
         p = QPainter(self)
         p.setPen(QColor(theme.INK))
         p.setFont(theme.font(20))
-        words = "Click a bee to see its card." if self.hive.cells else "Press Inspect hive to see your own hive,\nor click a slot to fill it in yourself."
+        words = f"Press {self.source} to see your own hive,\nor click a slot to fill it in yourself."
+        if self.hive.cells:
+            words = "Click a bee to see its card."
         p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, words)
 
     # ---------------------------------------------------------- what you click on
@@ -237,17 +240,20 @@ class Side(QWidget):
         if name == "close" or name == self.values.get("Beequip"):
             self.refresh()
             return
-        self._take_off()
         new = BEEQUIPS[name]
         self._with_beequip = True
-        self._change(
+        self._wear(
             Beequip=name, BeequipLevel=new.level, BeequipColor=new.color, BeequipLimit=new.limit, Potential="5/5",
             BeequipTag="Beesmas" if new.beesmas else "", OnlyFor=list(new.bees), Needs=new.needs, Modifiers=new.complete([]),
         )  # fmt: skip
 
     def _take_off(self) -> None:
         self._with_beequip = False
+        self._wear()
+
+    def _wear(self, **beequip) -> None:
+        """Give the bee this one, or nothing, in place of the beequip that it has."""
         cell = self.hive.selected
         about = ("Beequip", "Potential", "OnlyFor", "Needs", "Modifiers", "Waxes", "WaxKinds")
         rest = {k: v for k, v in self.values.items() if not k.startswith("Beequip") and k not in about}
-        self.hive.fill({**self.hive.cells, cell: rest}, {cell})
+        self.hive.fill({**self.hive.cells, cell: rest | beequip}, {cell})

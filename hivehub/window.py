@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QPainter
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from . import NAME, cloud, files, roblox, theme, update
@@ -15,26 +15,25 @@ from .beequips import Beequips
 from .combos import Combos
 from .draw import write
 from .game import STOP_KEY, colour_title
-from .hive import NOTHING, Contents, Hive
-from .hive import SHAPE as HIVE_SHAPE
+from .hive import NOTHING, SHAPE, Contents, Hive
 from .honey import Diary, Watch
 from .honey_tab import HoneyTab
 from .macro import Macro
 from .mine import Mine
 from .overlay import Overlay
 from .runner import Runner
-from .shape import LEAST, SHAPE, Shape
 from .shop import Shop
 from .side import Side
 from .stickers import Stickers
 from .tools import Tools
 from .user import YourBeequips, YourStickers
-from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Section, Tabs, wide_of
+from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Search, Section, Tabs, wide_of
 
 log = logging.getLogger(__name__)
 HIVE, COLLECTABLES, CHARACTER, MARKET, USER = range(5)
-EDGE, GAP = 14, 12  # the room around everything, and between two parts
-HIGH = 1040  # with this both cards fit next to the hive as big as in the game
+EDGE, GAP, ABOVE = 14, 12, 120  # the room around everything, between two parts, and what is above the hive
+STEPS = 20  # so many things in the hive can be undone
+FRESH = 60  # seconds. After that, Load hive asks your account again whether there is something newer
 WAIT = 1.0  # seconds between the overlay that goes to the side and the start of the macro
 
 
@@ -58,7 +57,7 @@ class _Board(Panel):
 
     @classmethod
     def hive_width(cls, height: float) -> int:
-        return round((height - 2 * cls.ROOM) * HIVE_SHAPE) + 6
+        return round((height - 2 * cls.ROOM) * SHAPE) + 6
 
     def resizeEvent(self, _) -> None:
         room, high = self.ROOM, self.height() - 2 * self.ROOM
@@ -124,8 +123,6 @@ class _Corner(QWidget):
 
 
 class Window(QWidget):
-    RESET, DELETE, UNDO = ("Reset", "yellow", "again"), ("Delete", "red", "trash"), ("Undo", "yellow", "undo")
-
     def __init__(self, game, camera) -> None:
         super().__init__()
         self.setWindowTitle(NAME)
@@ -139,11 +136,12 @@ class Window(QWidget):
         self._watch = Watch(game, camera, self._runner.reader, self._diary, tell)
         self._playing = False
         self._free = False  # whether you can already use the mouse again
-        self.shape: Shape | None = None  # keeps the window in its shape, see __main__.py
         self._pressed_f11 = False
         self._new = False  # whether the next bee is the first one of a new hive
         self.mine = Mine()  # what you collected the last time, without what you changed in the hive after that
-        self._before: tuple[Button, Contents] | None = None  # the button of the hive that you clicked just now, and what was in it
+        self._steps: list[Contents] = []  # what was in the hive before each of the last things that you did to it
+        self._now = NOTHING  # what is in it now
+        self._asked = float("-inf")  # when it looked in your account the last time
         version, made = files.version()
         self.updates = update.Updates(version, tell)
         self._tell = tell
@@ -151,10 +149,10 @@ class Window(QWidget):
 
         self.notice = Notice()
         self.go = Button("Inspect hive", "green", "play", clicked=self._go)
-        self.reset = Button(*self.RESET, clicked=lambda: self._replace(self.reset, self.mine.hive))
-        self.delete = Button(*self.DELETE, clicked=lambda: self._replace(self.delete, NOTHING))
-        for one in (self.reset, self.delete):
-            one.setMinimumWidth(one.sizeHint().width())  # they stay in their places when one of them is Undo
+        self.clear, self.undo = Button("Clear", "red", "trash", clicked=self._clear), Button("Undo", "yellow", "undo", clicked=self._undo)
+        self.load = Button("Load hive", "green", "down", clicked=self._load)
+        self.clear.setToolTip("Take all bees out of the hive")
+        self.undo.setToolTip("Undo the last thing that you changed (Ctrl+Z)")
         self.account = Account()
         self.account.wanted.connect(self._log_in)
         self.account.left.connect(self._on_left)
@@ -192,7 +190,7 @@ class Window(QWidget):
             ("Beequips", self.your_beequips, self.your_beequips.search),
             ("Stickers", self.your_stickers, self.your_stickers.search),
         )
-        self._board = _Board(self.hive, self.side, self.reset, self.delete)
+        self._board = _Board(self.hive, self.side, self.clear, self.undo, self.load)
         self.pages = QStackedWidget()
         for page in (self._board, self.collectables, self.character, self.shop.section, self.user):
             self.pages.addWidget(page)
@@ -248,12 +246,13 @@ class Window(QWidget):
         self.updates.start()
 
     def _size_for_the_screen(self) -> None:
-        """As big as the hive and the cards want to be, when the screen has room for that."""
+        """As big as the hive and the cards want to be, when the screen has room for that. You can give it any other size."""
         screen = QGuiApplication.primaryScreen().availableGeometry()
-        high = min(HIGH, screen.height() * 0.9, screen.width() * 0.96 / SHAPE)
-        least = min(LEAST, high)
-        self.setMinimumSize(round(least * SHAPE), round(least))
-        self.resize(round(high * SHAPE), round(high))
+        high = min(1040, round(screen.height() * 0.9))
+        wide = _Board.hive_width(high - ABOVE - EDGE) + 3 * _Board.ROOM + GAP + 800 + 2 * EDGE
+        wide = min(wide, round(screen.width() * 0.96))
+        self.setMinimumSize(min(940, wide), min(600, high))
+        self.resize(wide, high)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -263,12 +262,6 @@ class Window(QWidget):
         self._corner.raise_()
         self.prompt.follow(page.width() - EDGE - LINE)
         self._ahead.start()
-
-    def nativeEvent(self, kind, message):
-        """Something that Windows says to the window."""
-        if self.shape and self.shape.hears(message):
-            return True, 1
-        return super().nativeEvent(kind, message)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -299,16 +292,12 @@ class Window(QWidget):
                     page.prepare()
 
     def _show_buttons(self) -> None:
-        """In the corner of the hive are Reset and Delete. The one that you clicked is Undo, until you change something."""
-        for one, look, words, works in (
-            (self.reset, self.RESET, "Back to your own hive", self.mine.hive.cells and self.mine.hive != self.hive.contents),
-            (self.delete, self.DELETE, "Take all bees out of the hive", self.hive.cells),
-        ):  # fmt: skip
-            undo = self._before is not None and self._before[0] is one
-            one.change(*self.UNDO if undo else look)
-            one.setToolTip("" if undo else words)
-            one.setEnabled(not self._playing and bool(undo or works))
-        self._board.place_buttons()
+        """The ones in the corner of the hive. They are gray when there is nothing to do for them."""
+        for one, works in ((self.clear, self.hive.cells or self.hive.locked), (self.undo, self._steps), (self.load, self.mine.hive.cells)):
+            one.setEnabled(not self._playing and bool(works))
+        self.load.setToolTip("Your own hive" if self.mine.hive.cells else "Press Inspect hive first, or log in")
+        self.side.source = "Load hive" if self.mine.hive.cells else "Inspect hive"
+        self.side.update()
 
     # ---------------------------------------------------------- playing the macro
 
@@ -405,6 +394,8 @@ class Window(QWidget):
         if Hive.takes(values):
             if self._new:
                 self._new = False
+                if self._steps:  # so that what you made yourself can still come back
+                    self._steps = [*self._steps, self.hive.contents][-STEPS:]
                 self.side.open(None)
                 self.hive.fill({})
             self.hive.put(values)
@@ -425,7 +416,7 @@ class Window(QWidget):
         self.overlay.end()
         self._set_playing(False)
         self._ahead.start()
-        if how == "done":  # when it stops halfway, the last one is still there with Reset
+        if how == "done":  # when it stops halfway, the last one is still there with Load hive
             self.mine.hive = self.hive.contents
             self._on_mine()
         self._sync()
@@ -444,18 +435,40 @@ class Window(QWidget):
     # ---------------------------------------------------------- the hive
 
     def _on_hive(self) -> None:
-        self._before = None
+        """Something in the hive is different. When you did that, you can undo it. What happens while you hold a button down is one
+        thing."""
+        before, self._now = self._now, self.hive.contents
+        if before != self._now and not (self._playing or self.side.bee.holding or self.side.beequip.holding):
+            self._steps = [*self._steps, before][-STEPS:]
         self._show_buttons()
         self._saver.start()
         self._ahead.start()
 
-    def _replace(self, button: Button, contents: Contents) -> None:
-        """You clicked on Reset or Delete, or on the Undo that comes in its place."""
-        now, undo = self.hive.contents, self._before if self._before and self._before[0] is button else None
+    def _replace(self, contents: Contents) -> None:
+        """Show another hive, without counting that as something that you did."""
         self.side.open(None)
-        self.hive.show_all(undo[1] if undo else contents)
-        self._before = None if undo else (button, now)
-        self._show_buttons()
+        self._now = contents
+        self.hive.show_all(contents)
+
+    def _clear(self) -> None:
+        self.side.open(None)
+        self.hive.show_all(NOTHING)
+
+    def _undo(self) -> None:
+        """One thing back, and the next time the one before that."""
+        if self._steps and not self._playing:
+            *self._steps, self._now = self._steps
+            self.hive.show_all(self._now)
+            if not self.side.values:
+                self.side.open(None)  # the bee that was open isn't there anymore
+
+    def _load(self) -> None:
+        """Your own hive. This computer always has the newest one that it knows of, so it's there at once. Another computer can have
+        something newer, and then that comes in its place."""
+        self.side.open(None)
+        self.hive.show_all(self.mine.hive)
+        if time.monotonic() - self._asked > FRESH:
+            self._sync()
 
     def _save_hive(self) -> None:
         """The hive is still there the next time."""
@@ -472,7 +485,7 @@ class Window(QWidget):
         self._show_mine()
         if files.saved("mine") is None:  # it comes from an older version
             self._save("mine", self.mine.text())
-        self.hive.show_all(Contents.read(files.saved("hive")))
+        self._replace(Contents.read(files.saved("hive")))
         self._saver.stop()  # when it couldn't be read, it shouldn't be saved as an empty one
 
     # ---------------------------------------------------------- what is really yours
@@ -493,6 +506,7 @@ class Window(QWidget):
         """What is on this computer and what is in your account become the same: the newest of those two."""
         if self.account.person and not self._playing:
             self._later.stop()
+            self._asked = time.monotonic()
             cloud.sync(self.account.person, self.mine, self._tell)
 
     def _on_synced(self, person: roblox.Person, when: float, collected: int, things: dict | None) -> None:
@@ -501,8 +515,7 @@ class Window(QWidget):
         same = self.hive.contents == self.mine.hive  # so you didn't change anything in it
         if self.mine.take(person.number, collected, things):
             if same:
-                self.side.open(None)
-                self.hive.show_all(self.mine.hive)
+                self._replace(self.mine.hive)
             self._show_mine()
         self._save("mine", self.mine.text())
         self.shop.on_collected()
@@ -593,6 +606,13 @@ class Window(QWidget):
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape and self.tabs.now == HIVE:
             self.side.close_one()
+        elif event.matches(QKeySequence.StandardKey.Undo) and self.tabs.now == HIVE:
+            self._undo()
+        elif event.matches(QKeySequence.StandardKey.Find):  # to the field of the tab that is open, when it has one
+            for field in self.findChildren(Search):
+                if field.isVisible():
+                    field.entry.setFocus(Qt.FocusReason.ShortcutFocusReason)
+                    field.entry.selectAll()  # so that what you type comes in its place
         elif event.key() == Qt.Key.Key_Escape:
             for page in (self.stickers, self.beequips, *self.shop.pages, self.your_beequips, self.your_stickers):
                 if page.isVisible():

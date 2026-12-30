@@ -97,6 +97,30 @@ test('the newest counts, also when another computer sends something old later', 
   assert.ok((await ask(env, 'PUT /mine', { key: two, body: found(-99999) }))[1].collected <= now()); // never from the future
 });
 
+test('the same again is not written again', async () => {
+  const env = place();
+  const [one, two] = [await logIn(env), await logIn(env)];
+  const written = () => env.USERDATA.sqlite.prepare('SELECT total_changes() AS many').get().many;
+  const [spicy, rad] = [HIVE[0], { Column: 1, Row: 2, Bee: 'Rad', Combo: ['A', 'B'] }];
+  const [, { collected }] = await ask(env, 'PUT /mine', { key: one, body: { ...found(600, { Bee: 2, Moai: 1 }), hive: [spicy, rad] } });
+  const [many, people] = [written(), env.USERDATA.rows('people')];
+
+  // the macro read it in another order, or it's your other computer
+  const turned = { stack: { Bee: true }, book: { Moai: 1, Bee: 2 }, hive: [{ Bee: 'Rad', Combo: ['A', 'B'], Row: 2, Column: 1 }, spicy] };
+  for (const [key, age] of [[one, 0], [two, 30], [one, 5000]]) {
+    assert.deepEqual(await ask(env, 'PUT /mine', { key, body: { age, ...turned } }), [200, { collected }]);
+  }
+  assert.deepEqual([written(), env.USERDATA.rows('people')], [many, people]);
+  assert.deepEqual(await ask(env, `GET /mine?after=${collected}`, { key: two }), [200, { collected }]);
+
+  for (const other of [{ book: { Moai: 1, Bee: 3 } }, { book: null }, { hive: [spicy] }, { hive: [spicy, { ...rad, Combo: ['B', 'A'] }] }]) {
+    const [, now_] = await ask(env, 'PUT /mine', { key: one, body: { age: 0, ...turned, ...other } }); // something in it is different
+    assert.ok(now_.collected > collected && !('mine' in now_));
+  }
+  assert.equal(written(), many + 4);
+  assert.deepEqual((await ask(env, 'PUT /mine', { key: two, body: { age: 300, ...turned } }))[1].mine.hive.length, 2); // that is older than what is there
+});
+
 test('you only see and change your own things', async () => {
   const env = place();
   const [me, other] = [await logIn(env), await logIn(env, { sub: '99', name: 'B', preferred_username: 'b' })];

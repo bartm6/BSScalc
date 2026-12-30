@@ -43,10 +43,10 @@ async function login(request, env) {
   return answer({ key });
 }
 
-/** The newest that this person has, when the app has something older. */
-async function newest(env, person, after) {
-  const found = await env.USERDATA.prepare('SELECT collected, CASE WHEN collected > ?2 THEN mine END AS mine FROM people WHERE id = ?1')
-    .bind(person, after)
+/** The newest that this person has, when the app has something older. `has` is what the app has, when that is known. */
+async function newest(env, person, after, has = null) {
+  const found = await env.USERDATA.prepare('SELECT collected, CASE WHEN collected > ?2 AND mine IS NOT ?3 THEN mine END AS mine FROM people WHERE id = ?1')
+    .bind(person, after, has)
     .first();
   // mine is already JSON
   return answer(`{"collected":${found.collected ?? 0}${found.mine ? `,"mine":${found.mine}` : ''}}`);
@@ -56,6 +56,13 @@ async function give(request, env, person) {
   return newest(env, person, Number(new URL(request.url).searchParams.get('after')) || 0);
 }
 
+/** The same things always become the same text, in whatever order they were read. */
+const inOrder = (one) => {
+  if (Array.isArray(one)) return one.map(inOrder);
+  return isObject(one) ? Object.fromEntries(Object.keys(one).sort().map((name) => [name, inOrder(one[name])])) : one;
+};
+
+/** Writing costs a thousand times as much as reading. So when it's the same as what is there already, nothing is written. */
 async function take(request, env, person) {
   const letter = await sent(request);
   const right =
@@ -68,11 +75,14 @@ async function take(request, env, person) {
   if (!right) return no(400, 'this is not a hive');
   // The clock of a computer can be wrong, so the app says how long ago it was.
   const collected = now() - Math.round(Math.min(Math.max(letter.age, 0), LONG_AGO));
-  const mine = JSON.stringify({ hive: letter.hive, book: letter.book, stack: letter.stack });
-  const saved = await env.USERDATA.prepare('UPDATE people SET collected = ?2, mine = ?3 WHERE id = ?1 AND (collected IS NULL OR collected <= ?2)')
+  const hive = letter.hive.toSorted((one, other) => one.Column - other.Column || one.Row - other.Row);
+  const mine = JSON.stringify(inOrder({ hive, book: letter.book, stack: letter.stack }));
+  const saved = await env.USERDATA.prepare(
+    'UPDATE people SET collected = ?2, mine = ?3 WHERE id = ?1 AND (collected IS NULL OR collected <= ?2) AND mine IS NOT ?3',
+  )
     .bind(person, collected, mine)
     .run();
-  if (!saved.meta.changes) return newest(env, person, 0); // another computer has something newer
+  if (!saved.meta.changes) return newest(env, person, 0, mine); // it's the same, or another computer has something newer
   await extra(onlyWhatIsThere(env, person, letter).then(() => offersGone(env)));
   return answer({ collected });
 }

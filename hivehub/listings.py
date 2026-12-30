@@ -304,7 +304,7 @@ class Listings(QWidget):
 
     def resizeEvent(self, _) -> None:
         size, right, top = self.add.sizeHint(), self.width() - Grid.EDGE - self.grid.verticalScrollBar().sizeHint().width(), self.HEAD
-        self.add.setGeometry(right - size.width(), -2, size.width(), 40)
+        self.add.setGeometry(right - size.width(), 0, size.width(), 40)
         self.kinds.setFixedWidth(min(self.TABS, right - size.width() - Grid.EDGE - 10))
         if not self.graph.isHidden():
             part, least, most = self.GRAPH
@@ -514,6 +514,6 @@ class Choosing(QWidget):
         self.closed.emit()
 
     def resizeEvent(self, _) -> None:
-        self.back.move(Grid.EDGE, -2)
+        self.back.move(Grid.EDGE, 0)
         self.back.resize(self.back.sizeHint())
         self.grid.setGeometry(0, Listings.HEAD, self.width(), self.height() - Listings.HEAD)

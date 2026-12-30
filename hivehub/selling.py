@@ -528,7 +528,7 @@ class Selling(QWidget):
         for one in (self.grid, self.owns):
             one.setGeometry(0, self.HEAD, left, self.height() - self.HEAD)
         self.back.resize(self.back.sizeHint().width(), 40)
-        self.back.move(left - self.back.width() - Grid.EDGE - bar, -2)
+        self.back.move(left - self.back.width() - Grid.EDGE - bar, 0)
         self._arrange()
 
     def _arrange(self) -> None:

@@ -72,7 +72,7 @@ def test_only_what_was_collected(window, user, make_window):
     window.hive.remove((0, 1))
     assert names(page) == ["Candy Ring", "Warm Scarf"]
     window.tabs.go(0)
-    QTest.mouseClick(window.delete, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(window.clear, Qt.MouseButton.LeftButton)
     assert not window.hive.cells and names(page) == ["Candy Ring", "Warm Scarf"]
     collect(window, SCARF | {"Beequip": "Kazoo"}, how="failed")
     assert names(page) == ["Candy Ring", "Warm Scarf"], "that one stopped halfway"

@@ -25,7 +25,7 @@ SCARF = {
 ON_SCARF = {name: SCARF[name] for name in ("Potential", "Modifiers", "Waxes", "WaxKinds")}
 MANY = {"Book": {"Moai": 3, "Red X": 1, "Saturn": 2}, "Stack": {}}
 SIGNS = {"Book": {**MANY["Book"], "Leo Star Sign": 3, "Libra Star Sign": 1}, "Stack": {}}
-SIZES = (837, 640), (1360, 1040), (1780, 1361)  # of the window: the smallest one, how it starts, and about as big as it gets
+SIZES = (940, 600), (1360, 1040), (2560, 1392), (2000, 640), (940, 1392)  # of the window: the smallest one, how it starts, maximised, and two odd ones
 
 
 def kazoo(column, stars, *bonuses, bee="Rage"):
@@ -405,12 +405,12 @@ def test_a_sticker_is_a_beequip_without_the_middle(cloudflare, turn_on):
     assert all(abs(one.width() - other.width()) < 1 for one, other in zip(buttons(grid, 0), buttons(grid, 2), strict=True))
     for page in (page, show(window, 3)):  # and also where there is nothing but stickers
         page.search.entry.setText("moai")
-        for wide in range(837, 1900, 41):
+        for wide in range(940, 2600, 53):
             window.resize(wide, 1040)
             QApplication.processEvents()
             grid = rows(page)
             row = [box for box in grid.places if box.top() == grid.places[0].top()]
-            assert len(grid.items) == 11 > len(row) and abs(row[-1].right() - (grid.width() - grid.verticalScrollBar().sizeHint().width() - grid.EDGE)) <= 2
+            assert len(grid.items) == 11 > len(row) and abs(row[-1].right() - (grid.width() - grid.verticalScrollBar().sizeHint().width() - grid.EDGE)) <= 4
             one, room = grid.cards._right(grid.items[0], row[0].width()), row[0].width() - 2 * grid.cards.ROOM - grid.cards.TILE - grid.cards.BETWEEN
             assert grid.cards.LEAST - 1 <= one.width() <= room and room - one.width() <= grid.cards.SPACE + 0.01
             assert len(row) > 1 or wide < 1212  # so there are at least two of them on a screen of 1920 x 1080

@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from hivehub import files, honey_tab, overlay, theme, update
+from hivehub import files, hive, honey_tab, overlay, theme, update
 from hivehub.facts import BEEQUIPS, BEES
 
 LEFT = Qt.MouseButton.LeftButton
@@ -42,8 +42,8 @@ def click(card, name):
 
 def test_the_first_time(window):
     names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
-    assert names == {"Inspect hive", "Log in", "Reset", "Delete"}
-    assert window.windowTitle() == "HiveHub" and not window.reset.isEnabled() and not window.delete.isEnabled() and not window.notice.isVisible()
+    assert names == {"Inspect hive", "Log in", "Clear", "Undo", "Load hive"}
+    assert window.windowTitle() == "HiveHub" and looks(window) == ["Clear", "Undo", "Load hive"] and not window.notice.isVisible()
 
 
 def test_the_tabs(window):
@@ -53,7 +53,7 @@ def test_the_tabs(window):
     for number in range(5):
         window.tabs.go(number)
         window.grab()
-        assert window.pages.currentIndex() == number and window.reset.isVisible() == (number == 0)
+        assert window.pages.currentIndex() == number and window.load.isVisible() == (number == 0)
     for number, section in ((1, window.collectables), (2, window.character), (4, window.user)):
         window.tabs.go(number)
         for part in range(len(section.tabs.names)):
@@ -224,18 +224,27 @@ def test_every_bee_and_beequip_can_be_drawn(window):
         assert window.hive.cells[2, 2]["Beequip"] == name
 
 
+def test_every_size(window):
+    """It's like any other window, so it can have every size and every shape."""
+    assert (window.minimumWidth(), window.minimumHeight()) <= (940, 600) and not window.maximumWidth() < 10_000 > window.maximumHeight()
+    for size in ((940, 600), (2500, 700), (940, 1400), (1280, 1000), (2560, 1392)):
+        window.resize(*size)
+        QApplication.processEvents()
+        assert (window.width(), window.height()) == size
+
+
 def test_the_corner_of_the_hive(window):
-    """Reset and Delete are in the top right corner of the hive, and the cards start right below them. The beequip is next to the
+    """Clear, Undo and Load hive are in the top right corner of the hive, and the cards start right below them. The beequip is next to the
     bee."""
     window._on_row(dict(PUPPY))
     window._on_row(PUPPY | {"Row": 10, "Beequip": "", "Mutation": ""})
-    side, board = window.side, window.reset.parentWidget()
+    side, board = window.side, window.clear.parentWidget()
     for wide, high in ((940, 600), (1200, 1000), (1360, 1040), (1100, 640), (2500, 700)):
         window.resize(wide, high)
         QApplication.processEvents()
-        left, corner = window.reset.geometry(), window.delete.geometry()
+        left, corner = window.undo.geometry(), window.load.geometry()
         assert board.isAncestorOf(window.hive) and board.width() - corner.right() < 24 and corner.y() == left.y() < 24
-        assert 0 < corner.left() - left.right() < 12 and left.left() > window.hive.geometry().right()
+        assert 0 < corner.left() - left.right() < 12 and window.clear.x() > window.hive.geometry().right()
         for show in ("bee", "beequip", "bee picker", "mutation", "beequip picker"):
             side.open((1, 9 if show == "bee" else 8))
             side._with_beequip = show == "beequip"
@@ -253,6 +262,32 @@ def test_the_corner_of_the_hive(window):
     side.open((1, 8))
     side._show_beequip(True)
     assert side.bee.geometry().bottom() < side.beequip.y() and side.rect().adjusted(0, 0, 1, 1).contains(side.beequip.geometry())
+
+
+def test_ctrl_f(window):
+    """It goes to the field to search in, wherever there is one."""
+    find = lambda: QTest.keyClick(window.focusWidget() or window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    pages = {
+        (1, 0): window.combos, (1, 1): window.stickers, (1, 2): window.beequips, (3, 0): window.shop.pages[0], (3, 1): window.shop.pages[1],
+        (3, 2): window.shop.pages[2], (4, 0): window.your_beequips, (4, 1): window.your_stickers,
+    }  # fmt: skip
+    sections = {1: window.collectables, 3: window.shop.section, 4: window.user}
+    for (tab, inside), page in pages.items():
+        window.tabs.go(tab)
+        sections[tab].tabs.go(inside)
+        QApplication.processEvents()
+        assert window.focusWidget() is not page.search.entry
+        page.search.entry.setText("moai")
+        find()
+        assert window.focusWidget() is page.search.entry and page.search.entry.selectedText() == "moai", (tab, inside)
+        find()  # also from the field itself
+        QTest.keyClicks(page.search.entry, "red")
+        assert page.search.entry.text() == "red"
+    for tab in (0, 2):  # there is nothing to search in here
+        window.tabs.go(tab)
+        before = window.focusWidget()
+        find()
+        assert window.focusWidget() is before
 
 
 def test_a_click_next_to_something_closes_nothing(window):
@@ -300,7 +335,7 @@ def test_a_click_next_to_something_closes_nothing(window):
 def test_a_panel_never_gets_too_high(window):
     """Below it is at least as much room as above it, also for a bee with a lot of abilities."""
     window._on_row(PUPPY | {"Bee": "Digital"})
-    side, room = window.side, window.reset.y()  # the board has the same room around everything
+    side, room = window.side, window.clear.y()  # the board has the same room around everything
     for wide, high in ((940, 600), (1360, 1040), (1360, 800), (2500, 1400)):
         window.resize(wide, high)
         QApplication.processEvents()
@@ -315,61 +350,142 @@ def test_a_panel_never_gets_too_high(window):
 
 
 def looks(window):
-    """The two buttons in the corner of the hive, with a * when you can click on it."""
-    return [one.text() + "*" * one.isEnabled() for one in (window.reset, window.delete)]
+    """The buttons in the corner of the hive, with a * when you can click on it."""
+    return [one.text() + "*" * one.isEnabled() for one in (window.clear, window.undo, window.load)]
 
 
-def test_reset_and_delete(window, make_window):
-    """Reset goes back to the hive of the last time that you collected your data, and Delete to an empty one."""
-    assert looks(window) == ["Reset", "Delete"]
+def inspected(window, *rows):
     window._go()
-    window._on_row(dict(PUPPY))
-    window._on_row({"Row": 1, "Column": 1, "Locked": "yes"})
+    for row in rows:
+        window._on_row(dict(row))
     window._on_finished("done", "", "")
-    collected = window.hive.contents
-    assert looks(window) == ["Reset", "Delete*"] and window.mine.hive == collected
+    return window.hive.contents
+
+
+def test_clear_undo_and_load_hive(window, make_window):
+    """Undo takes back what you did, one by one. Also Clear and Load hive."""
+    assert looks(window) == ["Clear", "Undo", "Load hive"]
+    own = inspected(window, PUPPY, {"Row": 1, "Column": 1, "Locked": "yes"})
+    assert looks(window) == ["Clear*", "Undo", "Load hive*"] and window.mine.hive == own  # the macro did that, and not you
+    press(window.load)
+    assert looks(window)[1] == "Undo"  # nothing is different
     window.hive.change((1, 8), Level=20)
+    one = window.hive.contents
     window.hive.change((3, 3), Bee="Rage", Level=3)
-    changed = window.hive.contents
-    assert looks(window) == ["Reset*", "Delete*"]
-    places = [one.geometry() for one in (window.reset, window.delete)]
-
-    press(window.delete)
-    assert not window.hive.cells and not window.hive.locked and looks(window) == ["Reset*", "Undo*"]
-    press(window.delete)
-    assert window.hive.contents == changed and looks(window) == ["Reset*", "Delete*"]
-    press(window.reset)
-    assert window.hive.contents == collected and looks(window) == ["Undo*", "Delete*"]
-    press(window.reset)
-    assert window.hive.contents == changed and looks(window) == ["Reset*", "Delete*"]
-    press(window.delete)
-    press(window.reset)
-    assert window.hive.contents == collected
-    press(window.delete)
-    window.hive.change((0, 0), Bee="Basic", Level=1)  # after that there is nothing to undo any more
-    assert looks(window) == ["Reset*", "Delete*"] and [one.geometry() for one in (window.reset, window.delete)] == places
-
+    two = window.hive.contents
+    press(window.clear)
+    assert not window.hive.cells and not window.hive.locked and looks(window) == ["Clear", "Undo*", "Load hive*"]
+    press(window.load)
+    assert window.hive.contents == own and looks(window) == ["Clear*", "Undo*", "Load hive*"]
+    seen = []
+    while window.undo.isEnabled():
+        press(window.undo)
+        seen.append(window.hive.contents)
+    assert seen == [hive.NOTHING, two, one, own] and looks(window) == ["Clear*", "Undo", "Load hive*"]
+    press(window.load)
+    window.hive.change((0, 0), Bee="Basic", Level=1)
     window.close()
     again = make_window()
-    assert again.mine.hive == collected and set(again.hive.cells) == {(0, 0)} and looks(again) == ["Reset*", "Delete*"]
-    press(again.reset)
-    assert again.hive.contents == collected
+    assert again.mine.hive == own and len(again.hive.cells) == 2 and looks(again) == ["Clear*", "Undo", "Load hive*"]
+    press(again.load)
+    assert again.hive.contents == own
+
+
+def test_undo_what_you_clicked(window):
+    """What one click does, or holding a button down, is one thing. The card of the bee stays open as long as there is one."""
+    window._on_row(dict(PUPPY))
+    window._replace(window.hive.contents)
+    window._steps.clear()
+    side, start = window.side, window.hive.contents
+    click_cell(window, 1, 8)
+    click(side.bee, "show")
+    click(side.bee, "change")
+    click(side.beequip, "beequip")
+    click(side.pickers["beequip"], "Snowglobe")  # in place of the one that it had
+    assert window.hive.cells[1, 8]["Beequip"] == "Snowglobe" and len(window._steps) == 1
+    click(side.bee, "-level")
+    side.bee._held = "-level"
+    for _ in range(5):  # as long as you hold it
+        side.bee.grab()
+        side.bee._click_again()
+    side.bee._again.stop()
+    assert window.hive.cells[1, 8]["Level"] == 9 and len(window._steps) == 2
+    click(side.bee, "type:level")
+    side.bee._entry.setText("25")
+    QTest.keyClick(side.bee._entry, Qt.Key.Key_Return)
+    assert window.hive.cells[1, 8]["Level"] == 25 and len(window._steps) == 3
+    press(window.undo)
+    assert window.hive.cells[1, 8]["Level"] == 9 and side.bee.isVisible() and side.editing and side.values["Level"] == 9
+    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert window.hive.cells[1, 8]["Level"] == 15 and window.hive.cells[1, 8]["Beequip"] == "Snowglobe"
+    window.tabs.go(1)
+    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert len(window._steps) == 1  # there you don't see the hive
+    window.tabs.go(0)
+    press(window.undo)
+    assert window.hive.contents == start and looks(window)[1] == "Undo"
+    QTest.keyClick(window, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert window.hive.contents == start
+
+    click_cell(window, 4, 4)
+    click(side.pickers["bee"], "Rage")
+    assert side.bee.isVisible() and (4, 4) in window.hive.cells
+    press(window.undo)
+    assert window.hive.contents == start and window.hive.selected is None and not side.bee.isVisible()  # that bee is gone
+    click_cell(window, 1, 8)
+    click(side.bee, "change")
+    click(side.bee, "remove")
+    assert not window.hive.cells
+    press(window.undo)
+    assert window.hive.contents == start
+
+
+def test_the_last_20_things(window):
+    for level in range(1, 26):
+        window.hive.change((2, 2), Bee="Rage", Level=level)
+    for level in range(24, 4, -1):
+        press(window.undo)
+        assert window.hive.cells[2, 2]["Level"] == level
+    assert looks(window)[1] == "Undo"
+
+
+def test_what_you_made_stays_after_inspect_hive(window):
+    window.hive.change((2, 2), Bee="Rage", Level=3)
+    window.hive.change((2, 3), Bee="Rad", Level=4)
+    made = window.hive.contents
+    own = inspected(window, PUPPY)
+    assert set(own.cells) == {(1, 8)} and looks(window) == ["Clear*", "Undo*", "Load hive*"]
+    press(window.undo)
+    assert window.hive.contents == made
+    press(window.undo)
+    assert set(window.hive.cells) == {(2, 2)} and window.mine.hive == own
+
+
+def test_the_buttons_fit(window):
+    """Also in a narrow window. They are never on top of a bee."""
+    for number in range(50):
+        window.hive.change((number % 5, number // 5), Bee="Rage", Level=15)
+    for size in ((940, 600), (940, 1100), (940, 1400), (1360, 1040), (2500, 700)):
+        window.resize(*size)
+        QApplication.processEvents()
+        boxes = [one.geometry() for one in (window.clear, window.undo, window.load)]
+        assert all(one.right() < other.left() < one.right() + 12 for one, other in zip(boxes, boxes[1:])) and len({one.y() for one in boxes}) == 1
+        assert boxes[-1].right() < window.clear.parentWidget().width() - 10
+        corner = window.hive.mapFrom(window.clear.parentWidget(), boxes[0].bottomLeft())
+        assert all(window.hive.cell_at(QPointF(corner) + QPointF(x, -y)) is None for x in range(0, 300, 5) for y in range(0, 44, 4)), size
 
 
 def test_a_run_that_stops_halfway(window):
-    """Then the last hive is still there with Reset."""
+    """Then your last hive is still there with Load hive."""
+    before = inspected(window, PUPPY)
     window._go()
-    window._on_row(dict(PUPPY))
-    window._on_finished("done", "", "")
-    before = window.hive.contents
-    window._go()
-    assert looks(window) == ["Reset", "Delete"] and not window.side.isEnabled(), "nobody changes it while the macro fills it"
+    assert looks(window) == ["Clear", "Undo", "Load hive"] and not window.side.isEnabled(), "nobody changes it while the macro fills it"
     click_cell(window, 4, 4)
     assert not window.side.pickers["bee"].isVisible()
     window._on_row(PUPPY | {"Row": 1, "Bee": "Rage"})
     window._on_finished("stopped", "", "")
-    assert [bee["Bee"] for bee in window.hive.cells.values()] == ["Rage"] and looks(window) == ["Reset*", "Delete*"] and window.side.isEnabled()
-    press(window.reset)
+    assert [bee["Bee"] for bee in window.hive.cells.values()] == ["Rage"] and looks(window) == ["Clear*", "Undo", "Load hive*"] and window.side.isEnabled()
+    press(window.load)
     assert window.hive.contents == before
 
 
