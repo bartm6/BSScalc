@@ -7,7 +7,7 @@
  *   PUT    /mine     {age, hive, book, stack}   What you collected just now, or `age` seconds ago
  *   GET    /market?version=12                   What everybody sells and wants, when that changed since version 12
  *   POST   /market   {item, amount, signs ...}  Sell or want something, or change that (worker/market.js). Gives {id}
- *   DELETE /market?id=12                        Take it out
+ *   DELETE /market?id=12                        Unlist it
  *   GET    /prices?item=Moai                    What people really paid for something (worker/prices.js)
  *   POST   /trades   {offer, signs, wants ...}  You buy or sell that, for this price (worker/trades.js). Gives {id}
  *   POST   /trades   {trade, say, server}       Say yes, no, meet, done, stop or seen. Gives {server}

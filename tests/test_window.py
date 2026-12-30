@@ -1,6 +1,7 @@
 """The window: what you see and what the buttons do."""
 import json
 import time
+from itertools import combinations
 
 import pytest
 from PySide6.QtCore import Qt
@@ -41,7 +42,7 @@ def click(card, name):
 
 def test_the_first_time(window):
     names = {button.text() for button in window.findChildren(QPushButton) if button.isVisible()}
-    assert names == {"Collect data", "Log in", "Reset", "Delete"}
+    assert names == {"Inspect hive", "Log in", "Reset", "Delete"}
     assert window.windowTitle() == "HiveHub" and not window.reset.isEnabled() and not window.delete.isEnabled() and not window.notice.isVisible()
 
 
@@ -100,8 +101,8 @@ def test_errors_are_in_the_red_block(window):
     window._game.open = True
     press(window.go)
     assert window._playing and not window.notice.isVisible()
-    window._on_finished("failed", "Couldn't find a free hive.", "Press Collect data to try again.")
-    assert window.notice.isVisible() and window.notice.colour == theme.RED and window.go.text() == "Collect data"
+    window._on_finished("failed", "Couldn't find a free hive.", "Press Inspect hive to try again.")
+    assert window.notice.isVisible() and window.notice.colour == theme.RED and window.go.text() == "Inspect hive"
 
 
 def test_a_message_drops_down_and_fades_away(window):
@@ -330,34 +331,39 @@ def test_a_run_that_stops_halfway(window):
     assert window.hive.contents == before
 
 
-def test_the_tabs_inside_a_tab_have_almost_its_colour(window):
-    """And every page keeps its own colours, with an edge in the colour of its tab."""
-    for number, section, colours in ((1, window.collectables, theme.IN_COLLECTABLES), (2, window.character, theme.IN_CHARACTER), (4, window.user, theme.IN_USER)):
-        assert section.tabs.colours == list(colours) and len(set(colours)) == len(colours)
-        around = theme.QColor(theme.TABS[number])
-        for part, colour in enumerate(map(theme.QColor, colours)):
-            assert abs(colour.hslHue() - around.hslHue()) <= 6 and 0 < around.lightness() - colour.lightness() < 40
-            window.tabs.go(number)
+def test_the_tabs_inside_a_tab(window):
+    """It's easy to see which one is which, also of the ones that aren't open. Every page has an edge in the colour of its tab, and
+    inside of that all of them are the same."""
+    apart = lambda one, other: sum(abs(a - b) for a, b in zip(one.getRgb(), other.getRgb()))
+    for number, section, colours in (
+        (1, window.collectables, theme.IN_COLLECTABLES), (2, window.character, theme.IN_CHARACTER), (3, window.shop.section, theme.IN_MARKET),
+        (4, window.user, theme.IN_USER),
+    ):  # fmt: skip
+        assert section.tabs.colours == list(colours)
+        window.tabs.go(number)
+        for part, colour in enumerate(map(QColor, colours)):
             section.tabs.go(part)
             QApplication.processEvents()
-            panel = section._panels[part]
-            seen = panel.grab().toImage()
+            seen = section._panels[part].grab().toImage()
             ratio = seen.devicePixelRatio()
             assert seen.pixelColor(round(6 * ratio), round(60 * ratio)).name() == colour.name()
-            assert seen.pixelColor(round(16 * ratio), round(60 * ratio)).name() == theme.QColor(panel._back).name() != colour.name()
+            assert seen.pixelColor(round(16 * ratio), round(60 * ratio)).name() == theme.INSIDE.lower()
+            tabs, row = section.tabs, section.tabs.grab().toImage()
+            shown = [row.pixelColor(round((tabs.place(i).left() + 20) * ratio), round((tabs.height() - 6) * ratio)) for i in range(len(colours))]
+            assert shown[part].name() == colour.name() and all(apart(one, other) > 45 for one, other in combinations(shown, 2))
 
 
 def test_a_hive_with_locked_slots(window, make_window):
     slots = [6, 6, 5, 5, 5]
     window._go()
-    window._on_step("Collecting hive data", "Bee 1 of 27", 0.0)
+    window._on_step("Inspecting your hive", "Bee 1 of 27", 0.0)
     for column, high in enumerate(slots):
         for row in range(10 - high):
             window._on_row({"Row": row + 1, "Column": column + 1, "Locked": "yes"})
     window._on_row(dict(PUPPY))
-    window._on_finished("done", "Finished collecting data", "")
+    window._on_finished("done", "Finished inspecting your hive", "")
     assert len(window.hive.locked) == 50 - sum(slots) and set(window.hive.cells) == {(1, 8)}
-    assert window.notice.lines == ("Finished collecting data",) and window.notice.colour == theme.BLUE
+    assert window.notice.lines == ("Finished inspecting your hive",) and window.notice.colour == theme.BLUE
     window.grab()
     window.close()
     again = make_window()
@@ -367,7 +373,7 @@ def test_a_hive_with_locked_slots(window, make_window):
 def test_no_bee_opens_by_itself(window, make_window):
     window._go()
     window._on_row(dict(PUPPY))
-    window._on_finished("done", "Finished collecting data", "")
+    window._on_finished("done", "Finished inspecting your hive", "")
     assert not window.side.bee.isVisible() and window.hive.selected is None
     window.close()
     again = make_window()
@@ -380,7 +386,7 @@ def test_the_bar_on_top_of_the_game(window):
     window._go()
     window._on_step("Going to your hive", "Walking to a free hive", None)
     assert window.overlay._part == 0 and not window.overlay._count
-    window._on_step("Collecting hive data", "14 / 50", 0.28)
+    window._on_step("Inspecting your hive", "14 / 50", 0.28)
     assert window.overlay._part == 0.28 and window.overlay._count == "14 / 50"
     for look in ("warning", "asking", "working", "paused", "done"):
         window.overlay._change(look)
@@ -432,7 +438,7 @@ def test_stop_while_it_waits(window, monkeypatch, look, how):
         window._game.stop_key = True
         until(lambda: not window._playing)
         window._game.stop_key = False
-    assert not window._playing and not window.overlay.isVisible() and window.go.text() == "Collect data"
+    assert not window._playing and not window.overlay.isVisible() and window.go.text() == "Inspect hive"
     assert not started and not window.notice.isVisible()
     assert not any(timer.isActive() for timer in (window._soon, window._keys, window.overlay._later))
     monkeypatch.setattr(overlay, "FIRST", 0.05)

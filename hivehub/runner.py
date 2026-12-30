@@ -1,4 +1,4 @@
-"""Plays the macro in the background when you press Collect data."""
+"""Plays the macro in the background when you press Inspect hive."""
 from __future__ import annotations
 
 import logging
@@ -41,7 +41,7 @@ class Runner:
             return self._second
 
     def warm_up(self) -> None:
-        """Load the reader now, so that it doesn't have to happen after you press Collect data."""
+        """Load the reader now, so that it doesn't have to happen after you press Inspect hive."""
 
         def load():
             try:
@@ -58,7 +58,7 @@ class Runner:
         self._game.stop_key_pressed()  # forget an earlier press
 
     def start(self, macro: Macro) -> None:
-        self._thread = threading.Thread(target=self._run, args=(macro,), name="collect data", daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(macro,), name="inspect hive", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -84,7 +84,7 @@ class Runner:
             how, title = "stopped", "Stopped."
         except GameClosed:
             how, title = "closed", "Roblox isn't open."
-            detail = "Start Bee Swarm Simulator, then press Collect data again."
+            detail = "Start Bee Swarm Simulator, then press Inspect hive again."
         except Exception as problem:
             log.exception("The macro stopped because of a mistake")
             line = line_of(problem)

@@ -164,7 +164,7 @@ class Overlay(QWidget):
         if self._look == "paused":
             title, detail = "ROBLOX ISN'T IN FRONT", "Click on Roblox to go on."
         elif self._look == "done":
-            title, detail = "YOUR DATA IS COLLECTED", "You can use your mouse and keyboard again."
+            title, detail = "YOUR HIVE IS INSPECTED", "You can use your mouse and keyboard again."
         else:
             title, detail = self._title.upper(), self._detail
         lower = 40 if self._look == "done" else 0

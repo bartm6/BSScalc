@@ -30,11 +30,11 @@ LATE = 10 * 60  # and so many more, because sometimes Roblox updates itself firs
 
 STOP, GO = ("stop", "Stop", "red"), ("go", "Go to the server", "green")
 NO = {  # what Cloudflare says, and what that means
-    "sold": ("That isn't in the Market anymore", "Somebody else was faster, or it was taken out."),
+    "sold": ("That isn't in the Market anymore", "Somebody else was faster, or it was unlisted."),
     "changed": ("The price is different now", "Look at it again."),
     "said no": ("You heard no already", "You can ask it again tomorrow."),
     "too many": ("You're waiting for 10 people already", "Stop with one of those first."),
-    "not yours": ("You don't have that anymore", "Press Collect data, so that HiveHub knows what you have now."),
+    "not yours": ("You don't have that anymore", "Press Inspect hive, so that HiveHub knows what you have now."),
     "too few stars": ("That one isn't good enough", "They want more stars or other bonuses."),
     "unknown": ("This beequip can't be sold yet", "HiveHub doesn't know one of its bonuses."),
     "gone": ("That trade is over", ""),

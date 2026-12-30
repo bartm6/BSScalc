@@ -136,7 +136,7 @@ def test_one_round_and_then_what_went_wrong():
     assert {place: cell["Beequip"] for place, cell in cells.items() if cell.get("Beequip")} == {(2, 8): "Beret", (2, 9): "Kazoo"}
     assert cells[2, 8]["Modifiers"] == cells[2, 9]["Modifiers"] == ["screen"]
     assert cells[0, 9]["Mutation"] == "+2 Attack" and cells[3, 8]["Mutation"] == "+1 Energy"
-    assert (end.ok, end.title, end.detail) == (True, "Finished collecting data", "1 couldn't be read, see the ?")
+    assert (end.ok, end.title, end.detail) == (True, "Finished inspecting your hive", "1 couldn't be read, see the ?")
 
 
 def test_the_tags_of_the_last_bee_do_not_count():

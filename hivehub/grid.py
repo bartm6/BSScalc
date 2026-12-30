@@ -48,10 +48,10 @@ class Grid(QAbstractScrollArea):
     picked = Signal(object)  # the item that you clicked, or None next to them
     pressed = Signal(object, str)  # the item with the button that you clicked, and the name of that
 
-    def __init__(self, cards, back: str, choosing: bool = False) -> None:
+    def __init__(self, cards, choosing: bool = False) -> None:
         """With `choosing` you can click on the cards."""
         super().__init__()
-        self.cards, self.back = cards, QColor(back)
+        self.cards, self.back = cards, QColor(theme.INSIDE)
         self.items: list = []
         self.words = ""  # what it says when there are no cards
         self.places: list[QRectF] = []  # where every card is, from the top of the list
@@ -148,6 +148,13 @@ class Grid(QAbstractScrollArea):
         for one in (self.chosen, item):
             self._refresh(self.items.index(one) if one in self.items else -1)
         self.chosen = item
+
+    def reveal(self, item) -> None:
+        """Scroll as far as it takes to see this card."""
+        place, high = self.places[self.items.index(item)], self.viewport().height()
+        self._glide.stop()
+        lowest, highest = place.bottom() + self.EDGE - high, place.top() - self.EDGE
+        self._bar.setValue(round(min(max(self._shift, lowest), highest) * self._ratio))
 
     def _refresh(self, number: int) -> None:
         """Draw one card again."""
@@ -274,13 +281,13 @@ class Page(QWidget):
 
     NOTHING = ""  # what it says when there is nothing to search in
 
-    def __init__(self, hint: str, grid: Grid, fill: str, inside: QWidget | None = None, back: str = "") -> None:
-        """`inside` is what is on the page, when that is more than only the cards. For `fill` and `back` see Panel."""
+    def __init__(self, hint: str, grid: Grid, fill: str, inside: QWidget | None = None) -> None:
+        """`fill` is the colour of its tab. `inside` is what is on the page, when that is more than only the cards."""
         super().__init__()
         self.grid = grid
         self.search = Search(hint)
         self.search.changed.connect(self.refresh)
-        self.panel = Panel(inside or grid, 14, fill, back)
+        self.panel = Panel(inside or grid, 14, fill, theme.INSIDE)
         self._old = True  # whether it has to be filled again before you see it
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)

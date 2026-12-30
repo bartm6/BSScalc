@@ -2,7 +2,7 @@
 
 At the right is a card with what you sell or want to buy, and what you want or give for it. At the left is everything that you
 can click for that. Of a beequip that you want, you can also say what it needs to have (wish.py). And everything that you sell or
-give has to be yours: then only what Collect data found is there to click.
+give has to be yours: then only what Inspect hive found is there to click.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from .listings import OwnRows
 from .market import About, Offer, Part, draw_potential, draw_thing, potential_wide
 from .mine import Having, Worn
 from .shelf import show
-from .stickers import CELL, GROUPS, OVER, put_icon
+from .stickers import GROUPS, put_icon
 from .widgets import Button
 from .wish import WishCard, stars_or_more
 
@@ -99,12 +99,9 @@ class Thing(NamedTuple):
 
 
 class _Things:
-    """All of them as small icons, in colours that fit the page."""
+    """All of them as small icons."""
 
     WIDE, GAP = 64, 5
-
-    def __init__(self, back: str) -> None:
-        self._colours = {theme.SLATE: ("#A9BAC6", "#BCCBD5"), theme.MOSS: ("#A8B797", "#B9C6AA")}.get(back, (CELL, OVER))
 
     @staticmethod
     def height(_, wide: float) -> float:
@@ -114,8 +111,9 @@ class _Things:
     def size(_, wide: float) -> tuple[float, float]:
         return wide, wide
 
-    def draw(self, p: QPainter, one: Thing, wide: float, high: float, over: str) -> None:
-        fill_box(p, QRectF(0, 0, wide, high), "#7BE3B3" if one.chosen else self._colours[bool(over)], 5)
+    @staticmethod
+    def draw(p: QPainter, one: Thing, wide: float, high: float, over: str) -> None:
+        fill_box(p, QRectF(0, 0, wide, high), "#7BE3B3" if one.chosen else theme.CELL_OVER if over else theme.CELL, 5)
         put_icon(p, "beequips" if one.name in BEEQUIPS else "stickers", one.name, QPointF(wide / 2, high / 2), wide * 0.9)
         words = f"{one.chosen}/{one.have}" if one.chosen and one.have > 1 else f"x{one.chosen or one.have}"
         if one.chosen or one.have > 1:
@@ -299,9 +297,9 @@ class Selling(QWidget):
 
     CARD, ROOM, HEAD = 345, 16, 48  # like on the page that it covers, and how high the part above what you can click is
 
-    def __init__(self, back: str) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.grid, self.owns = Grid(_Things(back), back, choosing=True), Grid(OwnRows, back, choosing=True)
+        self.grid, self.owns = Grid(_Things, choosing=True), Grid(OwnRows, choosing=True)
         self.wish, self.card = WishCard(None), PriceCard(None)
         self.back = Button("Back", "light", "undo", clicked=self.leave)
         for one in (self.grid, self.owns, self.wish, self.card, self.back):
@@ -392,7 +390,7 @@ class Selling(QWidget):
             return f"Nothing found for \u201c{' '.join(self._words)}\u201d."
         if self._have.book or self._have.beequips:
             return "Everything that you have is in the Market already."
-        return "Press Collect data, so that HiveHub knows what you have."
+        return "Press Inspect hive, so that HiveHub knows what you have."
 
     def _groups(self) -> list[Group]:
         sale, chosen = self.sale, {}

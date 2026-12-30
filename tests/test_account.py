@@ -91,6 +91,7 @@ def test_logging_in_and_out(window, browser, app):
 
 def test_open_and_closed_again(window, browser, app):
     """The first click opens it and the second one closes it, every time."""
+    window.resize(1360, 1040)
     window._login = object()
     window._on_logged_in(window._login, ME)
     app.processEvents()
@@ -115,7 +116,7 @@ def test_open_and_closed_again(window, browser, app):
     app.processEvents()
     assert not card.isVisible()
     click(head)
-    window._go()  # Collect data starts
+    window._go()  # Inspect hive starts
     assert not card.isVisible()
     window._on_finished("done", "", "")
     click(head)

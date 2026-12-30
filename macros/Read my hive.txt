@@ -306,7 +306,7 @@ def go_to_hive():
                 return
         if not speed:
             settings(False)
-            give_up("Couldn't read your walking speed.", "Press Collect data to try again.")
+            give_up("Couldn't read your walking speed.", "Press Inspect hive to try again.")
         speeds.append(speed)
         step("Going to your hive", "Walking to a free hive")
         found = find_free_hive(patience == 1)
@@ -317,8 +317,8 @@ def go_to_hive():
         if found and open_hive(4):
             return
     if any("taken" in visit for visit in visits):
-        give_up("Couldn't find a free hive.", "Press Collect data to try again.")
-    give_up("Couldn't walk to the hives.", "Press Collect data to try again.")
+        give_up("Couldn't find a free hive.", "Press Inspect hive to try again.")
+    give_up("Couldn't walk to the hives.", "Press Inspect hive to try again.")
 
 
 # ---------- the text about a bee
@@ -1459,7 +1459,7 @@ def collect_stickers():
 
 def give_up(title, detail):
     # The hive didn't work out. The stickers don't need that, so it does get those before it says so.
-    step("Collecting stickers", "Going through your Sticker Book")
+    step("Inspecting your stickers", "Going through your Sticker Book")
     collect_stickers()
     close_side_panel()
     fail(title, detail)
@@ -1557,7 +1557,7 @@ def start_over(column, row):
     close_panel(True)
     if not hive_is_there() and beside_r(True) != "open":  # it got closed, for example because you clicked in the game
         if not open_hive(2):
-            fail("Your hive got closed.", "Press Collect data to try again.")
+            fail("Your hive got closed.", "Press Inspect hive to try again.")
     mouse(hive_edge(sides[column]) + sides[column] * 30 * s, middle_of(column, row)[1])  # next to the hive, so that the bee gets a new chance
     wait(0.1)
 
@@ -1625,7 +1625,7 @@ for column in range(5):
     if column in [2, 4]:  # about every 20 seconds
         add(Honey=honey())
     for row in range(10 - slots[column], 10):
-        step("Collecting hive data", f"{number_now} / {total}", number_now / total)
+        step("Inspecting your hive", f"{number_now} / {total}", number_now / total)
         do_bee(column, row)
         number_now += 1
         if strange >= 6 and not seen:
@@ -1633,7 +1633,7 @@ for column in range(5):
             give_up("Couldn't read your bees.", "Your hive is open, but no text showed up next to it.")
     note(f"seconds per bee in column {column + 1}: {times}")
     times = []
-step("Collecting hive data", f"{total} / {total}", 1)
+step("Inspecting your hive", f"{total} / {total}", 1)
 
 def look_up_combos():
     # A hive combo can also be found by its bees, because no two combos have the same bees in the same shape.
@@ -1677,7 +1677,7 @@ note(f"the first texts, as [seconds, from the edge, too high, height of the name
 note(f"where the texts were: {places}, off by {off_by}")
 
 close_panel(True)
-step("Collecting stickers", "Going through your Sticker Book")
+step("Inspecting your stickers", "Going through your Sticker Book")
 stickers_read = collect_stickers()
 close_side_panel()
 off_the_hive()
@@ -1696,4 +1696,4 @@ if missed:
 if not stickers_read:
     problems.append("not all stickers could be read" if book_opened else "your Sticker Book couldn't be opened")
 note(f"{len(seen)} bees read, {beequips} of them have a beequip")
-done("Finished collecting data", ", ".join(problems))
+done("Finished inspecting your hive", ", ".join(problems))

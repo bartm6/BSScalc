@@ -43,13 +43,19 @@ class Pictures:
 
     @classmethod
     def draw(cls, p: QPainter, one, wide: float, high: float, over: str) -> None:
-        fill_box(p, QRectF(0, 0, wide, high), "#EAF5FC" if over else LIGHT, 7)
+        view = cls.draw_card(p, one.name, wide, high, bool(over))
+        put_picture(p, picture("beequips", one.name), view.center(), view.height() * 0.92)
+
+    @classmethod
+    def draw_card(cls, p: QPainter, name: str, wide: float, high: float, over: bool = False) -> QRectF:
+        """The card with only the name on it. Gives where the picture has to be."""
+        fill_box(p, QRectF(0, 0, wide, high), theme.CARD_OVER if over else theme.CARD, 7)
         view = QRectF(4, 4, wide - 8, high - cls.NAME - 4)
         fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 5)
-        put_picture(p, picture("beequips", one.name), view.center(), view.height() * 0.92)
-        lines = lines_of(one.name, 14.5, wide - 8, "title")
+        lines = lines_of(name, 14.5, wide - 8, "title")
         for i, text in enumerate(lines):
             write(p, text, wide / 2, high - cls.NAME / 2 + 15 * (i - (len(lines) - 1) / 2), 14.5, INK, room=wide - 6)
+        return view
 
 
 class Row(NamedTuple):
@@ -157,7 +163,7 @@ def by_event(found: list) -> list[Group]:
 
 class Beequips(Icons):
     def __init__(self, fill: str, pictures=Pictures, card: type[Card] = Everything) -> None:
-        super().__init__("Search a beequip or a bee", pictures, card(None), fill, theme.SLATE, "Click a beequip to see its card.")
+        super().__init__("Search a beequip or a bee", pictures, card(None), fill, "Click a beequip to see its card.")
 
     def about(self, one) -> dict:
         return {"Beequip": one}

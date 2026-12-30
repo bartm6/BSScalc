@@ -22,8 +22,8 @@ from .shelf import Icons
 
 log = logging.getLogger(__name__)
 
-CELL, OVER, CHECK = "#B5AB38", "#C6BC3F", "#77B255"  # behind an icon, and with the mouse on it, and behind the check
-BAR, BODY, BOX, INK = "#FFF940", "#EBD844", "#D8C441", "#26272B"
+CHECK = "#77B255"  # behind the check
+BAR, BODY, BOX, INK = "#FFF940", "#EBD844", "#D8C441", "#26272B"  # the parts of a card
 EVENT = {"Beesmas": "#D9555A", "Limited": "#8A6BD1"}
 GROUPS = {"Cub Skins": "Cub Skin", "Hive Skins": "Hive Skin", "Vouchers": "Voucher", "Stickers": "Sticker"}  # like in the Index
 
@@ -85,7 +85,7 @@ class Pictures:
 
     @staticmethod
     def draw(p: QPainter, one: Icon, wide: float, high: float, over: str) -> None:
-        fill_box(p, QRectF(0, 0, wide, high), OVER if over else CELL, 5)
+        fill_box(p, QRectF(0, 0, wide, high), theme.CELL_OVER if over else theme.CELL, 5)
         put_icon(p, "stickers", one.sticker.name, QPointF(wide / 2, high / 2), wide * 0.92)
         if one.amount > 1:
             write(p, f"x{one.amount}", wide - 5, high - 11, 17, "white", "bold", "right", edge=theme.INK, thick=3.4)
@@ -179,7 +179,7 @@ class StickerCard(Card):
 
 class Stickers(Icons):
     def __init__(self, album: Album, fill: str) -> None:
-        super().__init__("Search a sticker", Pictures, StickerCard(None), fill, theme.ALBUM, "Click a sticker to see its card.")
+        super().__init__("Search a sticker", Pictures, StickerCard(None), fill, "Click a sticker to see its card.")
         self.album = album
 
     def about(self, one: Icon) -> dict:

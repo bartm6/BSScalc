@@ -26,14 +26,14 @@ if TYPE_CHECKING:
     from .user import YourBeequips, YourStickers
 
 NO = {  # what Cloudflare says, and what that means
-    "gone": ("You don't have that anymore", "Press Collect data, so that HiveHub knows what you have now."),
+    "gone": ("You don't have that anymore", "Press Inspect hive, so that HiveHub knows what you have now."),
     "already": ("You want exactly that already", "It's in Your offers."),
-    "too many": ("You have 60 offers already", "Take something out of the Market first."),
+    "too many": ("You have 60 offers already", "Unlist something first."),
     "unknown": ("This beequip can't be sold yet", "HiveHub doesn't know one of its bonuses."),
     "too often": ("That goes too fast", "Try it again in a minute."),
     "key": ("You're not logged in anymore", "Log in and try it again."),
 }
-COLLECT = "Press Collect data when you do, so that HiveHub knows it."
+INSPECT = "Press Inspect hive when you do, so that HiveHub knows it."
 
 
 class Shop(QObject):
@@ -53,7 +53,7 @@ class Shop(QObject):
         self.trades.answered.connect(self._on_offer_sent)
         self.trades.changed.connect(self._renew)
         one, two, three = theme.IN_MARKET
-        self.pages = StickerGoods(self.stall, one, theme.ALBUM), BeequipGoods(self.stall, two, theme.SLATE), YourOffers(self.stall, three, theme.MOSS)
+        self.pages = StickerGoods(self.stall, one), BeequipGoods(self.stall, two), YourOffers(self.stall, three)
         self.section = Section(*((name, page, page.search) for name, page in zip(("Stickers", "Beequips", "Your offers"), self.pages)))
         self.section.tabs.changed.connect(lambda _: self.look_soon())
         self._beequips: YourBeequips | None = None  # the pages in the tab User
@@ -61,7 +61,7 @@ class Shop(QObject):
         self._selling: dict[Covered, Selling] = {}
         self._choosing: dict[Covered, Choosing] = {}
         self._then: Callable[[Worn], None] = lambda _: None  # what to do with the beequip that you choose
-        self._out: set[int] = set()  # the listings that you took out yourself, or that are done
+        self._out: set[int] = set()  # what you unlisted yourself, or what is done
         self._sold: dict[str, tuple[float, list[prices.Sold], str]] = {}  # until when to keep it, what it is, and what it says when that is nothing
         self._looked = 0.0
         self._again = QTimer(self, interval=self.EVERY * 1000)
@@ -106,7 +106,7 @@ class Shop(QObject):
         gone = [one for one in before if one.number not in there | self._out and one.seller == self.stall.me]
         for buying, words in ((False, "You don't have that anymore."), (True, "You don't have what you give for that anymore.")):
             if items := sorted({one.item for one in gone if one.buying == buying}):
-                self.says.emit(f"Out of the Market: {', '.join(items)}", words, True)
+                self.says.emit(f"Unlisted: {', '.join(items)}", words, True)
                 break
 
     def on_no_market(self) -> None:
@@ -183,7 +183,7 @@ class Shop(QObject):
         if not self._account.person:
             self.says.emit("Log in first", "Then you can sell and buy.", False)
         elif not self._mine.when:
-            self.says.emit("Press Collect data first", "Then HiveHub knows what you have.", False)
+            self.says.emit("Press Inspect hive first", "Then HiveHub knows what you have.", False)
         elif not self._mine.saved:
             self._sync()
             self.says.emit("Your account doesn't have this yet", "Try it again in a moment.", False)
@@ -227,11 +227,11 @@ class Shop(QObject):
             nothing = "You don't have one like that" if offer.about else "You don't have that"
             self._choose(page, fits, "Which one do you want to sell?", nothing, lambda one: self.trades.answer(offer, bee=list(one.place)))
         elif self._lacking(offer) and (offer.buying or not yourself):
-            self.says.emit("You don't have that" if offer.buying else "You don't have enough for that", COLLECT, False)
+            self.says.emit("You don't have that" if offer.buying else "You don't have enough for that", INSPECT, False)
         elif yourself or offer.buying:
             self.trades.answer(offer)
         elif not having.known and (offer.signs or any(not part.beequip for part in offer.wants)):
-            self.says.emit("Press Collect data first", "Then HiveHub knows what is in your Sticker Book.", False)
+            self.says.emit("Press Inspect hive first", "Then HiveHub knows what is in your Sticker Book.", False)
         else:
             self._pay(page, offer, [part._replace(amount=1) for part in offer.wants if part.beequip for _ in range(part.amount)])
 
@@ -292,13 +292,13 @@ class Shop(QObject):
     def _choose(self, page: Covered, fits: list[Worn], question: str, nothing: str, then: Callable[[Worn], None]) -> None:
         """One of your own beequips. When there is only one, that's the one."""
         if not fits:
-            self.says.emit(nothing, COLLECT, False)
+            self.says.emit(nothing, INSPECT, False)
             return
         if len(fits) == 1:
             then(fits[0])
             return
         if page not in self._choosing:
-            choosing = self._choosing[page] = Choosing(page.back)
+            choosing = self._choosing[page] = Choosing()
             choosing.closed.connect(lambda: page.cover(None))
             choosing.chosen.connect(lambda one: (page.cover(None), self._then(one)))
         self._then = then
@@ -316,7 +316,7 @@ class Shop(QObject):
 
     def _start(self, page: Covered, sale: Sale) -> None:
         if page not in self._selling:
-            selling = self._selling[page] = Selling(page.back)
+            selling = self._selling[page] = Selling()
             selling.closed.connect(lambda: page.cover(None))
             selling.ready.connect(lambda sale: self._send(page, sale))
         having = self._mine.having()
@@ -348,11 +348,13 @@ class Shop(QObject):
             self.look(yours=True)
 
     def on_offered(self, sale: Sale | None) -> None:
-        """Cloudflare did it. Without a sale you took something out."""
+        """Cloudflare did it. Without a sale you unlisted something."""
         if sale:
             page = self._answered(lambda one: one is sale)
             if page:
                 page.cover(None)
+                if isinstance(page, Goods) and not sale.number:
+                    page.show_new(sale.item, sale.buying)
             self.says.emit("Your offer is changed" if sale.number else f"{sale.item} is in the Market", "", True)
         self.look(yours=True)
 

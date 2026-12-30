@@ -8,7 +8,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROJECT_ROOT, getAppVersion } from './app-version.mjs';
@@ -44,9 +44,6 @@ async function main() {
   const program = await readFile(join(FOLDER, 'HiveHub.exe'));
   await writeFile(join(FOLDER, 'version.json'), `${JSON.stringify(describe(program, about), null, 2)}\n`);
 
-  // Before version 0.10 it was called BBScalc, and those versions look for a program with that name.
-  await copyFile(join(FOLDER, 'HiveHub.exe'), join(FOLDER, 'BBScalc.exe'));
-
   // An earlier try can have left a release behind that never got published.
   const earlier = run('gh', ['release', 'view', tag, '--json', 'isDraft', '--jq', '.isDraft'], { allowFailure: true });
   if (earlier.ok && earlier.text === 'true') run('gh', ['release', 'delete', tag, '--yes']);
@@ -58,7 +55,6 @@ async function main() {
     tag,
     'dist/HiveHub.zip',
     'dist/HiveHub.exe',
-    'dist/BBScalc.exe',
     'dist/version.json',
     '--title',
     `HiveHub ${tag}`,

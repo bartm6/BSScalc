@@ -1,6 +1,6 @@
 /*
  * The Market: what people want to sell and what they want to buy, in the database hivehub-market. You can only sell what you
- * have, and only give what you have, going by what Collect data found the last time. What you don't have anymore the next time
+ * have, and only give what you have, going by what Inspect hive found the last time. What you don't have anymore the next time
  * goes out by itself, and so does everything of somebody who didn't use HiveHub for two weeks.
  *
  * A price is a number of Star Signs and a few items, such as [["Moai", 2], ["Kazoo", 1, {Potential, Modifiers}]]. What it says

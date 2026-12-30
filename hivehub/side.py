@@ -144,7 +144,7 @@ class Side(QWidget):
         p = QPainter(self)
         p.setPen(QColor(theme.INK))
         p.setFont(theme.font(20))
-        words = "Click a bee to see its card." if self.hive.cells else "Press Collect data to read your own hive,\nor click a slot to fill it in yourself."
+        words = "Click a bee to see its card." if self.hive.cells else "Press Inspect hive to see your own hive,\nor click a slot to fill it in yourself."
         p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, words)
 
     # ---------------------------------------------------------- what you click on

@@ -503,7 +503,7 @@ def test_only_what_you_can_pay(world):
     grid = open_page(world, 1, "Lei")
     assert works() == {1, 3, 4, 5} and not any(lacks().values())  # nobody knows what you have
     press(world, grid, "buy")
-    assert window.notice.lines == ("Press Collect data first", "Then HiveHub knows what you have.") and world.letters == []
+    assert window.notice.lines == ("Press Inspect hive first", "Then HiveHub knows what you have.") and world.letters == []
     world.have(SIGNS, wear(1, "Kazoo", 4, "+24% Convert Amount"))
     assert lacks() == {1: (), 3: (0,), 4: (), 5: (1, 2)} and works() == {1, 4} and all("offer" in parts_of(grid, i) for i in range(4))
     window.grab()
@@ -515,8 +515,8 @@ def test_only_what_you_can_pay(world):
     world.have({"Book": {}, "Stack": {}}, wear(1, "Lei", 5))
     window._account = None
     window._on_market(3, [offer(6, "Moai", 1, buying=True), offer(7, "Lei", 1, buying=True, about=good), offer(8, "Lei", 1, buying=True)], set())
-    assert set(parts_of(open_page(world, 0, buying=True))) == {"profile"}  # you can't sell what you don't have
-    grid = open_page(world, 1, buying=True)
+    assert set(parts_of(open_page(world, 0, "Moai", buying=True))) == {"profile"}  # you can't sell what you don't have
+    grid = open_page(world, 1, "Lei", buying=True)
     assert [("sell" in parts_of(grid, i)) for i in (0, 1)] == [False, True]
 
 
@@ -551,7 +551,7 @@ def test_making_an_offer(world):
     window._on_market(2, [HIS, *rest], {"99"})
     grid = open_page(world, 1, "Reindeer Antlers")
     press(world, grid, "offer")
-    assert window.notice.lines[0] == "Press Collect data first"
+    assert window.notice.lines[0] == "Press Inspect hive first"
     world.have(SIGNS, wear(1, "Kazoo", 3, "+Ability: Melody"))
     press(world, grid, "offer")
     page = window.shop.pages[1]

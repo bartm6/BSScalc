@@ -1,4 +1,4 @@
-"""Your account of HiveHub, and the Market. What Collect data finds is kept in your account too, so that you have it on every
+"""Your account of HiveHub, and the Market. What Inspect hive finds is kept in your account too, so that you have it on every
 computer where you log in.
 
 The other side of this is in the folder worker/, and runs on Cloudflare.

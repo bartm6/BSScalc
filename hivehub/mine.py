@@ -1,4 +1,4 @@
-"""What is really yours: the hive, the Sticker Book and the Sticker Stack that Collect data found the last time.
+"""What is really yours: the hive, the Sticker Book and the Sticker Stack that Inspect hive found the last time.
 
 It's on this computer, and when you are logged in it's in your account too (cloud.py).
 """
@@ -64,7 +64,7 @@ def is_sign(name: str) -> bool:
 
 
 class Having:
-    """What you have to sell, or to give for something. That is what Collect data found the last time."""
+    """What you have to sell, or to give for something. That is what Inspect hive found the last time."""
 
     def __init__(self, book: dict[str, int] | None, beequips: list[Worn]) -> None:
         self.known = book is not None  # whether it ever looked in your Sticker Book

@@ -13,7 +13,7 @@ from .grid import Grid, Page
 
 
 def show(one: QWidget, shown: bool, instead: QWidget) -> None:
-    """Show or hide it. When you were typing in there, the keyboard goes to `instead`. Otherwise Collect data gets it, and then the
+    """Show or hide it. When you were typing in there, the keyboard goes to `instead`. Otherwise Inspect hive gets it, and then the
     space bar would start that."""
     if not shown and one.isAncestorOf(instead.window().focusWidget() or instead):
         instead.setFocus()
@@ -54,9 +54,10 @@ class Inside(QWidget):
 class Covered(Page):
     """A page that can have something on top of it, with cover(). The field to search in is for that too then."""
 
-    def __init__(self, hint: str, grid: Grid, fill: str, inside: Inside, back: str) -> None:
-        super().__init__(hint, grid, fill, inside, back)
-        self.inside, self.back, self._hint = inside, back, hint
+    def __init__(self, hint: str, grid: Grid, fill: str, inside: Inside) -> None:
+        super().__init__(hint, grid, fill, inside)
+        self.inside, self._hint = inside, hint
+        self._typed = ""  # what you searched before something came on top of the page
 
     def open(self, one) -> None:
         """Open one of the things on this page, or close it again."""
@@ -66,13 +67,16 @@ class Covered(Page):
         """The page was filled again."""
 
     def cover(self, one: QWidget | None, hint: str = "") -> None:
-        """Show this in place of the whole page, or the page again. What you search goes to its look_for(), and its leave() goes
-        one step back."""
-        entry = self.search.entry
+        """Show this in place of the whole page, or the page again like it was. What you search goes to its look_for(), and its
+        leave() goes one step back."""
+        entry, covered = self.search.entry, self.inside.cover is not None
+        if one and not covered:
+            self._typed = entry.text()
+        text = "" if one else self._typed if covered else entry.text()
         self.inside.put_on_top(one)
         entry.setPlaceholderText(hint if one else self._hint)
-        if entry.text():
-            entry.clear()  # and that shows everything again
+        if entry.text() != text:
+            entry.setText(text)  # that fills the page too
         else:
             self.refresh()
 
@@ -103,9 +107,9 @@ class Shelf(Inside):
 
     CARD, ROOM = 345, 16  # how wide a card is, and the room between that and the icons
 
-    def __init__(self, icons, card: Card, back: str, words: str) -> None:
+    def __init__(self, icons, card: Card, words: str) -> None:
         super().__init__()
-        self.grid, self.card, self._words = Grid(icons, back, choosing=True), card, words
+        self.grid, self.card, self._words = Grid(icons, choosing=True), card, words
         for one in (self.grid, card):
             one.setParent(self)
 
@@ -136,7 +140,7 @@ class Shelf(Inside):
         if self.grid.items and not self.grid.chosen and not self.cover:
             p = QPainter(self)
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            write(p, self._words, self.width() - self.CARD / 2, self.height() / 2, 20, theme.INK, room=self.CARD)
+            write(p, self._words, self.width() - self.CARD / 2, self.height() / 2, 20, theme.SOFT, room=self.CARD)
 
 
 class Icons(Covered):
@@ -144,10 +148,10 @@ class Icons(Covered):
 
     asked = Signal(str, object)  # you clicked this part of the card, and whose card that is
 
-    def __init__(self, hint: str, icons, card: Card, fill: str, back: str, words: str) -> None:
+    def __init__(self, hint: str, icons, card: Card, fill: str, words: str) -> None:
         """`icons` knows how one of them looks, see Grid. `words` are at the place of the card as long as there is none."""
-        self.shelf, self.card = Shelf(icons, card, back, words), card
-        super().__init__(hint, self.shelf.grid, fill, self.shelf, back)
+        self.shelf, self.card = Shelf(icons, card, words), card
+        super().__init__(hint, self.shelf.grid, fill, self.shelf)
         self.grid.picked.connect(self.open)
         card.clicked.connect(self._on_card)
 

@@ -18,7 +18,7 @@ from .facts import HiveCombo, hive_combos
 from .grid import Grid, Group, Page
 from .theme import INK, SOFT
 
-BACK, CARD, NAME, BOX = "#C4C8CB", "#E2E4E5", "#F8F8F9", "#BCC4C9"  # behind the cards, a card, and the parts of that
+CARD, NAME, BOX = "#EEF3F6", "#FFFFFF", "#B9C4CB"  # a card, and the parts of that
 BEE, ON_ICON = 28, 64  # how high one bee is on a card, and in the files with the icons
 HIGH, BEES, EDGE = 152, 142, 9  # how high a card is, how wide the part with the bees is, and the room around the boxes
 BAR, REWARD = 32, 34  # how high the bar with the name is, and the reward in it
@@ -134,7 +134,7 @@ class Cards:
 
 class Combos(Page):
     def __init__(self, fill: str) -> None:
-        super().__init__("Search a combo or a bee", Grid(Cards, BACK), fill, back=BACK)
+        super().__init__("Search a combo or a bee", Grid(Cards), fill)
 
     def groups(self, words: list[str]) -> list[Group]:
         return [Group([combo for combo in in_order() if _fits(combo, words)])]

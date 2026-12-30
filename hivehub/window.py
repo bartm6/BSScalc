@@ -1,4 +1,4 @@
-"""The window: the tabs Hive, Collectables, Character, Market and User, with Collect data and the messages above them."""
+"""The window: the tabs Hive, Collectables, Character, Market and User, with Inspect hive and the messages above them."""
 from __future__ import annotations
 
 import logging
@@ -6,7 +6,7 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QPainter
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from . import NAME, cloud, files, roblox, theme, update
@@ -15,13 +15,15 @@ from .beequips import Beequips
 from .combos import Combos
 from .draw import write
 from .game import STOP_KEY, colour_title
-from .hive import NOTHING, SHAPE, Contents, Hive
+from .hive import NOTHING, Contents, Hive
+from .hive import SHAPE as HIVE_SHAPE
 from .honey import Diary, Watch
 from .honey_tab import HoneyTab
 from .macro import Macro
 from .mine import Mine
 from .overlay import Overlay
 from .runner import Runner
+from .shape import LEAST, SHAPE, Shape
 from .shop import Shop
 from .side import Side
 from .stickers import Stickers
@@ -31,7 +33,8 @@ from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Section, Tabs, 
 
 log = logging.getLogger(__name__)
 HIVE, COLLECTABLES, CHARACTER, MARKET, USER = range(5)
-EDGE, GAP, ABOVE = 14, 12, 120  # the room around everything, between two parts, and what is above the hive
+EDGE, GAP = 14, 12  # the room around everything, and between two parts
+HIGH = 1040  # with this both cards fit next to the hive as big as in the game
 WAIT = 1.0  # seconds between the overlay that goes to the side and the start of the macro
 
 
@@ -55,7 +58,7 @@ class _Board(Panel):
 
     @classmethod
     def hive_width(cls, height: float) -> int:
-        return round((height - 2 * cls.ROOM) * SHAPE) + 6
+        return round((height - 2 * cls.ROOM) * HIVE_SHAPE) + 6
 
     def resizeEvent(self, _) -> None:
         room, high = self.ROOM, self.height() - 2 * self.ROOM
@@ -136,6 +139,7 @@ class Window(QWidget):
         self._watch = Watch(game, camera, self._runner.reader, self._diary, tell)
         self._playing = False
         self._free = False  # whether you can already use the mouse again
+        self.shape: Shape | None = None  # keeps the window in its shape, see __main__.py
         self._pressed_f11 = False
         self._new = False  # whether the next bee is the first one of a new hive
         self.mine = Mine()  # what you collected the last time, without what you changed in the hive after that
@@ -146,7 +150,7 @@ class Window(QWidget):
         self._login: roblox.Login | None = None  # as long as the page of Roblox is open in your browser
 
         self.notice = Notice()
-        self.go = Button("Collect data", "green", "play", clicked=self._go)
+        self.go = Button("Inspect hive", "green", "play", clicked=self._go)
         self.reset = Button(*self.RESET, clicked=lambda: self._replace(self.reset, self.mine.hive))
         self.delete = Button(*self.DELETE, clicked=lambda: self._replace(self.delete, NOTHING))
         for one in (self.reset, self.delete):
@@ -160,7 +164,7 @@ class Window(QWidget):
         one, two, three = theme.IN_COLLECTABLES
         self.combos, self.stickers, self.beequips = Combos(one), Stickers(self.mine.album, two), Beequips(three)
         one, two = theme.IN_CHARACTER
-        equipment, self.honey = Empty("Your equipment comes here.", one, theme.MOSS), HoneyTab(self._diary.readings, two)
+        equipment, self.honey = Empty("Your equipment comes here.", one), HoneyTab(self._diary.readings, two)
         self.overlay = Overlay(game)
         self.collectables = Section(
             ("Hive combos", self.combos, self.combos.search),
@@ -231,7 +235,6 @@ class Window(QWidget):
         self.prompt = Prompt(self)
         self.prompt.wanted.connect(self._update)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setMinimumSize(940, 600)
         self._size_for_the_screen()
         self._load_hive()
         self.account.load(files.saved("user"))
@@ -246,10 +249,11 @@ class Window(QWidget):
 
     def _size_for_the_screen(self) -> None:
         """As big as the hive and the cards want to be, when the screen has room for that."""
-        screen = self.screen().availableGeometry()
-        height = min(1040, round(screen.height() * 0.9))
-        wide = _Board.hive_width(height - ABOVE - EDGE) + 3 * _Board.ROOM + GAP + 800 + 2 * EDGE
-        self.resize(min(wide, round(screen.width() * 0.96)), height)
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        high = min(HIGH, screen.height() * 0.9, screen.width() * 0.96 / SHAPE)
+        least = min(LEAST, high)
+        self.setMinimumSize(round(least * SHAPE), round(least))
+        self.resize(round(high * SHAPE), round(high))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -259,6 +263,12 @@ class Window(QWidget):
         self._corner.raise_()
         self.prompt.follow(page.width() - EDGE - LINE)
         self._ahead.start()
+
+    def nativeEvent(self, kind, message):
+        """Something that Windows says to the window."""
+        if self.shape and self.shape.hears(message):
+            return True, 1
+        return super().nativeEvent(kind, message)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -291,7 +301,7 @@ class Window(QWidget):
     def _show_buttons(self) -> None:
         """In the corner of the hive are Reset and Delete. The one that you clicked is Undo, until you change something."""
         for one, look, words, works in (
-            (self.reset, self.RESET, "Back to the hive that you collected", self.mine.hive.cells and self.mine.hive != self.hive.contents),
+            (self.reset, self.RESET, "Back to your own hive", self.mine.hive.cells and self.mine.hive != self.hive.contents),
             (self.delete, self.DELETE, "Take all bees out of the hive", self.hive.cells),
         ):  # fmt: skip
             undo = self._before is not None and self._before[0] is one
@@ -369,7 +379,7 @@ class Window(QWidget):
         self.side.setEnabled(not playing)  # so that nothing of what you change gets into the hive that is collected
         self.hive.fillable = not playing
         self.hive.update()
-        self.go.change(f"Stop ({STOP_KEY})" if playing else "Collect data", "red" if playing else "green", "stop" if playing else "play")
+        self.go.change(f"Stop ({STOP_KEY})" if playing else "Inspect hive", "red" if playing else "green", "stop" if playing else "play")
         self._show_buttons()
 
     # ---------------------------------------------------------- what the macro reports
@@ -468,7 +478,7 @@ class Window(QWidget):
     # ---------------------------------------------------------- what is really yours
 
     def _on_mine(self) -> None:
-        """Collect data found something of it."""
+        """Inspect hive found something of it."""
         self.mine.found(self.account.person.number if self.account.person else "")
         self._save("mine", self.mine.text())
         self._show_mine()

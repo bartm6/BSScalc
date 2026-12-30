@@ -158,7 +158,7 @@ class Account(QWidget):
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
-        if event.type() == QEvent.Type.EnabledChange:  # Collect data started
+        if event.type() == QEvent.Type.EnabledChange:  # Inspect hive started
             self.card.hide()
 
     def _leave(self) -> None:

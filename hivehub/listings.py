@@ -1,6 +1,6 @@
-"""How the Market looks. At the left is everything that exists, just like in the tab Collectables. At the right are the listings:
-for every one a row with what it is, what is on it, its price and who that is. There are two kinds of them, in two tabs: what
-people want to sell, and what they want to buy.
+"""How the Market looks. At the left is everything that exists, just like in the tab Collectables. At the right are the listings
+of what you clicked there: for every one a row with what it is, what is on it, its price and who that is. There are two kinds of
+them, in two tabs: what people want to sell, and what they want to buy.
 """
 from __future__ import annotations
 
@@ -12,20 +12,19 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .beequips import Pictures, by_event
-from .cards import INK, blend, draw_button, draw_mark, fill_box, written
-from .draw import lines_of, picture, put_picture, write
+from .cards import blend, draw_button, draw_mark, fill_box, written
+from .draw import picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers
 from .grid import Grid, Group
 from .market import TESTING, Offer, Stall, draw_potential, draw_thing, draw_who, name_wide, potential_wide
 from .mine import Worn
 from .prices import PriceGraph
 from .shelf import Covered, Inside
-from .stickers import BODY, CELL, GROUPS, Icon, put_icon
+from .stickers import GROUPS, Icon, put_icon
 from .stickers import Pictures as StickerPictures
 from .widgets import Button, Choices, wide_of
 
 KINDS = "Want to sell", "Want to buy"
-BEHIND = {True: "#5F6E79", False: "#8C842B"}  # a row, by whether it's a beequip or a sticker
 
 
 class Row(NamedTuple):
@@ -52,7 +51,7 @@ class Rows:
     NOTHING = (("", "You don't have it", "green"),)
     ASKED = (("", "Waiting for a yes", "light"), ("stop", "Stop", "red"))
     MEET = (("go", "Go to the server", "green"), ("stop", "Stop", "red"))
-    OWN = (("change", "Change", "light"), ("out", "Take it out", "red"))
+    OWN = (("change", "Change", "light"), ("out", "Unlist", "red"))
     TRY = (("offer", "Test an offer", "light"), ("try", "Test Buy", "light"))  # with yourself
     TRY_SELLING = (("try", "Test Sell yours", "light"),)
 
@@ -133,7 +132,7 @@ class Rows:
     @classmethod
     def draw(cls, p: QPainter, row: Row, wide: float, high: float, over: str) -> None:
         offer, right = row.offer, cls._right(row, wide)
-        fill_box(p, QRectF(0, 0, wide, high), BEHIND[bool(offer.beequip)], 9)
+        fill_box(p, QRectF(0, 0, wide, high), "#5F6E79", 9)
         p.save()
         p.translate(cls.ROOM, cls.ROOM)
         (cls._draw_beequip if offer.beequip else cls._draw_sticker)(p, offer)
@@ -153,17 +152,11 @@ class Rows:
 
     @classmethod
     def _draw_sticker(cls, p: QPainter, offer: Offer) -> None:
-        """In the shape of a beequip, and in the colours of the Sticker Book."""
-        side, name = cls.TILE, Pictures.NAME
-        fill_box(p, QRectF(0, 0, side, side), BODY, 7)
-        view = QRectF(4, 4, side - 8, side - name - 4)
-        fill_box(p, view, CELL, 5)
+        """It looks the same as a beequip."""
+        view = Pictures.draw_card(p, offer.item, cls.TILE, cls.TILE)
         put_icon(p, "stickers", offer.item, view.center(), view.height() * 0.96)
         if offer.amount > 1:
             write(p, f"x{offer.amount}", view.right() - 4, view.bottom() - 11, 17, "white", "bold", "right", edge=theme.INK, thick=3.4)
-        lines = lines_of(offer.item, 14.5, side - 8, "title")
-        for i, text in enumerate(lines):
-            write(p, text, side / 2, side - name / 2 + 15 * (i - (len(lines) - 1) / 2), 14.5, INK, room=side - 6)
 
     @classmethod
     def _draw_bonuses(cls, p: QPainter, offer: Offer, box: QRectF) -> None:
@@ -271,9 +264,9 @@ class Listings(QWidget):
     HEAD, TABS = 48, 330  # how high the part above the rows is, and how wide the tabs are when there is room
     GRAPH = 0.27, 118, 200  # how high the graph is, as a part of all this, and at least and at most
 
-    def __init__(self, back: str, wide: int, tabs: bool = True) -> None:
+    def __init__(self, wide: int, tabs: bool = True) -> None:
         super().__init__()
-        self.kinds, self.grid = Choices(list(KINDS), 18, 36), Grid(type("Rows", (Rows,), {"WIDE": wide}), back, choosing=True)
+        self.kinds, self.grid = Choices(list(KINDS), 18, 36), Grid(type("Rows", (Rows,), {"WIDE": wide}), choosing=True)
         self.add, self.graph = Button("New offer", "green", "plus"), PriceGraph()
         for one in (self.kinds, self.add, self.graph, self.grid):
             one.setParent(self)
@@ -311,6 +304,7 @@ class _Stand(Inside):
     """Everything that exists at the left, and the listings next to that."""
 
     LEFT, ROOM = 448, 16  # with this there are as many icons next to each other as that has room for, and they stay as big
+    RIGHT = 504  # so wide the listings are at least, also in a small window
 
     def __init__(self, goods: Grid, listings: Listings) -> None:
         super().__init__()
@@ -324,7 +318,7 @@ class _Stand(Inside):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        left = round(min(self.LEFT, self.width() * 0.4))
+        left = round(min(self.LEFT, self.width() * 0.4, self.width() - self.ROOM - self.RIGHT))
         self._goods.setGeometry(0, 0, left, self.height())
         self._listings.setGeometry(left + self.ROOM, 0, self.width() - left - self.ROOM, self.height())
 
@@ -338,11 +332,11 @@ class Goods(Covered):
 
     KIND, WIDE, PICTURES = "", 0, None  # what it is, how wide a row has to be, and how the small pictures look
 
-    def __init__(self, stall: Stall, fill: str, back: str) -> None:
-        self.stall, self.listings = stall, Listings(back, self.WIDE)
-        goods = Grid(self.PICTURES, back, choosing=True)
-        super().__init__(f"Search a {self.KIND} or player", goods, fill, _Stand(goods, self.listings), back)
-        self.grid.picked.connect(lambda one: self.open(None if one == self.grid.chosen else one))  # a second click shows all again
+    def __init__(self, stall: Stall, fill: str) -> None:
+        self.stall, self.listings = stall, Listings(self.WIDE)
+        goods = Grid(self.PICTURES, choosing=True)
+        super().__init__(f"Search a {self.KIND} or player", goods, fill, _Stand(goods, self.listings))
+        self.grid.picked.connect(lambda one: self.open(None if one == self.grid.chosen else one))  # a second click closes it again
         self.listings.kinds.changed.connect(lambda _: self._fill())
         self.listings.grid.pressed.connect(lambda row, part: self.asked.emit(part, row.offer))
         self.listings.add.clicked.connect(lambda: self.added.emit(self.chosen, self.listings.buying))
@@ -352,27 +346,35 @@ class Goods(Covered):
         return self.grid.chosen
 
     def open(self, one) -> None:
-        """Show only the listings of this, or all of them."""
+        """Show the listings of this, or nothing."""
         self.grid.choose(one)
         self._fill()
         self.listings.show_graph(one is not None)
         if one:
             self.looked.emit(self.chosen.name)
 
+    def show_new(self, item: str, buying: bool) -> None:
+        """You just put this in the Market, so open it. On this page there can also be something else than what it's about."""
+        one = next((one for one in self.grid.items if getattr(one, "sticker", one).name == item), None)
+        if one:
+            self.listings.kinds.go(int(buying))
+            self.open(one)
+            self.grid.reveal(one)
+
     def belongs(self, one: Offer) -> bool:
         """Whether this listing is something for this page."""
         raise NotImplementedError
 
     def _fill(self) -> None:
-        """The listings."""
+        """The listings of what you clicked, or else the ones with the words that you search. That can also be a player."""
         words, one, buying = self.search.entry.text().lower().split(), self.chosen, self.listings.buying
-        fits = lambda offer: offer.item == one.name if one else all(word in offer.words for word in words)
+        fits = lambda offer: offer.item == one.name if one else bool(words) and all(word in offer.words for word in words)
         rows = rows_of(self.stall, [offer for offer in self.stall.offers if offer.buying == buying and self.belongs(offer) and fits(offer)])
         if one:  # the best price first
             rows.sort(key=lambda row: (row.offer.signs, len(row.offer.wants)), reverse=buying)
-        nothing = f"Nobody {'wants to buy' if buying else 'sells'} {one.name if one else f'a {self.KIND}'} now."
-        if words and not one:
-            nothing = f"Nothing found for \u201c{' '.join(words)}\u201d."
+            nothing = f"Nobody {'wants to buy' if buying else 'sells'} {one.name} now."
+        else:
+            nothing = f"Nothing found for \u201c{' '.join(words)}\u201d." if words else f"Click a {self.KIND} to see its listings."
         self.listings.put([Group(rows)], self.stall.words or nothing)
 
     def renew(self) -> None:
@@ -446,9 +448,9 @@ class YourOffers(Covered):
     asked = Signal(str, object)  # you clicked this on a listing
     added = Signal(object, bool)  # you want to add another one
 
-    def __init__(self, stall: Stall, fill: str, back: str) -> None:
-        self.stall, self.listings = stall, Listings(back, Rows.WIDE, tabs=False)
-        super().__init__("Search in your offers", self.listings.grid, fill, _Only(self.listings), back)
+    def __init__(self, stall: Stall, fill: str) -> None:
+        self.stall, self.listings = stall, Listings(Rows.WIDE, tabs=False)
+        super().__init__("Search in your offers", self.listings.grid, fill, _Only(self.listings))
         self.grid.pressed.connect(lambda row, part: self.asked.emit(part, row.offer))
         self.listings.add.clicked.connect(lambda: self.added.emit(None, False))
 
@@ -475,9 +477,9 @@ class Choosing(QWidget):
     chosen = Signal(object)  # a Worn
     closed = Signal()  # you changed your mind
 
-    def __init__(self, back: str) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.grid, self.back = Grid(OwnRows, back, choosing=True), Button("Back", "light", "undo", clicked=lambda: self.closed.emit())
+        self.grid, self.back = Grid(OwnRows, choosing=True), Button("Back", "light", "undo", clicked=lambda: self.closed.emit())
         for one in (self.back, self.grid):
             one.setParent(self)
         self._all: list[Worn] = []

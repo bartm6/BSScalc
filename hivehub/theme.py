@@ -11,12 +11,14 @@ from PySide6.QtWidgets import QApplication
 INK = "#1B2A35"  # text
 YELLOW, BODY = "#FFE85D", "#FFEA6D"  # the title of a bee panel, and the rest of it
 TABS = "#FFEA6D", "#FFD884", "#DDE79A", "#B9E2D2", "#FFCBA0"  # the tabs Hive, Collectables, Character, Market and User, and their pages
-ALBUM, MOSS, SLATE = "#D9CD43", "#BECBAE", "#8B9EAB"  # behind the stickers, the equipment and the beequips
-# The tabs inside of a tab have almost the same colour as that one.
-IN_COLLECTABLES = "#F8CC7C", "#F4C26E", "#EFB866"  # Hive combos, Stickers and Beequips
-IN_CHARACTER = "#D3DE8C", "#C9D47E"  # Equipment and Honey
-IN_MARKET = "#AEDBC9", "#A3D3C0", "#98CBB7"  # Stickers, Beequips and Your offers
-IN_USER = "#F8BE95", "#F3B187"  # Beequips and Stickers
+# The tabs inside of a tab fit with that one, but it's easy to tell them apart, also when they aren't open.
+IN_COLLECTABLES = "#FFE461", "#FFAF50", "#FF8C70"  # Hive combos, Stickers and Beequips
+IN_CHARACTER = "#B4DB7E", "#F4E156"  # Equipment and Honey
+IN_MARKET = "#A2E59B", "#7FD8D0", "#8FC0F0"  # Stickers, Beequips and Your offers
+IN_USER = "#FF8C70", "#FFBE57"  # Beequips and Stickers
+INSIDE = "#D2E6F3"  # behind what is on all of those pages
+CARD, CARD_OVER = "#EEF5F9", "#FFFFFF"  # a small card on such a page, and with the mouse on it
+CELL, CELL_OVER = "#AFC8D8", "#C2D8E5"  # the same for only an icon
 EDGE = "#615833"  # the lines around everything
 OLIVE = "#8F8343"  # a tab that isn't open, and behind what you can change of a bee
 OLIVE_EDGE = "#3A3620"  # around white letters on it

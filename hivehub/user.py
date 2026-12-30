@@ -1,4 +1,4 @@
-"""The tab User: the beequips and stickers that Collect data found in your own game.
+"""The tab User: the beequips and stickers that Inspect hive found in your own game.
 
 It looks the same as in the tab Collectables, only with what yours have: their own bonuses and waxes, and how many you have. On
 their cards is a button to sell them in the Market.
@@ -32,7 +32,7 @@ class _Pictures(Pictures):
 
 
 class YourBeequips(Beequips):
-    NOTHING = "Press Collect data to see the beequips of your bees here."
+    NOTHING = "Press Inspect hive to see the beequips of your bees here."
 
     def __init__(self, fill: str, stall: Stall) -> None:
         super().__init__(fill, _Pictures, BeequipCard)
@@ -40,7 +40,7 @@ class YourBeequips(Beequips):
         self._stall = stall
 
     def put(self, bees: dict[tuple[int, int], dict]) -> None:
-        """The bees of the last time that you collected your data. What you change in the hive after that isn't yours."""
+        """The bees of the last time that you used Inspect hive. What you change in the hive after that isn't yours."""
         self._bees = bees
         self.renew()
 
@@ -62,7 +62,7 @@ class YourBeequips(Beequips):
 class YourStickers(Stickers):
     """Your Sticker Book. What is in your Sticker Stack has a check in the tab Collectables."""
 
-    NOTHING = "Press Collect data to see your stickers here."
+    NOTHING = "Press Inspect hive to see your stickers here."
 
     def __init__(self, album: Album, fill: str, stall: Stall) -> None:
         super().__init__(album, fill)

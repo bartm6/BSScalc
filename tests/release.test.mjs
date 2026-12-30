@@ -137,7 +137,7 @@ test('the files that belong together agree', async () => {
     read('package.json').then((text) => JSON.parse(text).scripts),
   ]);
   assert.match(update, /https:\/\/github\.com\/bartm6\/HiveHub\/releases/);
-  for (const file of ['HiveHub.zip', 'HiveHub.exe', 'BBScalc.exe', 'version.json']) assert.ok(publish.includes(`'dist/${file}'`), file);
+  for (const file of ['HiveHub.zip', 'HiveHub.exe', 'version.json']) assert.ok(publish.includes(`'dist/${file}'`), file);
   assert.match(workflow, /^name: 'app\//m);
   const databases = [...cloudflare.matchAll(/"database_name": "([\w-]+)"/g)].map((found) => found[1]);
   assert.deepEqual(databases, ['hivehub-userdata', 'hivehub-market']);

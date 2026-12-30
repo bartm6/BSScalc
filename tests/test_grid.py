@@ -10,10 +10,8 @@ from PySide6.QtWidgets import QApplication
 
 from hivehub.draw import paper, round_pen, write
 from hivehub.grid import Grid, Group
-from hivehub.theme import game_font
+from hivehub.theme import INSIDE, game_font
 from hivehub.widgets import Glide
-
-BACK = "#102030"
 
 
 class Cards:
@@ -34,7 +32,7 @@ class Cards:
 
 @pytest.fixture
 def grid(app):
-    grid = Grid(Cards(), BACK, choosing=True)
+    grid = Grid(Cards(), choosing=True)
     grid.resize(500, 400)
     grid.put([Group(list(range(200)), "Some"), Group(list(range(200, 300)), "Others")], "")
     grid.show()
@@ -99,14 +97,28 @@ def test_scrolling_draws_no_card_again(grid):
 
 
 def test_everything_is_in_its_place(grid):
-    bar = grid.verticalScrollBar()
+    bar, behind = grid.verticalScrollBar(), QColor(INSIDE).getRgb()[:3]
     for place in (0, 1, 37, 1234, bar.maximum()):
         bar.setValue(place)
         pixels = look(grid.viewport())
         for box in grid.places:
             x, y = round(box.center().x()), round(box.center().y() - grid._shift)
             if 0 <= y < len(pixels):
-                assert tuple(pixels[y, x]) == (0, 128, 0) and tuple(pixels[y, round(box.right()) + 2]) == (0x10, 0x20, 0x30)
+                assert tuple(pixels[y, x]) == (0, 128, 0) and tuple(pixels[y, round(box.right()) + 2]) == behind
+
+
+def test_it_scrolls_to_a_card(grid):
+    """Only when you don't see it, and not further than that takes."""
+    bar, seen = grid.verticalScrollBar(), lambda number: grid.places[number].translated(0, -bar.value())
+    grid.reveal(3)
+    assert bar.value() == 0
+    grid.reveal(250)
+    down = bar.value()
+    assert down > 0 and abs(seen(250).bottom() + grid.EDGE - grid.viewport().height()) < 1
+    grid.reveal(249)
+    assert bar.value() == down
+    grid.reveal(9)
+    assert abs(seen(9).top() - grid.EDGE) < 1
 
 
 # ---------------------------------------------------------- the mouse
@@ -161,7 +173,7 @@ class Buttons(Cards):
 
 def test_a_button_goes_down(app):
     """It does something when you let go of it, and not when the mouse went somewhere else by then."""
-    grid, pressed = Grid(Buttons(), BACK, choosing=True), []
+    grid, pressed = Grid(Buttons(), choosing=True), []
     grid.resize(500, 400)
     grid.put([Group([1, 2, 3])], "")
     grid.pressed.connect(lambda item, part: pressed.append((item, part)))
@@ -198,7 +210,7 @@ def test_a_button_goes_down(app):
 
 def test_the_names_of_empty_groups_stay(app):
     """And below those it says why there is nothing."""
-    grid = Grid(Cards(), BACK)
+    grid = Grid(Cards())
     grid.resize(500, 400)
     grid.show()
     grid.put([Group([], "One"), Group([1, 2], "Two"), Group([], "Three"), Group([])], "Nothing")

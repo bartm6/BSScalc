@@ -79,7 +79,7 @@ class Glide(QObject):
 
 class Panel(QWidget):
     """A framed part of the window, in the colour of its tab. Where that is, there is no line at the top. With another colour as
-    `back` there is a box of that in it, around what is inside."""
+    `back` there is a box of that in it, around what is inside. All tabs inside of a tab have the same one."""
 
     AROUND = 10  # so much of the colour of the tab is around that box
 
@@ -604,8 +604,8 @@ class Section(QWidget):
 class Empty(Panel):
     """A page where nothing is yet. It says what will be there."""
 
-    def __init__(self, words: str, fill: str = theme.MENU, back: str = "") -> None:
-        super().__init__(fill=fill, back=back)
+    def __init__(self, words: str, fill: str) -> None:
+        super().__init__(fill=fill, back=theme.INSIDE)
         self._words = words
         self.setAccessibleName(words)
 

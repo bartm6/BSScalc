@@ -312,7 +312,7 @@ class HoneyTab(QWidget):
         rows.setSpacing(14)
         rows.addWidget(self.periods, 0, Qt.AlignmentFlag.AlignRight)
         rows.addWidget(self.graph, 1)
-        self.panel = Panel(inside, 18, fill, theme.MENU)
+        self.panel = Panel(inside, 18, fill, theme.INSIDE)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.panel)

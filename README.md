@@ -1,8 +1,8 @@
 # HiveHub
 
-Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the game that reads every bee, with its
+Shows your hive of Bee Swarm Simulator. **Inspect hive** plays a macro in the game that reads every bee, with its
 bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities. You can also
-change it: click a slot, or the tab Edit on the card of a bee. **Reset** goes back to the hive that was collected, and
+change it: click a slot, or the tab Edit on the card of a bee. **Reset** goes back to your own hive, and
 **Delete** empties it. Collectables has all hive combos, stickers and beequips of the game, with a check on the
 stickers in your Sticker Stack. User has your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
 Character > Honey shows your total honey over time. With **Log in** it knows who you are on Roblox. Then what you collected
@@ -45,8 +45,8 @@ When there is a newer version, a block slides in from the right to download and 
 repository is public.
 The version and its date are in app-version.json. Only `npm run deploy` changes that file.
 
-Before version 0.10 the program was called BBScalc. Those versions look for BBScalc.exe, so that is on the releases page
-too. It's the same program. It takes your hive, stickers and honey along, and becomes HiveHub.exe when you close it.
+Before version 0.10 the program was called BBScalc. Those versions can't update themselves anymore, because they look for a
+program with that name. HiveHub does take the hive, stickers and honey of BBScalc along.
 
 
 ## Logging in
@@ -54,7 +54,7 @@ too. It's the same program. It takes your hive, stickers and honey along, and be
 You log in on Roblox's own page in your browser, so HiveHub never sees your password. After that Roblox tells it your
 number, your name, your username and how your character looks.
 
-With that you also have an account of HiveHub. What Collect data finds is kept there: your hive, your Sticker Book and your
+With that you also have an account of HiveHub. What Inspect hive finds is kept there: your hive, your Sticker Book and your
 Sticker Stack. On another computer you only have to log in to have it there too. The newest always counts, so it doesn't
 matter on which computer you collected it. Without internet, or when you don't log in, everything stays on your own computer.
 
@@ -72,17 +72,18 @@ The secret of that app isn't needed. Never put it in this repository.
 
 ## The Market
 
-Everybody can look in the Market. At the left is every sticker or beequip. A click on it shows only its listings, and a second
-click shows all of them again. There are two kinds: **Want to sell** and **Want to buy**. Above the listings of one item is a graph
-of its completed trades, in Star Signs. When somebody paid with other items, those count for what they are worth: that comes from
-the trades where they were sold themselves. As long as something in a price was never sold, that trade isn't in the graph yet.
+Everybody can look in the Market. At the left is every sticker or beequip, and a click on it shows its listings. You can also
+search for a player, and then you see everything of that one. There are two kinds: **Want to sell** and **Want to buy**. Above the
+listings of one item is a graph of its completed trades, in Star Signs. When somebody paid with other items, those count for what
+they are worth: that comes from the trades where they were sold themselves. As long as something in a price was never sold, that
+trade isn't in the graph yet.
 
 To put something there, log in and click **New offer**. First you choose whether you want to sell or to buy, then what, and then
 the price. For your own things you can also click **Sell** on their card in the tab User. A price is a number of Star Signs, up to
 4 items, or both. Everybody can see your Roblox name and username with it, a star with your rep, and a monitor that is green as long as
 you have HiveHub open.
 
-- What you sell and what you give has to be yours, going by what Collect data found, and not more than you have. When it doesn't
+- What you sell and what you give has to be yours, going by what Inspect hive found, and not more than you have. When it doesn't
   find that anymore, your listing goes out by itself.
 - Of a beequip that you want, you can say what it needs to have: how many stars, which bonuses and how much of those at least. The
   bonuses that every one of them has are always there. Of your own beequips it's always what is really on them.
@@ -141,12 +142,13 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 
 | File | What it is |
 | --- | --- |
-| hivehub/window.py | The window: the tabs, the messages and Collect data |
+| hivehub/window.py | The window: the tabs, the messages and Inspect hive |
+| hivehub/shape.py | Keeps the window in its shape when you make it bigger or smaller |
 | hivehub/theme.py | The colours and fonts, measured on the menus of the game |
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
 | hivehub/account.py | Log in, and the head of your character, at the top right |
 | hivehub/roblox.py | Asks Roblox who you are |
-| hivehub/mine.py | What is really yours: the hive and the stickers that Collect data found the last time |
+| hivehub/mine.py | What is really yours: the hive and the stickers that Inspect hive found the last time |
 | hivehub/cloud.py | Your account and the Market: brings something to Cloudflare, or gets it from there |
 | hivehub/cloud.json | Where that is. `npm run deploy` makes this file |
 | hivehub/safe.py | Locks the key of your account, so that only you can use it |

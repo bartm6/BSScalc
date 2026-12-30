@@ -46,7 +46,7 @@ def collect(window, *bees, how="done"):
 
 def test_the_beequips_of_your_bees(window, user, monkeypatch):
     page, seen, written = window.your_beequips, [], []
-    assert page.isVisible() and not names(page) and page.grid.words == "Press Collect data to see the beequips of your bees here."
+    assert page.isVisible() and not names(page) and page.grid.words == "Press Inspect hive to see the beequips of your bees here."
     collect(window, SCARF, CANDY, CANDY | {"Row": 3}, {"Column": 2, "Row": 2, "Bee": "Rage", "Level": 3})
     assert names(page) == ["Candy Ring", "Candy Ring", "Warm Scarf"] and [group.name for _, group in page.grid.bars] == ["Non-event", "Beesmas"]
     monkeypatch.setattr(user_file, "picture", lambda kind, name: seen.append((kind, name)) or picture(kind, name))
@@ -131,7 +131,7 @@ def test_your_sticker_book(window, user, make_window):
     """The ones in your Sticker Stack aren't here, but in Collectables with a check."""
     user.tabs.go(1)
     page = window.your_stickers
-    assert page.isVisible() and not page.grid.items and page.grid.words == "Press Collect data to see your stickers here."
+    assert page.isVisible() and not page.grid.items and page.grid.words == "Press Inspect hive to see your stickers here."
     window._on_row({"Book": {"Moai": 2, "Red X": 1, "Nothing Like It": 4}, "Stack": {"Red X": True, "Saturn": True, "Moai": False, "Nothing Like It": True}})
     assert shown(page) == [("Red X", 1), ("Moai", 2)], "in the order of the game"
     kinds = ["Cub Skins", "Hive Skins", "Vouchers", "Stickers"]
