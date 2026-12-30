@@ -618,7 +618,6 @@ class BeequipCard(Card):
     User it says which bee wears it, instead of the ones that can."""
 
     WIDTH = 461
-    KEEPS = True  # what every one of this kind has, can't be taken off
     changing = False
 
     @property
@@ -632,7 +631,8 @@ class BeequipCard(Card):
         for text in map(str, as_list(self.values.get("Modifiers"))):
             bonus, (_, _, size, _, step), buttons = known and known.bonus(text), written(text), ""
             if self.changing:
-                buttons = "x" * (not (self.KEEPS and bonus and bonus.always)) + "-+" * ("Ability: " not in text or bool(bonus and bonus.one_of))
+                # what every one of this kind has, can't be taken off
+                buttons = "x" * (not (bonus and bonus.always)) + "-+" * ("Ability: " not in text or bool(bonus and bonus.one_of))
             room = 370 - 34 * len(buttons)
             lines = lines_of(text, size, room - 34 * bool(bonus and bonus.only_caustic))
             found.append(Row(text, lines, 39.0 + (step if self.changing else 39.0) * (len(lines) - 1), bonus, room, buttons))

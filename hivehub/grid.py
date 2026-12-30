@@ -20,6 +20,7 @@ from .widgets import Glide, Panel, Search
 
 BETWEEN = 40  # the room between two groups
 BAR = 38  # how high the bar with the name of a group is
+BELOW, SLIGHT = 10, 8  # the room between that and its cards, and between two bars when the first one has no cards
 
 
 class Group(NamedTuple):
@@ -100,11 +101,12 @@ class Grid(QAbstractScrollArea):
         self.wide = wide = math.floor((room - gap * (across - 1)) / across * ratio) / ratio
         lefts = [edge + i * (wide + gap) for i in range(across)]
         top, self.places, self.bars, self._over = float(edge), [], [], (-1, "")
-        for group in self._groups:
-            top += BETWEEN - gap if self.places or self.bars else 0
+        for above, group in zip([None, *self._groups], self._groups):
+            if above:
+                top += BETWEEN - gap if above.items else SLIGHT - BELOW
             if group.name:
                 self.bars.append((self._snap(QRectF(edge, top, lefts[-1] + wide - edge, BAR)), group))
-                top += BAR + 10
+                top += BAR + BELOW
             for first in range(0, len(group.items), across):
                 row = group.items[first : first + across]
                 for left, item in zip(lefts, row):

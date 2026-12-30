@@ -104,6 +104,11 @@ class Offer(NamedTuple):
     potential, bonuses = property(_potential), property(_bonuses)
 
     @property
+    def all_bonuses(self) -> tuple[str, ...]:
+        """Of a beequip that somebody wants: what it needs to have, together with what every one has."""
+        return tuple(self.beequip.at_least(self.bonuses)) if self.buying and self.beequip else self.bonuses
+
+    @property
     def price(self) -> list[Part]:
         return price_of(self.signs, self.wants)
 
@@ -115,7 +120,7 @@ class Offer(NamedTuple):
     @property
     def words(self) -> str:
         """Everything that you can search for."""
-        about = [self.sticker.kind, self.sticker.event] if self.sticker else [*self.beequip.bees, self.beequip.needs, *self.bonuses, *self.waxes]
+        about = [self.sticker.kind, self.sticker.event] if self.sticker else [*self.beequip.bees, self.beequip.needs, *self.all_bonuses, *self.waxes]
         price = [text for part in self.price for text in (part.name or "Star Sign", *part.bonuses)]
         return "\n".join([self.item, self.name, self.username, *price, *about]).lower()
 

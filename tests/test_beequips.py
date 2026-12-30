@@ -241,3 +241,22 @@ def test_what_a_beequip_needs_to_have():
     """The Market on Cloudflare has to say the same, so that has a test with this file too."""
     for name, wish, about, good in json.loads(Path(__file__).with_name("needs.json").read_text(encoding="utf-8")):
         assert BEEQUIPS[name].meets(wish or {}, about) == good, (name, wish, about)
+
+
+def test_what_every_one_of_them_has():
+    """So of one that you want you only say how much of that. And what is no more than that, doesn't have to be said."""
+    for one in BEEQUIPS.values():
+        every = one.at_least([])
+        assert [one.bonus(text) for text in every] == [bonus for bonus in one.bonuses if bonus.always] and one.extra(every) == []
+        assert one.meets({"Modifiers": one.extra(every)}, {"Potential": "0/5", "Modifiers": []})
+    kazoo, needs = BEEQUIPS["Kazoo"], ["-50% Energy", "[Hive Bonus] +2% Critical Power"]
+    assert kazoo.at_least(needs) == ["+20% Convert Amount", "+20% Critical Power", needs[0], "+Ability: Melody", needs[1]]
+    assert kazoo.extra(kazoo.at_least(needs)) == needs
+
+    snap, texts = BEEQUIPS["Bang Snap"], []  # with one of three abilities, and first that can be any of them
+    row = snap.at_least([])
+    for _ in range(5):
+        texts.append(row[2].removeprefix("+Ability: "))
+        row = snap.changed(row, "+bonus:2", least=True)
+    assert texts == ["Buzz, Red or Blue Bomb", "Buzz Bomb", "Red Bomb", "Blue Bomb", "Buzz, Red or Blue Bomb"]
+    assert snap.changed(snap.at_least([]), "-bonus:2", least=True)[2] == "+Ability: Blue Bomb" and snap.extra(row) == ["+Ability: Buzz Bomb"]

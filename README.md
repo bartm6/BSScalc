@@ -84,8 +84,8 @@ you have HiveHub open.
 
 - What you sell and what you give has to be yours, going by what Collect data found, and not more than you have. When it doesn't
   find that anymore, your listing goes out by itself.
-- Of a beequip that you want, you can say what it needs to have: how many stars, which bonuses and how much of those at least. Of
-  your own beequips it's always what is really on them.
+- Of a beequip that you want, you can say what it needs to have: how many stars, which bonuses and how much of those at least. The
+  bonuses that every one of them has are always there. Of your own beequips it's always what is really on them.
 - **Buy** only works when you have what they ask. What you don't have is red. With **Make an offer** you offer something else.
 - One person can have 60 listings, and they go out after two weeks without using HiveHub.
 - Your rep is to how many different people you sold something. A trade with yourself doesn't count.

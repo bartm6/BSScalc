@@ -39,7 +39,6 @@ COLLECT = "Press Collect data when you do, so that HiveHub knows it."
 class Shop(QObject):
     EVERY, SOONEST = 60, 8  # seconds between two looks while you see the Market, and after so many it looks again when you open it
     PRICES, AGAIN = 300, 15  # so many seconds a graph stays, and when it couldn't be reached
-    GOES = 250  # milliseconds until what you take out is gone, so that you see what you clicked
     YOURS = 2  # the tab with your own listings
 
     says = Signal(str, str, bool)  # a message with two lines, and whether that is good news
@@ -206,14 +205,10 @@ class Shop(QObject):
         elif part == "out" and self._account.person and offer.number not in self._out:
             self._out.add(offer.number)
             cloud.take_out(self._account.person, offer.number, self._tell)
-            QTimer.singleShot(self.GOES, self, lambda: self._take_out(offer.number))
+            self.stall.take_out(offer.number)
+            self._renew()
         elif part == "change":
             self._change(page, offer)
-
-    def _take_out(self, number: int) -> None:
-        if number in self._out:  # it can be back by now, when it didn't work
-            self.stall.take_out(number)
-            self._renew()
 
     def _answer(self, page: Covered, offer: Offer) -> None:
         """You want to buy it, or you have what somebody wants."""

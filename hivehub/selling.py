@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .cards import INK, LIGHT, Card, blend, fill_box, framed, written
-from .draw import draw_star, lines_of, picture, put_picture, write
+from .draw import draw_stars, lines_of, picture, put_picture, write
 from .facts import BEEQUIPS, stars_in, stickers
 from .grid import Grid, Group
 from .listings import OwnRows
@@ -50,6 +50,11 @@ class Sale:
     @property
     def beequip(self) -> bool:
         return self.item in BEEQUIPS
+
+    @property
+    def needs(self) -> list[str]:
+        """The bonuses of a beequip that you want to buy: what it needs to have, together with what every one has."""
+        return BEEQUIPS[self.item].at_least(dict(self.about).get("Modifiers", ())) if self.buying and self.beequip else []
 
     @property
     def giving(self) -> bool:
@@ -155,7 +160,7 @@ class PriceCard(Card):
         sale, tops, y = self._sale, {}, 86.0
         if not sale.number and not sale.offer:
             tops["kinds"], y = y, y + 46 + 14
-        wishes = len(sale.about and dict(sale.about).get("Modifiers", ())) if sale.buying else 0
+        wishes = len(sale.needs)
         tops["what"], y = y, y + self.WHAT + (self.BONUS * wishes + 9) * bool(wishes) + (self.LINE * len(self._more_about_it()) + 8) * bool(sale.offer) + 18
         if sale.item:
             more = self._more_about_the_price()
@@ -225,17 +230,16 @@ class PriceCard(Card):
     def _draw_beequip(self, p: QPainter, top: float, sale: Sale) -> None:
         """What is on it, or what it needs to have."""
         x, about = 198, dict(sale.about)
-        stars, bonuses = stars_in(about), about.get("Modifiers", ())
-        for i in range(5):
-            draw_star(p, QPointF(x + 13 + 27 * i, top + 84), 13, INK, i < stars)
+        stars = stars_in(about)
+        draw_stars(p, QPointF(x + 12, top + 83), 26, 11, stars)
         if sale.buying and stars < 5:
-            write(p, "or more" if stars else "Any one", x + 142, top + 85, 20, INK, side="left", room=88)
+            write(p, "or more" if stars else "Any one", x + 138, top + 84, 20, INK, side="left", room=92)
         if not sale.buying:
-            waxes = about.get("Waxes") or 0
-            write(p, f"{len(bonuses)} bonus{'es' * (len(bonuses) != 1)}, {waxes} wax{'es' * (waxes != 1)} used", x, top + 117, 20, INK, side="left", room=232)
+            bonuses, waxes = len(about.get("Modifiers", ())), about.get("Waxes") or 0
+            write(p, f"{bonuses} bonus{'es' * (bonuses != 1)}, {waxes} wax{'es' * (waxes != 1)} used", x, top + 117, 20, INK, side="left", room=232)
             return
         self.deep_button(p, QRectF(x, top + 103, 230, 36), "wish", "Change", 19, "light")
-        for i, text in enumerate(bonuses):
+        for i, text in enumerate(sale.needs):
             strip, (colour, edge, *_) = QRectF(33, top + self.WHAT + self.BONUS * i, 395, self.BONUS - 3), written(text)
             fill_box(p, strip, "#96A5AD", 6)
             write(p, text, strip.left() + 10, strip.center().y(), 19, colour, "bold", "left", room=375, edge=edge, thick=2.8)

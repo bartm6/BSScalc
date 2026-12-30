@@ -78,7 +78,7 @@ class Rows:
     @classmethod
     def height(cls, row: Row, wide: float) -> float:
         offer = row.offer
-        middle = len(offer.bonuses) * cls.BONUS - 3 + 30 * bool(offer.waxes) + 24 * (offer.buying and bool(offer.bonuses))
+        middle = len(offer.all_bonuses) * cls.BONUS - 3 + 30 * bool(offer.waxes) + 24 * offer.buying
         return 2 * cls.ROOM + max(cls.TILE, middle, cls._right_high(row))
 
     @classmethod
@@ -155,14 +155,10 @@ class Rows:
     def _draw_bonuses(cls, p: QPainter, offer: Offer, box: QRectF) -> None:
         """What is on it, or what it needs to have."""
         y, light = box.top(), dict(side="left", room=box.width(), edge=theme.INK, thick=2.6)
-        if offer.buying and offer.bonuses:
-            write(p, "It needs at least:", box.left() + 2, y + 10, 16, "white", **light)
+        if offer.buying:
+            write(p, "It needs at least:" if offer.about else "Any one is fine:", box.left() + 2, y + 10, 16, "white", **light)
             y += 24
-        elif offer.buying:
-            many = int(offer.potential or 0)
-            words = "Any one is fine" if not many else "Only with 5 stars" if many == 5 else f"With {many} star{'s' * (many > 1)} or more"
-            write(p, words, box.left() + 2, y + cls.TILE / 2, 17, "white", **light)
-        for text in offer.bonuses:
+        for text in offer.all_bonuses:
             colour, edge, *_ = written(text)
             strip = QRectF(box.left(), y, box.width(), cls.BONUS - 3)
             fill_box(p, strip, "#7C8B96", 5)
@@ -356,7 +352,7 @@ class Goods(Covered):
         nothing = f"Nobody {'wants to buy' if buying else 'sells'} {one.name if one else f'a {self.KIND}'} now."
         if words and not one:
             nothing = f"Nothing found for \u201c{' '.join(words)}\u201d."
-        self.listings.put([Group(rows, one.name if one else f"All {self.KIND}s")], self.stall.words or nothing)
+        self.listings.put([Group(rows)], self.stall.words or nothing)
 
     def renew(self) -> None:
         bar = self.listings.grid.verticalScrollBar()
@@ -443,8 +439,13 @@ class YourOffers(Covered):
         return self.stall.words or ("You have nothing in the Market." if self.stall.me else "Log in to sell and buy stickers and beequips.")
 
     def groups(self, words: list[str]) -> list[Group]:
+        """The beequips apart from the stickers."""
         found = [one for one in self.stall.yours if all(word in one.words for word in words)]
-        return [Group(rows_of(self.stall, [one for one in found if one.buying == buying]), name) for name, buying in zip(KINDS, (False, True))]
+        return [
+            Group(rows_of(self.stall, [one for one in found if one.buying == buying and bool(one.beequip) == beequips]), f"{kind} {what}")
+            for buying, kind in enumerate(KINDS)
+            for beequips, what in ((True, "beequips"), (False, "stickers"))
+        ]
 
 
 class Choosing(QWidget):

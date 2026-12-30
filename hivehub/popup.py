@@ -11,7 +11,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication, QPainter
 
 from .cards import INK, LIGHT, Card, blend, fill_box, framed, written
-from .draw import draw_star, lines_of, picture, put_picture, write
+from .draw import draw_stars, lines_of, picture, put_picture, write
 from .market import Offer, draw_dot, draw_potential, draw_rep, draw_thing, potential_wide, rep_wide
 from .widgets import wide_of
 
@@ -161,8 +161,7 @@ class Popup(Card):
         if goods.amount > 1:
             write(p, f"{goods.amount} of them", box.center().x(), y + 12, 18, INK)
         elif goods.beequip:
-            for i in range(5):
-                draw_star(p, QPointF(box.center().x() + 22 * (i - 2), y + 12), 10, INK, i < int(goods.potential or 0))
+            draw_stars(p, QPointF(box.center().x() - 2 * 24, y + 12), 24, 10, int(goods.potential or 0))
 
     def _draw_price(self, p: QPainter, box: QRectF, goods: Offer) -> None:
         for i, part in enumerate(goods.price):

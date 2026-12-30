@@ -1,4 +1,5 @@
-"""What a beequip needs to have, for who wants one: how many stars, which bonuses, and how much of those at least."""
+"""What a beequip needs to have, for who wants one: how many stars, which bonuses, and how much of those at least. What every one of
+them has is always there, and then you only say how much."""
 from __future__ import annotations
 
 import math
@@ -8,7 +9,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
 from .cards import INK, LIGHT, BeequipCard, blend, fill_box, framed
-from .draw import draw_star, picture, put_picture, write
+from .draw import draw_stars, picture, put_picture, write
 from .facts import BEEQUIPS, stars_in
 from .market import About, wish
 
@@ -22,7 +23,7 @@ class WishCard(BeequipCard):
 
     WIDTH, SECOND = 902, 441  # of the whole card, and how far the right half is to the right
     ABOUT = QRectF(20, 92, 421, 150)  # the box with the stars
-    KEEPS = False
+    STARS = 214, 36, 15  # the middle of the first one, how far it is to the next one, and how big they are
     changing = True
 
     wanted = Signal(object)  # what it needs to have now
@@ -35,7 +36,8 @@ class WishCard(BeequipCard):
 
     def start(self, name: str, about: About) -> None:
         self.stop_asking(False)
-        self.put({"Beequip": name, **dict(about)})
+        needs = dict(about)
+        self.put({"Beequip": name, **needs, "Modifiers": BEEQUIPS[name].at_least(needs.get("Modifiers", ()))})
 
     # ---------------------------------------------------------- how it looks
 
@@ -70,12 +72,11 @@ class WishCard(BeequipCard):
         fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 10)
         found = picture("beequips", self.get("Beequip"))
         put_picture(p, found, view.center(), min(136, 112 * found.width() / found.height()))
-        write(p, "Potential:", 198, box.top() + 35, 23, INK, side="left")
-        for i in range(5):
-            part = QRectF(198 + 45 * i, box.top() + 54, 45, 44)
-            on = self.spot(p, f"stars:{i + 1}", part)
-            draw_star(p, QPointF(part.center().x() - 2, part.center().y() + 2), 20 if on else 18, INK, i < stars)
-        write(p, stars_or_more(stars), 198, box.top() + 121, 20, INK, side="left", room=232)
+        write(p, "Potential:", 198, box.top() + 32, 23, INK, side="left")
+        (x, gap, size), y = self.STARS, box.top() + 74
+        over = [self.spot(p, f"stars:{i + 1}", QRectF(x + gap * (i - 0.5), y - 20, gap, 40)) for i in range(5)]
+        draw_stars(p, QPointF(x, y), gap, size, stars, over.index(True) + 1 if any(over) else 0)
+        write(p, stars_or_more(stars), 198, box.top() + 118, 20, INK, side="left", room=232)
 
     # ---------------------------------------------------------- what you do
 
@@ -84,7 +85,8 @@ class WishCard(BeequipCard):
         return list(self.values.get("Modifiers", ()))
 
     def _change(self, bonuses: list[str], stars: int | None = None) -> None:
-        self.wanted.emit(wish(stars_in(self.values) if stars is None else stars, bonuses))
+        needs = BEEQUIPS[self.get("Beequip")].extra(bonuses)
+        self.wanted.emit(wish(stars_in(self.values) if stars is None else stars, needs))
 
     def _on_part(self, part: str) -> None:
         name, _, rest = part.partition(":")

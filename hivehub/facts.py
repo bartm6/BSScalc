@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from difflib import get_close_matches
 from functools import lru_cache
 from pathlib import Path
+from typing import Iterable
 
 # How rare a bee is, with the colour that it gives a cell of the hive.
 RARITIES = {
@@ -147,8 +148,11 @@ class Bonus:
 
     @property
     def least(self) -> str:
-        """The worst that it can be, for who only wants to have it at all."""
-        return self.text(self.limits[self.better < 0]) if self.has_amount else self.texts[0]
+        """The worst that it can be, for who only wants to have it at all. When every one has one out of a few abilities, that is
+        any of those."""
+        if self.has_amount:
+            return self.text(self.limits[self.better < 0])
+        return self.before + self.after if self.always else self.texts[0]
 
     @property
     def limits(self) -> tuple[float, float]:
@@ -321,11 +325,25 @@ class Beequip:
             return self.in_order([*texts, self.bonuses[number].least if least else self.bonuses[number].texts[0]])
         if number >= len(texts):
             return texts
+        known, steps = self.bonus(texts[number]), {"+": 1, "-": -1}.get(name[0], 0)
         if name == "drop":
             del texts[number]
+        elif least and known and known.always and known.one_of:  # any of its abilities, or one of them
+            every = known.least, *known.texts
+            texts[number] = every[(every.index(texts[number]) + steps) % len(every)]
         else:
-            texts[number] = changed(texts[number], self.bonus(texts[number]), {"+": 1, "-": -1}.get(name[0], 0), typed)
+            texts[number] = changed(texts[number], known, steps, typed)
         return texts
+
+    def at_least(self, needs: Iterable[str]) -> list[str]:
+        """What one has when it needs to have these: those, and what every one has."""
+        every = {bonus: bonus.least for bonus in self.bonuses if bonus.always}
+        return self.in_order(list((every | {self.bonus(text) or text: text for text in needs}).values()))
+
+    def extra(self, texts: Iterable[str]) -> list[str]:
+        """The other way around: only what not every one has."""
+        every = {bonus.least for bonus in self.bonuses if bonus.always}
+        return [text for text in texts if text not in every]
 
     def meets(self, wish: dict, about: dict) -> bool:
         """Whether one with this on it is what somebody wants: at least so many stars, and all of those bonuses with at least so
@@ -367,7 +385,7 @@ BEEQUIPS = _beequips()
 
 @lru_cache(maxsize=2000)
 def _find_bonus(beequip: str, text: str) -> Bonus | None:
-    known = {without_amount(one): bonus for bonus in BEEQUIPS[beequip].bonuses for one in bonus.texts}
+    known = {without_amount(one): bonus for bonus in BEEQUIPS[beequip].bonuses for one in (*bonus.texts, bonus.least)}
     close = get_close_matches(text, known, 1, 0.9)
     return known[close[0]] if close else None
 

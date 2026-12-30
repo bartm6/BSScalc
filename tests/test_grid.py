@@ -204,7 +204,8 @@ def test_the_names_of_empty_groups_stay(app):
     grid.put([Group([], "One"), Group([1, 2], "Two"), Group([], "Three"), Group([])], "Nothing")
     tops = [box.top() for box, _ in grid.bars]
     assert [group.name for _, group in grid.bars] == ["One", "Two", "Three"] and tops == sorted(tops) and tops[0] == 0
-    assert grid.bars[0][0].bottom() < tops[1] < grid.places[0].top() and grid.places[-1].bottom() < tops[2] and not grid.verticalScrollBar().maximum()
+    assert grid.bars[0][0].bottom() + 8 == tops[1] < grid.places[0].top() and not grid.verticalScrollBar().maximum()  # with nothing in between
+    assert grid.places[-1].bottom() + 40 <= tops[2]
     for groups in ([Group([], "One"), Group([], "Two")], []):
         for high in (400, 60):  # it can always be read, if necessary after scrolling
             grid.put([], "")

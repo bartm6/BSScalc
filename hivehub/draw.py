@@ -11,7 +11,7 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRawFont, QTextLayout, QTransform,
 )  # fmt: skip
 
-from .theme import game_font
+from .theme import INK, game_font
 
 PICTURES = Path(__file__).parent / "pictures"
 
@@ -143,12 +143,25 @@ def label(text: str, size: float, colour: str, ratio: float) -> QPixmap:
     return drawn
 
 
+def _star(middle: QPointF, r: float, inside: float) -> QPolygonF:
+    return QPolygonF([middle + QPointF(math.sin(i * math.pi / 5), -math.cos(i * math.pi / 5)) * (r * inside if i % 2 else r) for i in range(10)])
+
+
 def draw_star(p: QPainter, middle: QPointF, r: float, colour: str, full: bool = True) -> None:
     """A star with five points. When it's not full, it's only a thin line."""
-    points = [middle + QPointF(math.sin(i * math.pi / 5), -math.cos(i * math.pi / 5)) * (r if i % 2 == 0 else r * 0.42) for i in range(10)]
     p.setPen(Qt.PenStyle.NoPen if full else QColor(colour))
     p.setBrush(QColor(colour) if full else Qt.BrushStyle.NoBrush)
-    p.drawPolygon(QPolygonF(points))
+    p.drawPolygon(_star(middle, r, 0.42))
+
+
+def draw_stars(p: QPainter, first: QPointF, gap: float, r: float, stars: int, over: int = 0) -> None:
+    """How much potential a beequip has: five yellow stars with a dark edge, and gray ones for what it doesn't have. The one below
+    the mouse is a bit bigger."""
+    for i in range(5):
+        fill, edge = ("#FFD83A", INK) if i < stars else ("#B4C5D0", "#8397A5")
+        p.setPen(round_pen(edge, r * 0.23))
+        p.setBrush(QColor(fill))
+        p.drawPolygon(_star(first + QPointF(gap * i, 0), r * (1.14 if i + 1 == over else 1), 0.5))
 
 
 def lines_of(text: str, size: float, room: float, font: str = "bold") -> list[str]:
