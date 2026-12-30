@@ -25,7 +25,7 @@ const offers = async (env) => (await ask(env, 'GET /market'))[1].offers;
 
 test('everybody sees what somebody sells', async () => {
   const env = place();
-  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1, online: [], offers: [] }]);
+  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1, online: [], offers: [], wanted: [] }]);
   const key = await somebody(env);
   const [status, { id }] = await sell(env, key, { item: 'Moai', amount: 2, ...price(3, ['Kazoo', 1], ['Aries Star Sign', 2]) });
   assert.equal(status, 200);
@@ -33,7 +33,7 @@ test('everybody sees what somebody sells', async () => {
   assert.ok(found.age >= 0 && found.age < 3);
   delete found.age;
   assert.deepEqual(found, {
-    id, item: 'Moai', about: null, amount: 2, signs: 3, wants: [['Kazoo', 1], ['Aries Star Sign', 2]], seller: 4815, name: 'Zoë', username: 'zoe_bees',
+    id, item: 'Moai', about: null, amount: 2, signs: 3, wants: [['Kazoo', 1], ['Aries Star Sign', 2]], seller: 4815, name: 'Zoë', username: 'zoe_bees', rep: 0,
   }); // prettier-ignore
 });
 
@@ -136,11 +136,46 @@ test('what you do not have anymore goes out by itself', async () => {
   assert.equal((await offers(env)).filter((one) => one.seller === 99).length, 1);
 });
 
+test('something that you want to buy', async () => {
+  const env = place();
+  const [key, zoe] = [await logIn(env, OTHER), await somebody(env)]; // he never collected anything, and that isn't needed for this
+  const want = (what) => sell(env, key, { buying: true, stars: 0, ...what });
+  const [, { id }] = await want({ item: 'Red X', amount: 5, ...price(2, ['Moai', 1]) });
+  const [status, { id: scarf }] = await want({ item: 'Warm Scarf', stars: 4 });
+  assert.deepEqual([status, (await want({ item: 'Kazoo' }))[0]], [200, 200]);
+  const market = async () => (await ask(env, 'GET /market'))[1];
+  assert.deepEqual((await market()).offers, []); // so an older app doesn't show it as something that is for sale
+  const { age, ...first } = (await market()).wanted.at(-1);
+  assert.ok(age < 3);
+  assert.deepEqual(first, { id, item: 'Red X', about: null, amount: 5, signs: 2, wants: [['Moai', 1]], seller: 99, name: 'Bob', username: 'bob', rep: 0 });
+  assert.deepEqual((await market()).wanted.map((one) => [one.item, one.about]), [['Kazoo', null], ['Warm Scarf', { Potential: '4/5' }], ['Red X', null]]);
+
+  assert.deepEqual(await want({ item: 'Red X' }), [409, { error: 'already' }]); // once is enough
+  assert.deepEqual(await want({ item: 'Warm Scarf', stars: 5, ...price(20), instead: scarf }), [200, { id: scarf }]);
+  const changed = (await market()).wanted.find((one) => one.id === scarf);
+  assert.deepEqual([changed.about, changed.signs], [{ Potential: '5/5' }, 20]);
+  assert.deepEqual(await want({ item: 'Red X', instead: scarf }), [409, { error: 'gone' }]);
+  assert.deepEqual(await sell(env, zoe, { item: 'Red X', buying: true, instead: id }), [409, { error: 'gone' }]); // that isn't hers
+  for (const wrong of [{ stars: 6 }, { stars: undefined }, { stars: '4' }, { amount: 2 }, price(0), { item: 'Something' }]) {
+    assert.equal((await want({ item: 'Lei', ...wrong }))[0], 400, JSON.stringify(wrong));
+  }
+
+  // She sells a Moai and wants to have more of them. What she collects only says something about the first.
+  assert.equal((await sell(env, zoe, { item: 'Moai', amount: 3 }))[0], 200);
+  const [, { id: hers }] = await sell(env, zoe, { item: 'Moai', buying: true, amount: 50 });
+  assert.deepEqual(await sell(env, zoe, { item: 'Moai', instead: hers }), [409, { error: 'gone' }]);
+  await ask(env, 'PUT /mine', { key: zoe, body: mine({ book: { 'Red X': 1 } }) });
+  assert.deepEqual([(await market()).offers, (await market()).wanted[0].id], [[], hers]);
+  await ask(env, `DELETE /market?id=${hers}`, { key: zoe });
+  assert.equal((await market()).wanted.length, 3);
+});
+
 test('60 offers is enough for one person', async () => {
   const env = place();
   const key = await somebody(env, {}, mine({ book: { Moai: 100 } }));
   for (let i = 0; i < 60; i++) assert.equal((await sell(env, key, { item: 'Moai' }))[0], 200);
   assert.deepEqual(await sell(env, key, { item: 'Moai' }), [409, { error: 'too many' }]);
+  assert.deepEqual(await sell(env, key, { item: 'Moai', buying: true }), [409, { error: 'too many' }]);
 });
 
 test('nobody can put their own words in the Market', async () => {

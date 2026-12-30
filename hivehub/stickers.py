@@ -70,7 +70,7 @@ def put_icon(p: QPainter, kind: str, name: str, middle: QPointF, size: float) ->
         put_sharp(p, icon, middle)
 
 
-class _Pictures:
+class Pictures:
     """The small icons, like in the Index."""
 
     WIDE, GAP = 64, 5
@@ -84,7 +84,7 @@ class _Pictures:
         return wide, wide
 
     @staticmethod
-    def draw(p: QPainter, one: Icon, wide: float, high: float, over: bool) -> None:
+    def draw(p: QPainter, one: Icon, wide: float, high: float, over: str) -> None:
         fill_box(p, QRectF(0, 0, wide, high), OVER if over else CELL, 5)
         put_icon(p, "stickers", one.sticker.name, QPointF(wide / 2, high / 2), wide * 0.92)
         if one.amount > 1:
@@ -179,7 +179,7 @@ class StickerCard(Card):
 
 class Stickers(Icons):
     def __init__(self, album: Album, fill: str) -> None:
-        super().__init__("Search a sticker", _Pictures, StickerCard(None), fill, theme.ALBUM, "Click a sticker to see its card.")
+        super().__init__("Search a sticker", Pictures, StickerCard(None), fill, theme.ALBUM, "Click a sticker to see its card.")
         self.album = album
 
     def about(self, one: Icon) -> dict:

@@ -35,13 +35,15 @@ class Grid(QAbstractScrollArea):
     WIDE, GAP: the smallest width of a column, and the room between two of them
     height(item, wide): how high the place for a card is. A row is as high as its highest place
     size(item, wide): how big the card itself is. It hangs in the middle of that place
-    draw(p, item, wide, high, over): draws a card of that size. `over` is whether the mouse is on it
+    draw(p, item, wide, high, over): draws a card of that size. `over` is empty when the mouse is not on it
+    parts(item, wide, high): only for cards with buttons on them, the name and the place of each. `over` is one of those names then
     """
 
     EDGE = 4  # the room around cards that you can click, for the white line around the chosen one
     AHEAD = 300  # so many cards are drawn before you see them. Of a full Market all of them would need a lot of memory
 
     picked = Signal(object)  # the item that you clicked, or None next to them
+    pressed = Signal(object, str)  # the item with the button that you clicked, and the name of that
 
     def __init__(self, cards, back: str, choosing: bool = False) -> None:
         """With `choosing` you can click on the cards."""
@@ -54,7 +56,7 @@ class Grid(QAbstractScrollArea):
         self.wide, self._ratio = 0.0, 1.0  # how wide a column is, and the display scaling
         self._groups: list[Group] = []
         self.chosen = None  # the item that you clicked last
-        self._over = -1  # the number of the card below the mouse
+        self._over = -1, ""  # the number of the card below the mouse, and which button on it
         self._mouse: QPointF | None = None
         self._drawn: dict = {}  # the pictures of the cards and the bars
         self._todo: list[int] = []
@@ -94,7 +96,7 @@ class Grid(QAbstractScrollArea):
         across = max(1, int((room + gap) // (self.cards.WIDE + gap)))
         self.wide = wide = math.floor((room - gap * (across - 1)) / across * ratio) / ratio
         lefts = [edge + i * (wide + gap) for i in range(across)]
-        top, self.places, self.bars, self._over = float(edge), [], [], -1
+        top, self.places, self.bars, self._over = float(edge), [], [], (-1, "")
         for group in self._groups:
             top += BETWEEN - gap if self.places else 0
             if group.name:
@@ -146,18 +148,23 @@ class Grid(QAbstractScrollArea):
         if 0 <= number < len(self.places):
             self.viewport().update(self.places[number].translated(0, -self._shift).adjusted(-3, -3, 3, 3).toAlignedRect())
 
-    def _at(self, place: QPointF) -> int:
-        """The number of the card there."""
+    def _at(self, place: QPointF) -> tuple[int, str]:
+        """The number of the card there, and which part of it that is. A card without buttons is one part."""
         place = place + QPointF(0, self._shift)
-        return next((i for i, box in enumerate(self.places) if box.contains(place)), -1)
+        number = next((i for i, box in enumerate(self.places) if box.contains(place)), -1)
+        if number < 0 or not hasattr(self.cards, "parts"):
+            return number, "all" * (number >= 0)
+        box = self.places[number]
+        parts = self.cards.parts(self.items[number], box.width(), box.height())
+        return number, next((name for name, where in parts if where.contains(place - box.topLeft())), "")
 
     def _look_below_mouse(self) -> None:
-        number = self._at(self._mouse) if self._choosing and self._mouse else -1
-        if number != self._over:
-            self._refresh(self._over)
-            self._refresh(number)
-            self._over = number
-            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if number >= 0 else Qt.CursorShape.ArrowCursor)
+        over = self._at(self._mouse) if self._choosing and self._mouse else (-1, "")
+        if over != self._over:
+            self._refresh(self._over[0])
+            self._refresh(over[0])
+            self._over = over
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if over[1] else Qt.CursorShape.ArrowCursor)
 
     def mouseMoveEvent(self, event) -> None:
         self._mouse = event.position()
@@ -169,8 +176,11 @@ class Grid(QAbstractScrollArea):
 
     def mousePressEvent(self, event) -> None:
         if self._choosing and event.button() == Qt.MouseButton.LeftButton:
-            number = self._at(event.position())
-            self.picked.emit(self.items[number] if number >= 0 else None)
+            number, part = self._at(event.position())
+            if not hasattr(self.cards, "parts"):
+                self.picked.emit(self.items[number] if number >= 0 else None)
+            elif part:
+                self.pressed.emit(self.items[number], part)
 
     # ---------------------------------------------------------- drawing
 
@@ -189,7 +199,7 @@ class Grid(QAbstractScrollArea):
         there = set(self.items)
         self._drawn = {key: one for key, one in self._drawn.items() if isinstance(key, str) or key[0] in there}
 
-    def _card(self, number: int, over: bool = False) -> QPixmap:
+    def _card(self, number: int, over: str = "") -> QPixmap:
         item, place = self.items[number], self.places[number]
         return self._picture((item, over), place, lambda p: self.cards.draw(p, item, place.width(), place.height(), over))
 
@@ -218,7 +228,7 @@ class Grid(QAbstractScrollArea):
                 p.drawPixmap(place.topLeft(), self._picture(group.name, place, lambda q, group=group, place=place: self._draw_bar(q, place, group)))
         for number, place in enumerate(self.places):
             if place.intersects(seen):
-                p.drawPixmap(place.topLeft(), self._card(number, number == self._over))
+                p.drawPixmap(place.topLeft(), self._card(number, self._over[1] if number == self._over[0] else ""))
         if self.chosen in self.items:
             self._draw_line(p, self.places[self.items.index(self.chosen)])
 

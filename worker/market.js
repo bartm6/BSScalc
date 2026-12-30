@@ -1,7 +1,7 @@
 /*
- * The Market: what people offer, in the database hivehub-market. You can only offer what you have, going by what Collect data
- * found the last time. What you don't have anymore the next time goes out by itself, and so does everything of somebody who
- * didn't use HiveHub for two weeks.
+ * The Market: what people want to sell and what they want to buy, in the database hivehub-market. You can only sell what you
+ * have, going by what Collect data found the last time. What you don't have anymore the next time goes out by itself, and so does
+ * everything of somebody who didn't use HiveHub for two weeks.
  *
  * A price is a number of Star Signs and a few items. The names of all items come from the same lists as in the app, and what is
  * on a beequip is written again with the words of those lists. So nobody can put a text of their own in the Market.
@@ -11,9 +11,9 @@ import stickers from '../hivehub/stickers.json' with { type: 'json' };
 import { DAY, now } from './logins.js';
 import { answer, isObject, no, sent, switchboard, tooOften } from './talk.js';
 
-const MOST = 60; // offers of one person
+const MOST = 60; // listings of one person
 const ITEMS = 4; // different ones in a price
-const SHOWN = 1000; // of all offers, the newest ones
+const SHOWN = 1000; // of all listings, the newest ones
 const LASTS = 14 * DAY;
 const WAXES = new Set(['Soft Wax', 'Hard Wax', 'Swirled Wax', 'Caustic Wax'].flatMap((wax) => [wax, `${wax}, failed`]));
 
@@ -88,6 +88,21 @@ function having(mine) {
 }
 const keyOf = (item, about) => (about ? `${item} ${about}` : item);
 
+/** The beequip of the bee in this [column, row]: what is on it, or why it can't be sold. */
+function beequipOf(mine, item, place) {
+  const bee = Array.isArray(mine?.hive) && mine.hive.find((one) => one?.Beequip === item && one.Column === place?.[0] && one.Row === place?.[1]);
+  const about = bee ? aboutBeequip(bee) : null;
+  return about ? { about } : { why: bee ? 'unknown' : 'gone' };
+}
+
+/** Somebody answers a listing of something that is wanted, with what they have. Gives what is on that, or why it can't be. */
+export function answerWith(mine, { item, amount, about }, place) {
+  if (!BONUSES.has(item)) return (having(mine).has.get(item) ?? 0) >= amount ? { about: null } : { why: 'gone' };
+  const found = beequipOf(mine, item, place);
+  const stars = (words) => Number(JSON.parse(words ?? 'null')?.Potential?.[0] ?? 0);
+  return found.about && stars(found.about) < stars(about) ? { why: 'too few stars' } : found;
+}
+
 function priceIn({ signs, wants }) {
   const right =
     isCount(signs, 9999, 0) &&
@@ -99,8 +114,11 @@ function priceIn({ signs, wants }) {
 }
 
 export const newVersion = (env) => env.MARKET.prepare('UPDATE changes SET version = version + 1');
+/** To how many different people ?1 sold something. */
+const REP = `(SELECT COUNT(DISTINCT buyer) FROM trades WHERE seller = ?1 AND buyer <> ?1 AND state = 'done')`;
+export const newRep = (env, person) => env.MARKET.prepare(`UPDATE sellers SET rep = ${REP} WHERE id = ?1`).bind(person);
 
-/** Which sellers have HiveHub open now. */
+/** Who of the people with a listing has HiveHub open now. */
 async function sellersThere(env) {
   try {
     const there = new Set(await (await switchboard(env, '/there')).json());
@@ -113,42 +131,50 @@ async function sellersThere(env) {
   }
 }
 
-/** GET /market?version=12. Everybody can look, also without logging in. */
+/** GET /market?version=12. Everybody can look, also without logging in. What people want to buy is apart from the rest, because
+ * apps before 0.19 don't know that. */
 export async function look(request, env) {
   if (await tooOften(env.MARKET_RATE_LIMIT, request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
   const online = await sellersThere(env);
   const { version } = await env.MARKET.prepare('SELECT version FROM changes').first();
   if (version === Number(new URL(request.url).searchParams.get('version'))) return answer({ version, online });
   const { results } = await env.MARKET.prepare(
-    `SELECT offers.id, item, about, amount, signs, wants, ?1 - since AS age, seller, name, username
+    `SELECT offers.id, item, about, amount, signs, wants, buying, ?1 - since AS age, seller, name, username, rep
        FROM offers JOIN sellers ON sellers.id = seller ORDER BY offers.id DESC LIMIT ?2`,
   )
     .bind(now(), SHOWN)
     .all();
-  return answer({ version, online, offers: results.map((one) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) })) });
+  const listed = (kind) =>
+    results.filter((one) => one.buying === kind).map(({ buying, ...one }) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) }));
+  return answer({ version, online, offers: listed(0), wanted: listed(1) });
 }
 
 /** POST /market {item, bee, amount, signs, wants, instead}. `bee` is [column, row] of who wears the beequip, and `instead` the
- * number of the offer that gets this price now. */
+ * number of the listing that gets this price now. For something that you want to buy it's {item, buying, stars, amount, ...}. */
 export async function offer(request, env, person) {
   const letter = await sent(request);
   const price = letter && priceIn(letter);
   if (!price || !isItem(letter.item) || !isCount(letter.amount, 999)) return no(400, 'this is not an offer');
+  const [buying, beequip] = [letter.buying ? 1 : 0, BONUSES.has(letter.item)];
+  if (buying && beequip && !(letter.amount === 1 && isCount(letter.stars, 5, 0))) return no(400, 'this is not an offer');
   const who = await env.USERDATA.prepare('SELECT username, name, mine FROM people WHERE id = ?1').bind(person).first();
   const mine = JSON.parse(who.mine ?? 'null');
-  let about = null;
-  if (BONUSES.has(letter.item)) {
-    const bee = Array.isArray(mine?.hive) && mine.hive.find((one) => one?.Beequip === letter.item && one.Column === letter.bee?.[0] && one.Row === letter.bee?.[1]);
-    about = bee ? aboutBeequip(bee) : null;
-    if (!about) return no(409, bee ? 'unknown' : 'gone');
+  let about = buying && beequip && letter.stars ? JSON.stringify({ Potential: `${letter.stars}/5` }) : null;
+  if (beequip && !buying) {
+    const found = beequipOf(mine, letter.item, letter.bee);
+    if (found.why) return no(409, found.why);
+    about = found.about;
   }
   const has = having(mine).has.get(keyOf(letter.item, about)) ?? 0;
+  const values = [person, letter.item, about, letter.instead ?? 0, letter.amount, has, price.signs, price.wants, buying];
+  // You can't sell more than you have, and you can want something only once.
+  const others = `FROM offers WHERE seller = ?1 AND item = ?2 AND buying = ?9 AND id <> ?4`;
+  const room = buying ? `NOT EXISTS (SELECT 1 ${others})` : `(SELECT COALESCE(SUM(amount), 0) ${others} AND about IS ?3) + ?5 <= ?6`;
   const db = env.MARKET;
-  const others = `(SELECT COALESCE(SUM(amount), 0) FROM offers WHERE seller = ?1 AND item = ?2 AND about IS ?3 AND id <> ?4) + ?5 <= ?6`;
-  const values = [person, letter.item, about, letter.instead ?? 0, letter.amount, has, price.signs, price.wants];
   if (letter.instead) {
+    const same = `id = ?4 AND seller = ?1 AND item = ?2 AND buying = ?9 ${buying ? '' : 'AND about IS ?3'}`;
     const [changed] = await db.batch([
-      db.prepare(`UPDATE offers SET amount = ?5, signs = ?7, wants = ?8 WHERE id = ?4 AND seller = ?1 AND item = ?2 AND about IS ?3 AND ${others}`).bind(...values),
+      db.prepare(`UPDATE offers SET about = ?3, amount = ?5, signs = ?7, wants = ?8 WHERE ${same} AND ${room}`).bind(...values),
       newVersion(env),
     ]);
     return changed.meta.changes ? answer({ id: letter.instead }) : no(409, 'gone');
@@ -156,21 +182,21 @@ export async function offer(request, env, person) {
   const [, added] = await db.batch([
     db
       .prepare(
-        `INSERT INTO sellers (id, username, name, seen) VALUES (?1, ?2, ?3, ?4)
+        `INSERT INTO sellers (id, username, name, seen, rep) VALUES (?1, ?2, ?3, ?4, ${REP})
            ON CONFLICT (id) DO UPDATE SET username = ?2, name = ?3, seen = ?4`,
       )
       .bind(person, who.username, who.name, now()),
     db
       .prepare(
-        `INSERT INTO offers (seller, item, about, amount, signs, wants, since)
-           SELECT ?1, ?2, ?3, ?5, ?7, ?8, ?9 WHERE ${others} AND (SELECT COUNT(*) FROM offers WHERE seller = ?1) < ?10`,
+        `INSERT INTO offers (seller, item, about, amount, signs, wants, buying, since)
+           SELECT ?1, ?2, ?3, ?5, ?7, ?8, ?9, ?10 WHERE ${room} AND (SELECT COUNT(*) FROM offers WHERE seller = ?1) < ${MOST}`,
       )
-      .bind(...values, now(), MOST),
+      .bind(...values, now()),
     newVersion(env),
   ]);
   if (added.meta.changes) return answer({ id: added.meta.last_row_id });
   const { count } = await db.prepare('SELECT COUNT(*) AS count FROM offers WHERE seller = ?1').bind(person).first();
-  return no(409, count < MOST ? 'gone' : 'too many');
+  return no(409, count >= MOST ? 'too many' : buying ? 'already' : 'gone');
 }
 
 /** DELETE /market?id=12. Only your own. */
@@ -184,7 +210,7 @@ export async function takeOut(request, env, person) {
 /** Somebody collected their data again, so what they don't have anymore goes out. The newest offers first. */
 export async function onlyWhatIsThere(env, person, mine) {
   const db = env.MARKET;
-  const { results } = await db.prepare('SELECT id, item, about, amount FROM offers WHERE seller = ?1 ORDER BY id').bind(person).all();
+  const { results } = await db.prepare('SELECT id, item, about, amount FROM offers WHERE seller = ?1 AND NOT buying ORDER BY id').bind(person).all();
   if (!results.length) return;
   const { has, book, hive } = having(mine);
   const gone = results.filter(({ item, about, amount }) => {

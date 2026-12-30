@@ -42,7 +42,7 @@ class Pictures:
         return wide, cls.height(one, wide)
 
     @classmethod
-    def draw(cls, p: QPainter, one, wide: float, high: float, over: bool) -> None:
+    def draw(cls, p: QPainter, one, wide: float, high: float, over: str) -> None:
         fill_box(p, QRectF(0, 0, wide, high), "#EAF5FC" if over else LIGHT, 7)
         view = QRectF(4, 4, wide - 8, high - cls.NAME - 4)
         fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 5)

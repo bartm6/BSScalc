@@ -61,6 +61,17 @@ def _hanging(box: QRectF, round_by: float) -> QPainterPath:
     return path
 
 
+def draw_button(p: QPainter, box: QRectF, text: str, size: float = 21, look: str = "green", on: bool = False, works: bool = True) -> None:
+    """One like Collect data and Delete, see Button. `on` is whether the mouse is on it."""
+    front, over, edge, ink, around = Button.LOOKS[look]
+    p.save()
+    p.setOpacity(1 if works else 0.45)
+    fill_box(p, box, edge, 7)
+    fill_box(p, box.adjusted(0, 0, 0, -Button.DEEP), over if on and works else front, 7)
+    write(p, text, box.center().x(), box.center().y() - Button.DEEP / 2, size, ink, room=box.width() - min(24, box.width() * 0.12), edge=around, thick=3)
+    p.restore()
+
+
 class Card(QWidget):
     """Draws itself, and tells which part you clicked. The parts are named while drawing, with spot()."""
 
@@ -139,14 +150,7 @@ class Card(QWidget):
 
     def deep_button(self, p: QPainter, box: QRectF, name: str, text: str, size: float = 21, look: str = "green", works: bool = True) -> None:
         """One like Collect data and Delete, see Button."""
-        front, over, edge, ink, around = Button.LOOKS[look]
-        on = self.spot(p, name if works else "", box) and works
-        p.save()
-        p.setOpacity(1 if works else 0.45)
-        fill_box(p, box, edge, 7)
-        fill_box(p, box.adjusted(0, 0, 0, -Button.DEEP), over if on else front, 7)
-        write(p, text, box.center().x(), box.center().y() - Button.DEEP / 2, size, ink, room=box.width() - 24, edge=around, thick=3)
-        p.restore()
+        draw_button(p, box, text, size, look, self.spot(p, name if works else "", box), works)
 
     def ask(self, name: str, text: str, size: float = 27) -> None:
         """Type a new text in the place of a part. Enter keeps it and Esc doesn't."""
@@ -565,6 +569,15 @@ def draw_caustic(p: QPainter, middle: QPointF, size: float) -> None:
     put_picture(p, picture("rewards", "Caustic Wax"), middle, size)
 
 
+def draw_mark(p: QPainter, middle: QPointF, size: float, worked: bool) -> None:
+    """Whether a wax worked: a green check or a red cross."""
+    lines = [[(-12, 0), (-2, 12), (12, -12)]] if worked else [[(-9, -8), (9, 12)], [(9, -8), (-9, 12)]]
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(round_pen("#20B60E" if worked else "#E3362A", 7.5 * size / 24))
+    for line in lines:
+        p.drawPolyline(QPolygonF([middle + QPointF(x, y) * size / 24 for x, y in line]))
+
+
 def row_about(p: QPainter, box: QRectF, name: str, value: str) -> None:
     """The level, color or limit of a beequip. A color has that color behind it."""
     paint = {"Red": "#FC482F", "Blue": "#3F8EEA"}.get(value) if name == "Color" else None
@@ -760,13 +773,4 @@ class BeequipCard(Card):
             fill_box(p, slot, blend(slot, "#75808C", "#8B98A0", down=True), 12)
             if i < len(waxes):
                 put_picture(p, picture("rewards", waxes[i][0]), QPointF(x + 32, y + 57 + 35.5), 60)
-                self._draw_mark(p, slot.topLeft(), len(waxes[i]) == 1)
-
-    @staticmethod
-    def _draw_mark(p: QPainter, corner: QPointF, worked: bool) -> None:
-        """Whether a wax worked: a green check or a red cross."""
-        lines = [[(43, 51), (53, 63), (67, 39)]] if worked else [[(46, 43), (64, 63)], [(64, 43), (46, 63)]]
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(round_pen("#20B60E" if worked else "#E3362A", 7.5))
-        for line in lines:
-            p.drawPolyline(QPolygonF([corner + QPointF(x, y) for x, y in line]))
+                draw_mark(p, slot.topLeft() + QPointF(55, 51), 24, len(waxes[i]) == 1)

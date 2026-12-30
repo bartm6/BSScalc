@@ -91,7 +91,7 @@ def test_the_mouse_wheel(grid):
 def test_scrolling_draws_no_card_again(grid):
     wait(lambda: not grid._idle.isActive())
     cards, bar = grid.cards, grid.verticalScrollBar()
-    assert sorted(cards.drawn) == [(i, False) for i in range(300)], "all of them are ready before you get there"
+    assert sorted(cards.drawn) == [(i, "") for i in range(300)], "all of them are ready before you get there"
     for place in range(0, bar.maximum() + 1, 37):
         bar.setValue(place)
         grid.grab()
@@ -123,12 +123,12 @@ def test_only_the_card_below_the_mouse_changes(grid):
         pixels = look(view)
         red = {i for i in range(20) if tuple(pixels[spot(i).y(), spot(i).x()]) == (255, 0, 0)}
         assert red == {number} and view.cursor().shape() == Qt.CursorShape.PointingHandCursor
-    assert cards.drawn == [(3, True), (4, True)], "and nothing is drawn twice"
+    assert cards.drawn == [(3, "all"), (4, "all")], "and nothing is drawn twice"
     across = sum(box.top() == grid.places[0].top() for box in grid.places)
     grid.verticalScrollBar().setValue(round(grid.places[across].top() - grid.places[0].top()))
-    assert grid._over == 3 + across, "the mouse didn't move, but the cards did"
+    assert grid._over[0] == 3 + across, "the mouse didn't move, but the cards did"
     grid.leaveEvent(None)
-    assert grid._over == -1
+    assert grid._over == (-1, "")
 
 
 def test_the_line_around_the_chosen_card(grid):

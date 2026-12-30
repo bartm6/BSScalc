@@ -5,10 +5,10 @@
  *   POST   /logout                              The key doesn't work anymore
  *   GET    /mine?after=1798570000               What you collected the last time
  *   PUT    /mine     {age, hive, book, stack}   What you collected just now, or `age` seconds ago
- *   GET    /market?version=12                   What everybody offers, when that changed since version 12
- *   POST   /market   {item, amount, signs ...}  Offer something, or change the price of that (worker/market.js). Gives {id}
+ *   GET    /market?version=12                   What everybody sells and wants, when that changed since version 12
+ *   POST   /market   {item, amount, signs ...}  Sell or want something, or change that (worker/market.js). Gives {id}
  *   DELETE /market?id=12                        Take it out
- *   POST   /trades   {offer, signs, wants ...}  You want to buy that, for this price (worker/trades.js). Gives {id}
+ *   POST   /trades   {offer, signs, wants ...}  You buy or sell that, for this price (worker/trades.js). Gives {id}
  *   POST   /trades   {trade, say, server}       Say yes, no, meet, done, stop or seen. Gives {server}
  *   GET    /line                                A line over which the app hears about its trades (worker/switchboard.js)
  *

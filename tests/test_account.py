@@ -89,6 +89,39 @@ def test_logging_in_and_out(window, browser, app):
     assert saved() == {}
 
 
+def test_open_and_closed_again(window, browser, app):
+    """The first click opens it and the second one closes it, every time."""
+    window._login = object()
+    window._on_logged_in(window._login, ME)
+    app.processEvents()
+    head, card = window.account.head, window.account.card
+    for _ in range(3):
+        click(head)
+        assert card.isVisible() and card.window() is window and window.rect().contains(card.geometry())
+        assert card.geometry().top() > head.mapTo(window, head.rect().bottomLeft()).y() and card.geometry().right() < window.width()
+        click(head)
+        assert not card.isVisible()
+
+    click(head)
+    click(card)  # on the card itself
+    assert card.isVisible()
+    QTest.mouseClick(window.tabs, Qt.MouseButton.LeftButton, pos=window.tabs.place(3).center().toPoint())
+    assert not card.isVisible() and window.tabs.now == 3  # that click also does what it's for
+    click(head)
+    QTest.keyClick(window, Qt.Key.Key_Escape)
+    assert not card.isVisible()
+    click(head)
+    window.resize(window.width() + 50, window.height())
+    app.processEvents()
+    assert not card.isVisible()
+    click(head)
+    window._go()  # Collect data starts
+    assert not card.isVisible()
+    window._on_finished("done", "", "")
+    click(head)
+    assert card.isVisible()
+
+
 def test_what_is_saved_about_you(window, browser, app):
     click(window.account.button)
     window._login.tell("logged_in", login=window._login, person=ME)

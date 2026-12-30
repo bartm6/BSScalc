@@ -4,7 +4,7 @@ Shows your hive of Bee Swarm Simulator. **Collect data** plays a macro in the ga
 bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities. You can also
 change it: click a slot, or the tab Edit on the card of a bee. **Reset** goes back to the hive that was collected, and
 **Delete** empties it. Collectables has all hive combos, stickers and beequips of the game, with a check on the
-stickers in your Sticker Stack. User has your own beequips and your Sticker Book, and Market what everybody sells.
+stickers in your Sticker Stack. User has your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
 Character > Honey shows your total honey over time. With **Log in** it knows who you are on Roblox. Then what you collected
 is also on your other computers, and you can sell it.
 
@@ -72,28 +72,34 @@ The secret of that app isn't needed. Never put it in this repository.
 
 ## The Market
 
-Everybody can look in the Market. To sell something, log in and click **Sell** on the card of one of your own stickers or
-beequips, in the tab User. A price is a number of Star Signs, up to 4 different items, or both. Everybody can see your Roblox name
-and username with what you sell, and a green dot as long as you have HiveHub open.
+Everybody can look in the Market. At the left is every sticker or beequip, with a number on it when somebody wants to sell or buy
+that. A click on it shows only its listings, and a second click shows all of them again. There are two kinds: **Want to sell** and
+**Want to buy**.
 
-- You can only sell what Collect data found, and not more than you have. One person can have 60 offers.
-- When Collect data doesn't find something anymore, its offer goes out by itself.
-- So do the offers of somebody who didn't use HiveHub for two weeks.
+To put something there, log in, click it at the left and click **Add yours**. For your own things you can also click **Sell** on
+their card in the tab User. A price is a number of Star Signs, up to 4 different items, or both. Everybody can see your Roblox
+name and username with it, your rep, and a dot that is blue as long as you have HiveHub open.
+
+- You can only sell what Collect data found, and not more than you have. When it doesn't find that anymore, it goes out by itself.
+- You can want to buy everything, but only once. Of a beequip you can say how many stars it needs.
+- One person can have 60 listings, and they go out after two weeks without using HiveHub.
+- Your rep is to how many different people you sold something. A trade with yourself doesn't count.
 
 The names of the items come from beequips.json and stickers.json, on Cloudflare too. So nobody can put a text of their own in
 the Market, and something new in those lists can be sold after `npm run deploy`.
 
-**Buying:** the trade itself is in the game, and HiveHub brings the two people together.
+**Trading:** the trade itself is in the game, and HiveHub brings the two people together.
 
-1. The buyer clicks **Buy**. The seller gets a message on top of the game with Yes and No, or the next time that HiveHub is open.
+1. Somebody clicks **Buy**, or **Sell yours** at something that somebody else wants. With more of the same beequip you choose one.
+   The other one gets a message on top of the game with Yes and No, or the next time that HiveHub is open.
 2. After a yes, both get the button **Go to the server**. Who clicks it first, picks a public server that is almost empty from
    Roblox's own list. The other one goes to the same server. That is an ordinary Roblox link, so you leave the server that you're in.
-3. They trade there. With **Done** the offer goes out of the Market, and with **Go back** you go to the server where you were.
+3. They trade there. With **Done** the listing goes out of the Market, and with **Go back** you go to the server where you were.
 
 Which server you are in comes from Roblox's own log in `%LOCALAPPDATA%\Roblox\logs`. HiveHub only looks for the lines about
 servers in that, and sends the number of the server where you meet to Cloudflare. It never sends anything else of that log.
 
-For testing you can buy something from yourself. That is `TESTING` in wrangler.jsonc and in hivehub/market.py. Take both out before
+For testing you can trade with yourself. That is `TESTING` in wrangler.jsonc and in hivehub/market.py. Take both out before
 everybody can use HiveHub.
 
 
@@ -105,7 +111,7 @@ them. The app asks that code, and shows it the key that it got when you logged i
 | Database | What is in it |
 | --- | --- |
 | hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
-| hivehub-market | `offers`: what people sell and for how much. `sellers`: their number and names. `trades`: who wants to buy what, and every trade that is done. `changes`: counts every change, so that an app only gets the offers when there is something new |
+| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep. `trades`: who answered which of those, and every trade that is done. `changes`: counts every change, so that an app only gets the offers when there is something new |
 
 Every HiveHub that is open has a line to the Durable Object `Switchboard`. Over that it hears at once when something happens with a
 trade. That sleeps when there is nothing to do, so it costs almost nothing.
@@ -142,10 +148,11 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/stickers.py | Collectables > Stickers, and which stickers you have |
 | hivehub/beequips.py | Collectables > Beequips |
 | hivehub/user.py | User: your own beequips and your Sticker Book |
-| hivehub/market.py | Market: what everybody sells, how a price looks, and the card of an offer |
-| hivehub/selling.py | What you see when you sell something: how many, the Star Signs and the items |
-| hivehub/shop.py | Brings those two, your account and your own things together |
-| hivehub/trades.py | Buying something: what you see of that, and going to the same server |
+| hivehub/market.py | What is in the Market, and how a price looks |
+| hivehub/listings.py | Market: the pages, and how a listing looks |
+| hivehub/selling.py | What you see when you put something in the Market: how many, the Star Signs and the items |
+| hivehub/shop.py | Brings those three, your account and your own things together |
+| hivehub/trades.py | Buying and selling: what you see of that, and going to the same server |
 | hivehub/popup.py | The message about a trade, on top of the game |
 | hivehub/line.py | The line to Cloudflare, over which you hear about your trades |
 | hivehub/servers.py | The servers of the game: an almost empty one, and which one you're in |

@@ -6,9 +6,9 @@ import base64
 import json
 import logging
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 
 from . import icons, safe, theme
 from .draw import write
@@ -72,18 +72,49 @@ class _Head(Button):
 
 
 class _Card(QWidget):
-    """Your names, and the button to log out. It goes away when you click somewhere else."""
+    """Your names, and the button to log out. It hangs below your picture, and goes away when you click somewhere else. It's a part
+    of the window, because Windows closes a real popup by itself, and then a second click on your picture could open it again."""
 
     WIDE, TITLE, HIGH = 232, 38, 132
 
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)  # a click on your picture closes it, and shouldn't open it again
+    def __init__(self, head: QWidget) -> None:
+        super().__init__()
+        self._head = head
         self.setFixedSize(self.WIDE, self.HIGH)
         self.name = self.username = ""
         self.leave = Button("Log out", "red", "leave", parent=self)
         self.leave.resize(self.leave.sizeHint())
         self.leave.move((self.WIDE - self.leave.width()) // 2, self.HIGH - self.leave.height() - 10)
+        self.hide()
+
+    def turn(self) -> None:
+        """Open it, or close it when it's open."""
+        if self.isVisible():
+            self.hide()
+            return
+        window = self._head.window()
+        self.setParent(window)
+        self.move(self._head.mapTo(window, QPoint(self._head.width() - self.width(), self._head.height() + 6)))
+        self.show()
+        self.raise_()
+        QApplication.instance().installEventFilter(self)
+
+    def hideEvent(self, _) -> None:
+        QApplication.instance().removeEventFilter(self)
+
+    def eventFilter(self, one, event) -> bool:
+        """What happens in the rest of the program while it's open."""
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonPress:
+            place = event.globalPosition().toPoint()
+            if not any(QRect(own.mapToGlobal(QPoint()), own.size()).contains(place) for own in (self, self._head)):
+                self.hide()
+        elif kind == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            self.hide()
+            return True
+        elif kind in (QEvent.Type.Resize, QEvent.Type.WindowDeactivate) and one is self.window():
+            self.hide()
+        return False
 
     def paintEvent(self, _) -> None:
         p = QPainter(self)
@@ -103,8 +134,8 @@ class Account(QWidget):
         self.person: Person | None = None
         self.button = _LogIn(clicked=lambda: self.wanted.emit())
         self.button.setToolTip("With your Roblox account, on the page of Roblox")
-        self.head = _Head(clicked=self._open)
-        self.card = _Card(self)
+        self.head = _Head(clicked=lambda: self.card.turn())
+        self.card = _Card(self.head)
         self.card.leave.clicked.connect(self._leave)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -125,9 +156,10 @@ class Account(QWidget):
             self.head.setAccessibleName(f"Logged in as {person.name}")
         self.head.update()
 
-    def _open(self) -> None:
-        self.card.move(self.head.mapToGlobal(QPoint(self.head.width() - self.card.width(), self.head.height() + 6)))
-        self.card.show()
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:  # Collect data started
+            self.card.hide()
 
     def _leave(self) -> None:
         person = self.person

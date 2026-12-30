@@ -1,5 +1,5 @@
-"""What you see when you sell something, or change its price: at the left everything that you can want for it, and at the right a
-card with what you sell, the Star Signs and the items that you clicked."""
+"""What you see when you put something in the Market, or change its price: at the left everything that can be in the price, and at
+the right a card with what you sell or want to buy, the Star Signs and the items that you clicked."""
 from __future__ import annotations
 
 import math
@@ -21,18 +21,23 @@ from .stickers import CELL, GROUPS, OVER, put_icon
 ITEMS, EACH, SIGNS = 4, 99, 9999  # in one price: different items, of each of them, and Star Signs. Cloudflare says no to more
 
 
+MANY = 999  # of a sticker, that you can want to buy
+
+
 @dataclass(frozen=True)
 class Sale:
-    """What you are selling, and what you want for it so far."""
+    """What you are selling, and what you want for it so far. Or what you want to buy, and what you give for that."""
 
     item: str
-    most: int = 1  # so many of it you can sell
+    most: int = 1  # so many of it you can sell or buy
     bee: tuple[int, int] | None = None  # who wears it, as the column and row of the macro, when it's a beequip
     about: dict = field(default_factory=dict)  # what is on that
     number: int = 0  # of the offer that gets another price
     amount: int = 1
     signs: int = 0
     wants: tuple[tuple[str, int], ...] = ()
+    buying: bool = False
+    stars: int = 0  # so many the beequip has to have, or more, when you want to buy it
 
     @property
     def complete(self) -> bool:
@@ -40,8 +45,8 @@ class Sale:
 
     def letter(self) -> dict:
         """For Cloudflare."""
-        wants = [list(one) for one in self.wants]
-        return {"item": self.item, "bee": self.bee and list(self.bee), "amount": self.amount, "signs": self.signs, "wants": wants, "instead": self.number or None}
+        price = {"amount": self.amount, "signs": self.signs, "wants": [list(one) for one in self.wants], "instead": self.number or None}
+        return {"item": self.item, **price, **({"buying": True, "stars": self.stars} if self.buying else {"bee": self.bee and list(self.bee)})}
 
     def more(self, name: str, step: int = 1) -> Sale:
         """With one more or less of an item in the price."""
@@ -74,15 +79,15 @@ class _Things:
     def size(_, wide: float) -> tuple[float, float]:
         return wide, wide
 
-    def draw(self, p: QPainter, one: Thing, wide: float, high: float, over: bool) -> None:
-        fill_box(p, QRectF(0, 0, wide, high), "#7BE3B3" if one.chosen else self._colours[over], 5)
+    def draw(self, p: QPainter, one: Thing, wide: float, high: float, over: str) -> None:
+        fill_box(p, QRectF(0, 0, wide, high), "#7BE3B3" if one.chosen else self._colours[bool(over)], 5)
         put_icon(p, "beequips" if one.name in BEEQUIPS else "stickers", one.name, QPointF(wide / 2, high / 2), wide * 0.9)
         if one.chosen:
             write(p, f"x{one.chosen}", wide - 5, high - 11, 17, "white", "bold", "right", edge=theme.INK, thick=3.4)
 
 
 class PriceCard(Card):
-    """What you sell and for how much. It looks like the lists to choose a bee or a beequip from."""
+    """What you sell or want to buy, and for how much. It looks like the lists to choose a bee or a beequip from."""
 
     WIDE = 461
     WHAT, PRICE = QRectF(20, 88, 421, 134), QRectF(20, 240, 421, 236)  # the two boxes
@@ -115,7 +120,15 @@ class PriceCard(Card):
         found = picture("beequips" if beequip else "stickers", sale.item)
         put_picture(p, found, view.center(), min(136, 100 * found.width() / found.height()))
         x, y = 198, self.WHAT.top()
-        if beequip:
+        if beequip and sale.buying:
+            write(p, "At least:", x, y + 30, 23, INK, side="left")
+            for i in range(5):
+                box = QRectF(x + 45 * i, y + 48, 45, 44)
+                on = self.spot(p, f"stars:{i + 1}", box)
+                draw_star(p, QPointF(box.center().x() - 2, box.center().y() + 2), 20 if on else 18, INK, i < sale.stars)
+            words = "Any one is fine" if not sale.stars else "Only with 5 stars" if sale.stars == 5 else f"{sale.stars} star{'s' * (sale.stars > 1)} or more"
+            write(p, words, x, y + 112, 20, INK, side="left", room=232)
+        elif beequip:
             stars = int((str(sale.about.get("Potential") or "0"))[0])
             write(p, "Potential:", x, y + 42, 23, INK, side="left")
             for i in range(5):
@@ -132,7 +145,8 @@ class PriceCard(Card):
     def _draw_price(self, p: QPainter, sale: Sale) -> None:
         box = self.PRICE
         fill_box(p, box, LIGHT, 18)
-        write(p, f"What do you want for {f'these {sale.amount}' if sale.amount > 1 else 'it'}?", box.center().x(), box.top() + 27, 24, INK, room=400)
+        words = f"What do you {'give' if sale.buying else 'want'} for {f'these {sale.amount}' if sale.amount > 1 else 'it'}?"
+        write(p, words, box.center().x(), box.top() + 27, 24, INK, room=400)
         y = box.top() + 74
         draw_sign(p, QPointF(56, y), 34)
         write(p, "Star Signs:", 82, y, 23, INK, side="left")
@@ -154,7 +168,7 @@ class PriceCard(Card):
 
 
 class Selling(QWidget):
-    """The whole page while you are selling something."""
+    """The whole page while you are making a listing."""
 
     ready = Signal(object)  # the price is right, and this is the sale
     closed = Signal()  # you changed your mind
@@ -217,6 +231,8 @@ class Selling(QWidget):
         elif part == "sell":
             self.card.stop_asking()
             self.ready.emit(self.sale)
+        elif name == "stars":  # the same one again is for none of them
+            self._change(replace(sale, stars=0 if int(rest) == sale.stars else int(rest)))
         elif name == "less":
             self._change(sale.more(sale.wants[int(rest)][0], -1))
         elif name == "type":

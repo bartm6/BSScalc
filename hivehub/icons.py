@@ -41,6 +41,11 @@ def _cross(p: QPainter) -> None:
     p.drawLine(QPointF(19, 5), QPointF(5, 19))
 
 
+def _plus(p: QPainter) -> None:
+    p.drawLine(QPointF(12, 4.5), QPointF(12, 19.5))
+    p.drawLine(QPointF(4.5, 12), QPointF(19.5, 12))
+
+
 def _play(p: QPainter) -> None:
     p.setBrush(p.pen().color())
     p.drawPolygon([QPointF(7.5, 5), QPointF(19, 12), QPointF(7.5, 19)])
@@ -101,7 +106,7 @@ def _leave(p: QPainter) -> None:
 
 _DRAW = {
     "combos": _combos, "hive": _hive, "honey": _honey, "trash": _trash, "undo": _undo, "again": _again, "search": _search, "cross": _cross,
-    "play": _play, "stop": _stop, "down": _down, "person": _person, "leave": _leave,
+    "play": _play, "stop": _stop, "down": _down, "person": _person, "leave": _leave, "plus": _plus,
 }  # fmt: skip
 
 

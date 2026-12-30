@@ -534,7 +534,7 @@ def test_the_next_tabs_are_ready(window):
         tabs.go(number)
         page.grid.grab()
         seen = [i for i, place in enumerate(page.grid.places) if place.top() < page.grid.viewport().height()]
-        assert all(page.grid._drawn[page.grid.items[i], False] is before[page.grid.items[i], False] for i in seen)
+        assert all(page.grid._drawn[page.grid.items[i], ""] is before[page.grid.items[i], ""] for i in seen)
         window.tabs.go(0)
 
 

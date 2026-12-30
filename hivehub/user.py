@@ -39,12 +39,16 @@ class Worn(NamedTuple):
     def sold(self) -> dict:
         return {name: value for name, value in self.about if name in self.SOLD}
 
+    @property
+    def stars(self) -> int:
+        return int((dict(self.about).get("Potential") or "0")[0])
+
 
 class _Pictures(Pictures):
     """With the bee in the corner."""
 
     @classmethod
-    def draw(cls, p: QPainter, one: Worn, wide: float, high: float, over: bool) -> None:
+    def draw(cls, p: QPainter, one: Worn, wide: float, high: float, over: str) -> None:
         super().draw(p, one, wide, high, over)
         put_picture(p, picture("faces", one.bee), QPointF(wide - 19, high - cls.NAME - 15), 22)
 
@@ -68,11 +72,11 @@ class YourBeequips(Beequips):
 
     def to_sell(self, one: Worn) -> int:
         """How many of exactly this one you don't sell yet."""
-        same = [other for other in self._worn() if other.name == one.name and same_beequip(other.sold, one.sold)]
-        for_sale = [offer for offer in self._stall.yours if offer.item == one.name and same_beequip(dict(offer.about), one.sold)]
+        same = [other for other in self.worn() if other.name == one.name and same_beequip(other.sold, one.sold)]
+        for_sale = [offer for offer in self._stall.yours if not offer.buying and offer.item == one.name and same_beequip(dict(offer.about), one.sold)]
         return max(0, len(same) - len(for_sale))
 
-    def _worn(self) -> list[Worn]:
+    def worn(self) -> list[Worn]:
         found = []
         for cell, bee in sorted(self._bees.items()):
             known = BEEQUIPS.get(bee.get("Beequip"))
@@ -84,7 +88,7 @@ class YourBeequips(Beequips):
 
     def groups(self, words: list[str]) -> list[Group]:
         everything = lambda one: " ".join(["Beesmas" if one.beesmas else "Non-event", *map(str, dict(one.about).values())]).lower()
-        return by_event([one for one in self._worn() if all(word in everything(one) for word in words)])
+        return by_event([one for one in self.worn() if all(word in everything(one) for word in words)])
 
 
 # ---------------------------------------------------------- your stickers

@@ -1,6 +1,6 @@
 /*
  * The switchboard. Every HiveHub that is open has a line to it, as long as somebody is logged in there. Over that it hears at
- * once when something changes in its trades. And who has a line, has a green dot in the Market.
+ * once when something changes in its trades. And who has a line, has a blue dot in the Market.
  *
  * There is only one of it, for everybody (a Durable Object). It sleeps until something happens, and the lines stay open then.
  * The app says "ping" every minute, and gets "pong" without waking it up. So all of this costs almost nothing.

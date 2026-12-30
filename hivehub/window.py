@@ -177,7 +177,7 @@ class Window(QWidget):
         self._on_market, self._on_no_market = self.shop.on_market, self.shop.on_no_market
         self._on_offered, self._on_not_offered = self.shop.on_offered, self.shop.on_not_offered
         self._on_trades, trades = self.shop.on_trades, self.shop.trades
-        self._on_bought, self._on_said, self._on_not_said = trades.on_bought, trades.on_said, trades.on_not_said
+        self._on_answered, self._on_said, self._on_not_said = trades.on_answered, trades.on_said, trades.on_not_said
         self._on_meet, self._on_arrived = trades.on_meet, trades.on_arrived
         one, two = theme.IN_USER
         self.your_beequips, self.your_stickers = YourBeequips(one, self.shop.stall), YourStickers(self.mine.album, two, self.shop.stall)
