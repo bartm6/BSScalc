@@ -1,0 +1,17 @@
+
+> hivehub@0.0.0 build
+> node scripts/release/python.mjs build
+
+C:\hostedtoolcache\windows\Python\3.13.17\x64\Lib\site-packages\rapidocr\inference_engine\pytorch\networks\heads\multiheadAttention.py:14: SyntaxWarning: invalid escape sequence '\d'
+  \text{MultiHead}(Q, K, V) = \text{Concat}(head_1,\dots,head_h)W^O
+2026-12-30 21:20:02,968 ERROR hivehub.check: The check failed
+Traceback (most recent call last):
+  File "hivehub\check.py", line 61, in run
+    _try_everything(window)
+    ~~~~~~~~~~~~~~~^^^^^^^^
+  File "hivehub\check.py", line 50, in _try_everything
+    assert shown.width() > 900 and shown.pixelColor(QPoint(200, 4)) == QColor(theme.YELLOW), "the window looks wrong"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: the window looks wrong
+
+HiveHub.exe doesn't work (exit code 1).
