@@ -25,7 +25,7 @@ const offers = async (env) => (await ask(env, 'GET /market'))[1].offers;
 
 test('everybody sees what somebody sells', async () => {
   const env = place();
-  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1, offers: [] }]);
+  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1, online: [], offers: [] }]);
   const key = await somebody(env);
   const [status, { id }] = await sell(env, key, { item: 'Moai', amount: 2, ...price(3, ['Kazoo', 1], ['Aries Star Sign', 2]) });
   assert.equal(status, 200);
@@ -53,7 +53,7 @@ test('an app that has the newest offers does not get them again', async () => {
   const env = place();
   const key = await somebody(env);
   const { version } = (await ask(env, 'GET /market'))[1];
-  assert.deepEqual(await ask(env, `GET /market?version=${version}`), [200, { version }]);
+  assert.deepEqual(await ask(env, `GET /market?version=${version}`), [200, { version, online: [] }]);
   const [, { id }] = await sell(env, key, { item: 'Moai' });
   const [, newer] = await ask(env, `GET /market?version=${version}`);
   assert.ok(newer.version > version && newer.offers.length === 1);

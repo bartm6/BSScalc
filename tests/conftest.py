@@ -16,7 +16,7 @@ import pytest
 import shiboken6
 from PySide6.QtWidgets import QApplication
 
-from hivehub import files, theme
+from hivehub import files, line, theme
 from hivehub import window as window_file
 
 
@@ -57,8 +57,11 @@ class Game:
     def stop_key_pressed(self):
         return self.stop_key
 
-    def cover(self, window, *place):
-        return True
+    def minimised(self):
+        return False
+
+    def cover(self, window, *place, hidden=True):
+        return hidden
 
 
 class Camera:
@@ -79,6 +82,7 @@ def make_window(app, monkeypatch):
     monkeypatch.setattr(window_file.roblox, "look_again", lambda *_: None)
     for name in ("sync", "log_out", "look", "sell", "take_out"):
         monkeypatch.setattr(window_file.cloud, name, lambda *_: None)
+    monkeypatch.setattr(line.Line, "follow", lambda *_: None)
     for name in ("hive.json", "mine.json", "honey.txt", "user.json", *OLD_FILES):
         (files.FOLDER / name).unlink(missing_ok=True)
     opened = []

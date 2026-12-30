@@ -173,7 +173,7 @@ def test_the_cards(cloudflare, turn_on, monkeypatch):
     page = show(window, 3)
     page.open(page.grid.items[0])
     words = written_on(page.card)
-    assert {"Brown Cub Skin", "For sale: 1", "Price:", "2x Kazoo", "Red X", "Sold by:", "Bob", "1 minute ago", "Open Roblox profile"} < set(words)
+    assert {"Brown Cub Skin", "For sale: 1", "Price:", "2x Kazoo", "Red X", "Sold by:", "Bob", "1 minute ago", "Buy", "Roblox profile"} < set(words)
     assert "Where it's from:" not in words
     page.open(page.grid.items[1])
     assert {"Offline Voucher", "For sale: 3", "Price for these 3:", "1 Star Sign"} < set(written_on(page.card))

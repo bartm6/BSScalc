@@ -23,6 +23,18 @@ export async function sent(request) {
   }
 }
 
+/** Asks something of the switchboard (worker/switchboard.js). */
+export const switchboard = (env, path, more) => env.SWITCHBOARD.get(env.SWITCHBOARD.idFromName('everybody')).fetch(new Request(`https://switchboard${path}`, more));
+
+/** Something changed in the trades of these people. When their apps can't hear that now, they get it with their next line. */
+export async function tell(env, people) {
+  try {
+    await switchboard(env, '/tell', { method: 'POST', body: JSON.stringify(people) });
+  } catch (problem) {
+    console.error(problem);
+  }
+}
+
 /** Whether somebody does this too often. When the counting itself has a problem, everything is fine. */
 export async function tooOften(limiter, who) {
   try {

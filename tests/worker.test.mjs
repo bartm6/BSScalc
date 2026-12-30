@@ -197,6 +197,8 @@ test('the settings belong to the code', () => {
   const settings = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
   assert.deepEqual(settings.d1_databases.map((one) => [one.binding, one.database_name]), [['USERDATA', 'hivehub-userdata'], ['MARKET', 'hivehub-market']]);
   assert.deepEqual(settings.ratelimits.map((one) => one.name), ['LOGIN_RATE_LIMIT', 'MINE_RATE_LIMIT', 'MARKET_RATE_LIMIT']);
+  assert.deepEqual(settings.durable_objects.bindings, [{ name: 'SWITCHBOARD', class_name: 'Switchboard' }]);
+  assert.deepEqual(settings.migrations[0], { tag: 'v1', new_sqlite_classes: ['Switchboard'] }); // Cloudflare took this one already
   assert.ok(settings.name === 'hivehub' && settings.workers_dev && settings.main === 'worker/index.js');
   const client = (file) => /CLIENT = ['"](\d+)['"]/.exec(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))[1];
   assert.equal(client('worker/roblox.js'), client('hivehub/roblox.py'));

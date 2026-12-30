@@ -117,20 +117,20 @@ def sync(person: Person, mine: Mine, tell: Callable[..., None]) -> None:
 
 
 def look(version: int, tell: Callable[..., None]) -> None:
-    """What everybody sells. Tells "market" with that, or without `offers` when nothing changed since this version. When it can't be
-    reached it tells "no_market"."""
+    """What everybody sells, and which of them have HiveHub open. Tells "market" with that, or without `offers` when nothing
+    changed since this version. When it can't be reached it tells "no_market"."""
 
     def go() -> None:
         try:
             answer = _say("GET", f"/market?version={version}")
-            now, offers = int(answer["version"]), answer.get("offers")
+            now, offers, online = int(answer["version"]), answer.get("offers"), {str(one) for one in answer.get("online", [])}
             if offers is not None and not (isinstance(offers, list) and all(isinstance(one, dict) for one in offers)):
                 raise NoAnswer("those aren't offers")
         except (NoAnswer, LookupError, TypeError, ValueError) as problem:
             log.info("The Market couldn't be reached: %s", problem)
             tell("no_market")
         else:
-            tell("market", version=now, offers=offers)
+            tell("market", version=now, offers=offers, online=online)
 
     threading.Thread(target=go, name="market", daemon=True).start()
 
@@ -161,3 +161,8 @@ def sell(person: Person, sale: Sale, tell: Callable[..., None]) -> None:
 
 def take_out(person: Person, number: int, tell: Callable[..., None]) -> None:
     _change(person, tell, "DELETE", f"/market?id={number}")
+
+
+def trade(person: Person, letter: dict) -> dict:
+    """You want to buy something, or you say something about that (worker/trades.js). This waits for the answer."""
+    return _say("POST", "/trades", person.key, letter)

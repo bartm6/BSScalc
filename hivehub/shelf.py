@@ -98,6 +98,10 @@ class Icons(Page):
     def card_for(self, _) -> Card:
         return self.card
 
+    def again(self, one):
+        """The same one in what there is now, or None when it's gone."""
+        return one if one in self.grid.items else None
+
     def open(self, one) -> None:
         self.shelf.open(one, self.about(one) if one else {}, self.card_for(one) if one else None)
 
@@ -136,6 +140,5 @@ class Icons(Page):
             self.shelf.cover.look_for(self.search.entry.text().lower().split())
             return
         super().refresh()
-        chosen = self.grid.chosen
-        self.open(chosen if chosen in self.grid.items else None)  # something else can be on it by now
+        self.open(self.again(self.grid.chosen))  # something else can be on its card by now
         self.shelf.update()

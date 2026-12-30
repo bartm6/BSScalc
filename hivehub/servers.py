@@ -1,0 +1,101 @@
+"""The servers of Bee Swarm Simulator: one that is almost empty, a link that brings you there, and which one you are in.
+
+The last one is in the log of Roblox. That is an ordinary text file, and this only looks for the lines about servers in it.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import random
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, NamedTuple
+
+from .web import ask
+
+log = logging.getLogger(__name__)
+
+GAME = 1537690962  # the number of Bee Swarm Simulator at Roblox
+LIST = os.environ.get("HIVEHUB_SERVERS", f"https://games.roblox.com/v1/games/{GAME}/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100")
+LOGS = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Roblox" / "logs"
+ROOM = 3  # so many places have to be free, because somebody else can come in too
+AGAIN = 1, 3  # seconds before it asks that list again. Now and then Roblox is too busy, or gives an empty one
+
+JOINED, LEFT = b"! Joining game '", b"leaveUGCGameInternal"
+_LINE = re.compile(rb"(\d[\d-]+T[\d:]+)\S*Z,.*! Joining game '([0-9a-f-]{36})' place (\d+)")
+
+
+class NoServer(Exception):
+    """There is none, or Roblox didn't give its list."""
+
+
+def quiet() -> str:
+    """The number of a public server with almost nobody in it. There are always a lot of those."""
+    for wait in (*AGAIN, None):
+        try:
+            with ask(LIST) as page:
+                found = [one["id"] for one in json.loads(page.read(1_000_000))["data"] if one["maxPlayers"] - one.get("playing", 0) >= ROOM]
+            return random.choice(found)
+        except (OSError, ValueError, LookupError, TypeError) as problem:
+            if wait is None:
+                raise NoServer(repr(problem)) from None
+        time.sleep(wait)
+
+
+def link(server: str) -> str:
+    """Windows gives this to Roblox. That leaves the server that you're in, and joins this one."""
+    return f"roblox://experiences/start?placeId={GAME}&gameInstanceId={server}"
+
+
+class Visit(NamedTuple):
+    server: str
+    since: float  # in seconds since 1970
+    over: bool  # you left it
+
+
+def _last_in(text: bytes) -> tuple[Visit, int] | None:
+    """The last one in a log, and the number of that game."""
+    at = text.rfind(JOINED)
+    found = _LINE.search(text, text.rfind(b"\n", 0, max(0, at)) + 1) if at >= 0 else None
+    if not found:
+        return None
+    when = datetime.fromisoformat(found[1].decode()).replace(tzinfo=timezone.utc).timestamp()
+    return Visit(found[2].decode(), when, text.find(LEFT, at) >= 0), int(found[3])
+
+
+def last_visit() -> Visit | None:
+    """The server of Bee Swarm Simulator that you're in, or were in last. None when the logs don't say it, or when you went to
+    another game after that."""
+    found = []
+    try:
+        # Roblox makes a new log every time that it starts. The time of that is in the name.
+        for file in sorted((one for one in LOGS.glob("*_Player_*.log") if "CrashHandler" not in one.name), key=lambda one: one.name.split("_")[1:2])[-10:]:
+            last = _last_in(file.read_bytes())
+            found += [last] if last else []
+    except (OSError, ValueError) as problem:
+        log.info("The logs of Roblox can't be read: %r", problem)
+    visit, game = max(found, key=lambda one: one[0].since, default=(None, 0))
+    return visit if game == GAME else None
+
+
+def here() -> str:
+    """The server that you're in now, or nothing."""
+    visit = last_visit()
+    return visit.server if visit and not visit.over else ""
+
+
+def arrival(after: float, seconds: float, wanted: Callable[[], bool]) -> str | None:
+    """Waits until Roblox joined a server after that time, and gives which one that is. Nothing when it takes longer than so
+    many seconds, and None when the logs can't say it."""
+    if not LOGS.is_dir():
+        return None
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and wanted():
+        visit = last_visit()
+        if visit and visit.since >= after - 1:
+            return visit.server
+        time.sleep(0.7)
+    return ""

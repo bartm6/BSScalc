@@ -171,11 +171,14 @@ class Window(QWidget):
             ("Honey", self.honey, self.honey.head),
         )
         self.character.tabs.go(1)  # as long as there is nothing in Equipment
-        self.shop = Shop(self.account, self.mine, tell, self._sync)
+        self.shop = Shop(self.account, self.mine, game, tell, self._sync)
         self.shop.says.connect(lambda title, detail, good: self.notice.say(title, detail, colour=theme.BLUE if good else theme.RED))
         self.shop.opened.connect(lambda: self.tabs.go(MARKET))
         self._on_market, self._on_no_market = self.shop.on_market, self.shop.on_no_market
         self._on_offered, self._on_not_offered = self.shop.on_offered, self.shop.on_not_offered
+        self._on_trades, trades = self.shop.on_trades, self.shop.trades
+        self._on_bought, self._on_said, self._on_not_said = trades.on_bought, trades.on_said, trades.on_not_said
+        self._on_meet, self._on_arrived = trades.on_meet, trades.on_arrived
         one, two = theme.IN_USER
         self.your_beequips, self.your_stickers = YourBeequips(one, self.shop.stall), YourStickers(self.mine.album, two, self.shop.stall)
         self.shop.follow(self.your_beequips, self.your_stickers)
@@ -347,6 +350,7 @@ class Window(QWidget):
         self._playing = playing
         self.prompt.button.setEnabled(not playing)
         self.account.setEnabled(not playing)
+        self.shop.trades.pause(playing)
         self.side.setEnabled(not playing)  # so that nothing of what you change gets into the hive that is collected
         self.hive.fillable = not playing
         self.hive.update()
@@ -574,6 +578,7 @@ class Window(QWidget):
         self._soon.stop()
         self._watch.stop()
         self.updates.stop()
+        self.shop.close()
         if self._login:
             self._login.stop()
         self._runner.stop()

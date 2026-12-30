@@ -1,4 +1,5 @@
-"""Brings the Market, your account and your own things together: it looks what everybody sells, and puts there what you sell."""
+"""Brings the Market, your account and your own things together: it looks what everybody sells, puts there what you sell, and
+keeps the line for your trades (trades.py)."""
 from __future__ import annotations
 
 import time
@@ -9,11 +10,14 @@ from PySide6.QtGui import QDesktopServices
 
 from . import cloud, theme
 from .account import Account
+from .line import Line
 from .market import BeequipsForSale, Offer, Stall, StickersForSale, YourOffers, same_beequip
 from .mine import Mine
+from .roblox import Person
 from .selling import Sale, Selling
 from .shelf import Icons
 from .stickers import Icon
+from .trades import CLOSED, Trades
 from .user import Worn
 from .widgets import Section
 
@@ -24,7 +28,6 @@ NO = {  # what Cloudflare says, and what that means
     "too often": ("That goes too fast", "Try it again in a minute."),
     "key": ("You're not logged in anymore", "Log in and try it again."),
 }
-CLOSED = "The Market can't be reached now", "Try it again later."
 
 
 class Shop(QObject):
@@ -33,17 +36,20 @@ class Shop(QObject):
     says = Signal(str, str, bool)  # a message with two lines, and whether that is good news
     opened = Signal()  # it wants to show the tab Market
 
-    def __init__(self, account: Account, mine: Mine, tell: Callable[..., None], sync: Callable[[], None]) -> None:
+    def __init__(self, account: Account, mine: Mine, game, tell: Callable[..., None], sync: Callable[[], None]) -> None:
         super().__init__()
-        self.stall = Stall()
+        self.stall, self.trades, self._line = Stall(), Trades(account, game, tell), Line(tell)
         self._account, self._mine, self._tell, self._sync = account, mine, tell, sync
+        self.stall.buying = self.trades.buying
+        self.trades.says.connect(self.says)
+        self.trades.changed.connect(self._renew)
         one, two, three = theme.IN_MARKET
         self.pages = StickersForSale(self.stall, one, theme.ALBUM), BeequipsForSale(self.stall, two, theme.SLATE), YourOffers(self.stall, three, theme.MOSS)
         self.section = Section(*((name, page, page.search) for name, page in zip(("Stickers", "Beequips", "Your offers"), self.pages)))
         self.section.tabs.changed.connect(lambda _: self.look_soon())
         self._yours: list[Icons] = []  # the pages in the tab User
         self._selling: dict[Icons, Selling] = {}
-        self._out: set[int] = set()  # the offers that you took out yourself
+        self._out: set[int] = set()  # the offers that you took out yourself, or sold
         self._looked = 0.0
         self._again = QTimer(self, interval=self.EVERY * 1000)
         self._again.timeout.connect(lambda: self.section.isVisible() and self.section.window().isActiveWindow() and self.look())
@@ -68,9 +74,9 @@ class Shop(QObject):
         if time.monotonic() - self._looked > self.SOONEST:
             self.look()
 
-    def on_market(self, version: int, offers: list | None = None) -> None:
+    def on_market(self, version: int, offers: list | None, online: set[str]) -> None:
         before = self.stall.yours
-        if not self.stall.put(version, offers):
+        if not self.stall.put(version, offers, online):
             return
         self._renew()
         there = {one.number for one in self.stall.yours}
@@ -90,21 +96,43 @@ class Shop(QObject):
     def on_account(self) -> None:
         """Somebody logged in or out."""
         me = self._account.person.number if self._account.person else ""
+        self._line.follow(self._account.person)
         if me != self.stall.me:
+            self.trades.on_trades([])
             self.stall.me = me
+            self.stall.look_who_is_there()
             for page in self._selling:
                 page.cover(None)
             self._renew()
+
+    def on_trades(self, person: Person, trades: list) -> None:
+        """Something happened with a trade, or the line is there again."""
+        if not self._account.person or person.key != self._account.person.key:
+            return
+        before = {one.number for one in self.trades.all}
+        self.trades.on_trades(trades)
+        self._out |= {one.goods.number for one in self.trades.all if one.selling and one.state in ("meeting", "done")}
+        if before - {one.number for one in self.trades.all if one.state in ("asked", "yes", "meeting")}:
+            self.look()  # one of them is over, so what was sold can be gone
 
     def _renew(self) -> None:
         for page in (*self.pages, *self._yours):
             page.renew()
 
+    def close(self) -> None:
+        self._line.hang_up()
+        self.trades.close()
+
     # ---------------------------------------------------------- what you sell
 
     def _on_offer(self, page: Icons, part: str, offer: Offer) -> None:
         """You clicked on something of the card of an offer."""
-        if part == "profile":
+        trade = self.trades.buying(offer)
+        if part == "buy":
+            self.trades.buy(offer)
+        elif part in ("go", "stop") and trade:
+            self.trades.say(trade, part)
+        elif part == "profile":
             QDesktopServices.openUrl(QUrl(f"https://www.roblox.com/users/{offer.seller}/profile"))
         elif part == "out" and self._account.person:
             self._out.add(offer.number)

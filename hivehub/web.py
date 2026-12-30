@@ -1,4 +1,5 @@
-"""Asks something on the internet. Only the search for a newer version, the login with Roblox, your account and the Market do that."""
+"""Asks something on the internet. Only the search for a newer version, the login with Roblox, your account and the Market do that.
+The Market also has a line that stays open, see line.py."""
 from __future__ import annotations
 
 import json
@@ -9,17 +10,21 @@ import urllib.request
 from . import NAME
 
 
+def safe_context() -> ssl.SSLContext:
+    """For https: it checks that the other side is really who it says."""
+    safe = ssl.create_default_context()
+    try:
+        import certifi
+
+        safe.load_verify_locations(certifi.where())
+    except (ImportError, OSError):
+        pass  # then only with the certificates of Windows itself
+    return safe
+
+
 def ask(address: str, form: dict[str, str] | None = None, seconds: float = 20, way: str | None = None, letter: dict | None = None, **headers: str):
     """The answer of a page, to read from. A form or a letter is sent to it."""
-    safe = None
-    if address.startswith("https:"):
-        safe = ssl.create_default_context()
-        try:
-            import certifi
-
-            safe.load_verify_locations(certifi.where())
-        except (ImportError, OSError):
-            pass  # then only with the certificates of Windows itself
+    safe = safe_context() if address.startswith("https:") else None
     sent = urllib.parse.urlencode(form).encode() if form else None
     if letter is not None:
         sent, headers = json.dumps(letter, ensure_ascii=False).encode(), {"Content-Type": "application/json", **headers}

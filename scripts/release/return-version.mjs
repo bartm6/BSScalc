@@ -11,6 +11,9 @@
  * Changes you had not saved to Git are put aside first (git stash), so
  * nothing is lost. app-version.json keeps its current number, so the next
  * deploy always counts upwards.
+ *
+ * The part that runs on Cloudflare stays the newest one. The databases can't
+ * go back, and that part works with every version of the app.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +24,14 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VERSION_TAG = /^v(\d+)\.(\d+)$/;
 const SCRIPT_FILE = 'scripts/release/return-version.mjs';
 const SCRIPT_COMMAND = 'node scripts/release/return-version.mjs';
+/** Everything of the part on Cloudflare, with its own tests. */
+const CLOUDFLARE = [
+  'worker',
+  'migrations',
+  'wrangler.jsonc',
+  'tests/cloudflare.mjs',
+  ...['worker', 'market', 'trades'].map((name) => `tests/${name}.test.mjs`),
+];
 
 function run(args, { allowFailure = false } = {}) {
   const result = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8', windowsHide: true });
@@ -124,6 +135,11 @@ function main() {
   }
 
   const target = run(['rev-list', '-n', '1', tag]).text;
+  // Before 0.14 there was no such part.
+  const hasCloudflare = run(['cat-file', '-e', `${tag}:wrangler.jsonc`], { allowFailure: true }).ok;
+  const kept = hasCloudflare
+    ? run(['ls-tree', '--name-only', 'HEAD', '--', ...CLOUDFLARE]).text.split('\n').filter(Boolean)
+    : [];
   const sameCode =
     run(
       [
@@ -135,6 +151,7 @@ function main() {
         ':!app-version.json',
         ':!package.json',
         `:!${SCRIPT_FILE}`,
+        ...kept.map((path) => `:!${path}`),
       ],
       { allowFailure: true },
     ).ok &&
@@ -158,7 +175,7 @@ function main() {
   // Every file as it was in that version; files that did not exist then go.
   run(['restore', `--source=${tag}`, '--staged', '--worktree', '--', ':/']);
   // Keep the current version number so the next deploy counts upwards.
-  run(['restore', '--source=HEAD', '--staged', '--worktree', '--', 'app-version.json']);
+  run(['restore', '--source=HEAD', '--staged', '--worktree', '--', 'app-version.json', ...kept]);
   keepReturnCommand(ownSource);
   run(['add', '--', SCRIPT_FILE, 'package.json']);
 

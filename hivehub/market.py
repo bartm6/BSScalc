@@ -1,7 +1,8 @@
 """The tab Market: what everybody sells, and what they want for it. All of that comes from Cloudflare, see worker/market.js.
 
 A price is a number of Star Signs and a few items. What is for sale looks the same as in the tabs Collectables and User, only
-with its price below it. The card of it says who sells it. What you sell yourself is in a tab of its own.
+with its price below it. A green dot says that the seller has HiveHub open. On the card is who that is, and the button to buy
+it, see trades.py. What you sell yourself is in a tab of its own.
 """
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import logging
 import math
 import re
 import time
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
@@ -27,6 +28,8 @@ from .widgets import wide_of
 log = logging.getLogger(__name__)
 LOOKING = "Looking what is for sale\u2026"
 CLOSED = "The Market can't be reached now."
+TESTING = True  # you can buy something from yourself, to try how that works. TESTING in wrangler.jsonc has to be the same
+THERE, AWAY = "#2FBF62", "#8B98A0"  # the dot of somebody who has HiveHub open, and of who hasn't
 
 
 class Offer(NamedTuple):
@@ -41,6 +44,7 @@ class Offer(NamedTuple):
     seller: str  # their number at Roblox
     name: str
     username: str
+    online: bool = False  # whether they have HiveHub open. Not for your own
 
     @property
     def beequip(self) -> Beequip | None:
@@ -109,17 +113,22 @@ class Stall:
         self.version = 0  # of what it knows, by the number of Cloudflare
         self.offers: list[Offer] = []
         self.me = ""  # your number at Roblox, as long as you are logged in
+        self.buying: Callable[[Offer], object | None] = lambda offer: None  # gives your trade when you want to buy this
+        self._online: set[str] = set()  # who has HiveHub open
         self.words = LOOKING  # why there is nothing to see, or nothing when that is because nobody sells something
         self._since: dict[int, float] = {}  # when everything was offered
 
-    def put(self, version: int, offers: list | None) -> bool:
+    def put(self, version: int, offers: list | None, online: set[str] = frozenset()) -> bool:
         """What Cloudflare said. Gives whether there is something new."""
-        first, self.words = bool(self.words), ""
-        if offers is None:
-            return first
-        self.version, self.offers = version, [offer for one in offers if (offer := read_offer(one))]
-        self._since = {one["id"]: time.time() - one["age"] for one in offers if isinstance(one.get("age"), (int, float))}
-        return True
+        before, self.words, self._online = (self.offers, self.words), "", set(online)
+        if offers is not None:
+            self.version, self.offers = version, [offer for one in offers if (offer := read_offer(one))]
+            self._since = {one["id"]: time.time() - one["age"] for one in offers if isinstance(one.get("age"), (int, float))}
+        self.look_who_is_there()
+        return before != (self.offers, self.words)
+
+    def look_who_is_there(self) -> None:
+        self.offers = [one._replace(online=one.seller in self._online and one.seller != self.me) for one in self.offers]
 
     def close(self) -> bool:
         """It can't be reached. What was there the last time stays."""
@@ -145,6 +154,12 @@ class Stall:
 
 
 # ---------------------------------------------------------- how a price looks
+
+
+def draw_dot(p: QPainter, middle: QPointF, online: bool, r: float) -> None:
+    p.setPen(QPen(QColor(INK), r * 0.32))
+    p.setBrush(QColor(THERE if online else AWAY))
+    p.drawEllipse(middle, r, r)
 
 
 def draw_sign(p: QPainter, middle: QPointF, size: float) -> None:
@@ -225,6 +240,8 @@ class Tiles(Pictures):
             if one.amount > 1:
                 write(p, f"x{one.amount}", wide - 6, high - cls.PRICE - 11, 17, "white", "bold", "right", edge=theme.INK, thick=3.4)
         _draw_price(p, strip.adjusted(3, 2, -3, -3), one)
+        if one.online:
+            draw_dot(p, QPointF(12.5, 12.5), True, 5.5)
 
 
 # ---------------------------------------------------------- the cards
@@ -234,6 +251,11 @@ class Deal:
     """The price of something and who sells it. That is the same on both kinds of cards. On every card it's 321 wide."""
 
     WIDE, LINE, HEAD, SELLER, BUTTON = 321, 34, 40, 66, 44
+    OWN = (("change", "Change price", "green"), ("out", "Take it out", "red"))
+    BUY = (("buy", "Buy", "green"), ("profile", "Roblox profile", "light"))
+    ASKED = (("", "Waiting for a yes", "light"), ("stop", "Stop", "red"))
+    MEET = (("go", "Go to the server", "green"), ("stop", "Stop", "red"))
+    TRY = (("buy", "Buy it yourself, to test", "light"),)
 
     def __init__(self, card: Card, fill: str) -> None:
         self._card, self._fill = card, fill
@@ -245,8 +267,15 @@ class Deal:
     def _price(self) -> float:
         return self.HEAD + self.LINE * len(price_in_words(self._offer.signs, self._offer.wants)) + 8
 
+    def _rows(self) -> list[tuple]:
+        """The buttons: for every one what it does, what is on it and how it looks. One without the first doesn't work."""
+        trade = {"asked": self.ASKED, "yes": self.MEET, "meeting": self.MEET}.get(self._card.values.get("Trade"))
+        if not self._card.values.get("Own"):
+            return [trade or self.BUY]
+        return [self.OWN, *([trade or self.TRY] if TESTING else [])]
+
     def high(self) -> float:
-        return self._price() + 10 + self.SELLER + 10 + self.BUTTON
+        return self._price() + 10 + self.SELLER + (10 + self.BUTTON) * len(self._rows())
 
     def draw(self, p: QPainter) -> None:
         offer, card = self._offer, self._card
@@ -263,15 +292,17 @@ class Deal:
         fill_box(p, box, self._fill, 9)
         write(p, "Sold by:", 12, y + 21, 18, INK, side="left")
         write(p, card.get("Ago"), self.WIDE - 12, y + 21, 15, INK, side="right")
-        name = "You" if card.values.get("Own") else offer.name if offer.name.lower() == offer.username.lower() else f"{offer.name} (@{offer.username})"
-        write(p, name, 12, y + 47, 19, INK, side="left", room=self.WIDE - 24)
-        y = box.bottom() + 10
         if card.values.get("Own"):
-            half = (self.WIDE - 10) / 2
-            card.deep_button(p, QRectF(0, y, half, self.BUTTON), "change", "Change price", 18)
-            card.deep_button(p, QRectF(half + 10, y, half, self.BUTTON), "out", "Take it out", 18, "red")
+            write(p, "You", 12, y + 47, 19, INK, side="left")
         else:
-            card.deep_button(p, QRectF(0, y, self.WIDE, self.BUTTON), "profile", "Open Roblox profile", 18)
+            draw_dot(p, QPointF(19, y + 47), offer.online, 6)
+            name = offer.name if offer.name.lower() == offer.username.lower() else f"{offer.name} (@{offer.username})"
+            write(p, name, 34, y + 47, 19, INK, side="left", room=self.WIDE - 46)
+        for row in self._rows():
+            y = (box.bottom() if row is self._rows()[0] else y + self.BUTTON) + 10
+            wide = (self.WIDE - 10 * (len(row) - 1)) / len(row)
+            for i, (part, text, look) in enumerate(row):
+                card.deep_button(p, QRectF((wide + 10) * i, y, wide, self.BUTTON), part, text, 18, look, bool(part))
 
 
 class StickerOffer(StickerCard):
@@ -332,11 +363,16 @@ class ForSale(Icons):
         return self._on_beequips if one.beequip else self._on_stickers
 
     def about(self, one: Offer) -> dict:
-        about, known = {"Offer": one, "Ago": self.stall.ago(one), "Own": one in self.stall.yours}, one.beequip
+        trade = self.stall.buying(one)
+        about, known = {"Offer": one, "Ago": self.stall.ago(one), "Own": one in self.stall.yours, "Trade": trade.state if trade else ""}, one.beequip
         if not known:
             return about | {"Sticker": one.sticker, "Yours": (f"For sale: {one.amount}",)}
         about |= {"Beequip": known.name, "BeequipLevel": known.level, "BeequipColor": known.color, "BeequipLimit": known.limit}
         return about | {"BeequipTag": "Beesmas" * known.beesmas, "OnlyFor": list(known.bees), "Needs": known.needs} | dict(one.about)
+
+    def again(self, one: Offer | None) -> Offer | None:
+        """With another price it's still the same offer."""
+        return next((other for other in self.grid.items if one and other.number == one.number), None)
 
     def offers(self) -> list[Offer]:
         """The ones that belong on this page."""

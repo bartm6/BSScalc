@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import worker from '../worker/index.js';
+import worker, { Switchboard } from '../worker/index.js';
 
 const ROBLOX = 'https://roblox.test/oauth/';
 export const DAY = 24 * 3600;
@@ -66,7 +66,72 @@ export async function letter(different = {}, { by = real, head = {} } = {}) {
   return `${words}.${packed(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, by.privateKey, Buffer.from(words)))}`;
 }
 
-export const place = (more = {}) => ({ ROBLOX, USERDATA: new Database('userdata'), MARKET: new Database('market'), ...more });
+/** One end of a line. What this end says, comes out at the other. */
+class Line {
+  readyState = 1;
+  heard = [];
+  send(words) {
+    if (this.readyState !== 1) throw new TypeError("Can't call WebSocket send() after close().");
+    this.other.heard.push(JSON.parse(words));
+  }
+  close() {
+    this.readyState = this.other.readyState = 3;
+  }
+  serializeAttachment(what) {
+    this.attached = what;
+  }
+  deserializeAttachment() {
+    return this.attached;
+  }
+}
+globalThis.WebSocketPair = class {
+  constructor() {
+    [this[0], this[1]] = [new Line(), new Line()];
+    [this[0].other, this[1].other] = [this[1], this[0]];
+  }
+};
+globalThis.WebSocketRequestResponsePair = class {};
+const Answer = globalThis.Response;
+globalThis.Response = class extends Answer {
+  constructor(body, more) {
+    super(body, more?.status === 101 ? {} : more); // only Cloudflare can make one with a line in it
+    if (more?.status === 101) Object.assign(this, { webSocket: more.webSocket });
+  }
+};
+/** The switchboard as it is at Cloudflare: there is one, and it knows its lines. */
+class Lines {
+  all = [];
+  setWebSocketAutoResponse() {}
+  acceptWebSocket(line, tags) {
+    this.all.push(Object.assign(line, { tags }));
+  }
+  getWebSockets(tag) {
+    return this.all.filter((line) => !tag || line.tags.includes(tag));
+  }
+  getTags(line) {
+    return line.tags;
+  }
+  getWebSocketAutoResponseTimestamp(line) {
+    return line.pinged ?? null;
+  }
+}
+
+export function place(more = {}) {
+  const env = { ROBLOX, USERDATA: new Database('userdata'), MARKET: new Database('market'), ...more };
+  const board = new Switchboard(new Lines(), env);
+  env.SWITCHBOARD = { idFromName: (name) => name, get: (name) => (assert.equal(name, 'everybody'), board) };
+  return Object.assign(env, { board });
+}
+/** Opens HiveHub on a computer. Gives the end of the line that is there. */
+export async function open(env, key) {
+  const answer = await worker.fetch(new Request('https://hivehub.test/line', { headers: { Authorization: `Bearer ${key}`, Upgrade: 'websocket' } }), env);
+  return answer.webSocket ?? answer.status;
+}
+/** Closes it again. */
+export async function close(env, line) {
+  line.close();
+  await env.board.webSocketClose(line.other);
+}
 export async function ask(env, way, { key, body, raw } = {}) {
   const [method, path] = way.split(' ');
   const text = raw ?? (body === undefined ? undefined : JSON.stringify(body));

@@ -29,6 +29,11 @@
       "migrations_dir": "migrations/market"
     }
   ],
+  // The lines to everybody who has HiveHub open. Never change this migration, a new one comes below it.
+  "durable_objects": { "bindings": [{ "name": "SWITCHBOARD", "class_name": "Switchboard" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Switchboard"] }],
+  // With this you can buy something from yourself, to try how that works. Take it out before everybody can use HiveHub.
+  "vars": { "TESTING": "yes" },
   // How often somebody can do something in a minute. That is far more than the app does, but it stops floods. A namespace_id
   // can be any number that your other Workers don't use.
   "ratelimits": [
@@ -36,6 +41,6 @@
     { "name": "MINE_RATE_LIMIT", "namespace_id": "2002", "simple": { "limit": 60, "period": 60 } },
     { "name": "MARKET_RATE_LIMIT", "namespace_id": "2003", "simple": { "limit": 120, "period": 60 } }
   ],
-  // Once a day it forgets the logins that nobody uses anymore, and the offers of people who are gone.
+  // Once a day it forgets the logins that nobody uses anymore, the offers of people who are gone, and old trades.
   "triggers": { "crons": ["23 4 * * *"] }
 }

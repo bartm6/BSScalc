@@ -221,10 +221,11 @@ class Game:
         for place in (-1, -2):  # above everything, and then an ordinary window again
             self._user32.SetWindowPos(window, place, 0, 0, 0, 0, 0x13)  # keeps its place and size
 
-    def cover(self, window: int, left: int, top: int, width: int, height: int) -> bool:
-        """Lay a window of this program over a part of the game. True when pictures of the screen leave that window out."""
+    def cover(self, window: int, left: int, top: int, width: int, height: int, hidden: bool = True) -> bool:
+        """Lay a window of this program over a part of the game. With `hidden`, pictures of the screen should leave that window
+        out. True when that works."""
         x, y, _, _ = self.area()
-        hidden = self._user32.SetWindowDisplayAffinity(window, 0x11)
+        hidden = hidden and self._user32.SetWindowDisplayAffinity(window, 0x11)
         self._user32.SetWindowPos(window, -1, x + left, y + top, width, height, 0x10)  # without making it active
         return bool(hidden)
 

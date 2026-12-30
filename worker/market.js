@@ -9,7 +9,7 @@
 import beequips from '../hivehub/beequips.json' with { type: 'json' };
 import stickers from '../hivehub/stickers.json' with { type: 'json' };
 import { DAY, now } from './logins.js';
-import { answer, isObject, no, sent, tooOften } from './talk.js';
+import { answer, isObject, no, sent, switchboard, tooOften } from './talk.js';
 
 const MOST = 60; // offers of one person
 const ITEMS = 4; // different ones in a price
@@ -98,20 +98,34 @@ function priceIn({ signs, wants }) {
   return right && (signs || wants.length) ? { signs, wants: JSON.stringify(wants) } : null;
 }
 
-const newVersion = (env) => env.MARKET.prepare('UPDATE changes SET version = version + 1');
+export const newVersion = (env) => env.MARKET.prepare('UPDATE changes SET version = version + 1');
+
+/** Which sellers have HiveHub open now. */
+async function sellersThere(env) {
+  try {
+    const there = new Set(await (await switchboard(env, '/there')).json());
+    if (!there.size) return [];
+    const { results } = await env.MARKET.prepare('SELECT DISTINCT seller FROM offers').all();
+    return results.map(({ seller }) => seller).filter((seller) => there.has(seller));
+  } catch (problem) {
+    console.error(problem);
+    return [];
+  }
+}
 
 /** GET /market?version=12. Everybody can look, also without logging in. */
 export async function look(request, env) {
   if (await tooOften(env.MARKET_RATE_LIMIT, request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
+  const online = await sellersThere(env);
   const { version } = await env.MARKET.prepare('SELECT version FROM changes').first();
-  if (version === Number(new URL(request.url).searchParams.get('version'))) return answer({ version });
+  if (version === Number(new URL(request.url).searchParams.get('version'))) return answer({ version, online });
   const { results } = await env.MARKET.prepare(
     `SELECT offers.id, item, about, amount, signs, wants, ?1 - since AS age, seller, name, username
        FROM offers JOIN sellers ON sellers.id = seller ORDER BY offers.id DESC LIMIT ?2`,
   )
     .bind(now(), SHOWN)
     .all();
-  return answer({ version, offers: results.map((one) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) })) });
+  return answer({ version, online, offers: results.map((one) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) })) });
 }
 
 /** POST /market {item, bee, amount, signs, wants, instead}. `bee` is [column, row] of who wears the beequip, and `instead` the

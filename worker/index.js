@@ -8,6 +8,9 @@
  *   GET    /market?version=12                   What everybody offers, when that changed since version 12
  *   POST   /market   {item, amount, signs ...}  Offer something, or change the price of that (worker/market.js). Gives {id}
  *   DELETE /market?id=12                        Take it out
+ *   POST   /trades   {offer, signs, wants ...}  You want to buy that, for this price (worker/trades.js). Gives {id}
+ *   POST   /trades   {trade, say, server}       Say yes, no, meet, done, stop or seen. Gives {server}
+ *   GET    /line                                A line over which the app hears about its trades (worker/switchboard.js)
  *
  * Everybody can log in and look at the Market. The rest needs that key: "Authorization: Bearer <key>". The answer to both ways
  * of /mine is {collected, mine}: when the newest of what you collected is from, and that itself when the app doesn't have it yet.
@@ -17,7 +20,10 @@
 import { forgetOldLogins, logIn, logOut, now, personOf } from './logins.js';
 import { forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut } from './market.js';
 import { whoIs } from './roblox.js';
-import { answer, isObject, no, sent, tooOften } from './talk.js';
+import { answer, isObject, no, sent, switchboard, tooOften } from './talk.js';
+import { forgetOldTrades, offersGone, trade } from './trades.js';
+
+export { Switchboard } from './switchboard.js';
 
 const LONG_AGO = 10 * 365 * 24 * 3600;
 /** Something extra for the Market. When that has a problem, the rest goes on. */
@@ -65,8 +71,19 @@ async function take(request, env, person) {
     .bind(person, collected, mine)
     .run();
   if (!saved.meta.changes) return newest(env, person, 0); // another computer has something newer
-  await extra(onlyWhatIsThere(env, person, letter));
+  await extra(onlyWhatIsThere(env, person, letter).then(() => offersGone(env)));
   return answer({ collected });
+}
+
+async function without(request, env, person) {
+  const said = await takeOut(request, env, person);
+  await extra(offersGone(env));
+  return said;
+}
+
+async function line(request, env, person) {
+  if (request.headers.get('Upgrade') !== 'websocket') return no(426, 'this is only for a line');
+  return switchboard(env, `/line?person=${person}`, request);
 }
 
 async function logout(request, env) {
@@ -90,7 +107,9 @@ const WAYS = {
   'PUT /mine': withKey(take),
   'GET /market': look,
   'POST /market': withKey(offer),
-  'DELETE /market': withKey(takeOut),
+  'DELETE /market': withKey(without),
+  'POST /trades': withKey(trade),
+  'GET /line': withKey(line),
 };
 
 export default {
@@ -107,5 +126,7 @@ export default {
   async scheduled(_, env) {
     await forgetOldLogins(env);
     await forgetOldSellers(env);
+    await offersGone(env);
+    await forgetOldTrades(env);
   },
 };
