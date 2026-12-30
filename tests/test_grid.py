@@ -163,6 +163,30 @@ def test_the_line_around_the_chosen_card(grid):
     assert picked == [0, across - 1, None] and (look(grid.viewport()) == before).all()
 
 
+class Kinds(Cards):
+    """Of two kinds. The ones with a letter don't need a whole column."""
+
+    narrow = staticmethod(lambda item, wide: wide * 0.4 if isinstance(item, str) else wide)
+
+
+def test_as_many_next_to_each_other_as_fit(app):
+    """At every width of the page. The bars above them are always as wide as all columns together."""
+    grid = Grid(Kinds(), choosing=True)
+    grid.put([Group(list(range(40)), "Numbers"), Group(list("abcdefghijklmnopqrstuvwxyz"), "Letters")], "")
+    gap, across = Cards.GAP, lambda boxes: sum(box.top() == boxes[0].top() for box in boxes)
+    for wide in range(100, 1500, 7):
+        grid.resize(wide, 400)
+        grid._arrange()
+        room = wide - grid.verticalScrollBar().sizeHint().width() - 2 * Grid.EDGE
+        numbers, letters, bar = grid.places[:40], grid.places[40:], grid.bars[0][0]
+        assert across(numbers) == min(40, max(1, (room + gap) // (Cards.WIDE + gap))) and grid.bars[1][0].width() == bar.width() <= room
+        assert numbers[0].left() == letters[0].left() == bar.left() == Grid.EDGE and abs(letters[0].width() - 0.4 * numbers[0].width()) <= 1.5
+        for boxes in (numbers, letters):
+            row = boxes[: across(boxes)]
+            assert all(abs(after.left() - before.right() - gap) <= 1 for before, after in zip(row, row[1:])) and row[-1].right() <= bar.right() + 1
+            assert len(row) == len(boxes) or row[-1].right() + gap + row[0].width() > bar.right() - 1, "there is no room for another one"
+
+
 class Buttons(Cards):
     """With two buttons on every card, next to each other."""
 

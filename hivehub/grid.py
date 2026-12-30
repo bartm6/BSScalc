@@ -34,6 +34,8 @@ class Grid(QAbstractScrollArea):
     """`cards` knows how a card looks:
 
     WIDE, GAP: the smallest width of a column, and the room between two of them
+    narrow(item, wide): only for cards that don't always need a whole column, how wide the ones of this kind are then. So there are more
+    of them next to each other. All cards in a group are of the same kind
     height(item, wide): how high the place for a card is. A row is as high as its highest place
     size(item, wide): how big the card itself is. It hangs in the middle of that place
     draw(p, item, wide, high, over): draws a card of that size. `over` is empty when the mouse is not on it
@@ -98,15 +100,18 @@ class Grid(QAbstractScrollArea):
         self._ratio = self._glide.fine = ratio = self.devicePixelRatioF()
         room = self.width() - self._bar.sizeHint().width() - 2 * edge  # also without a bar
         across = max(1, int((room + gap) // (self.cards.WIDE + gap)))
-        self.wide = wide = math.floor((room - gap * (across - 1)) / across * ratio) / ratio
-        lefts = [edge + i * (wide + gap) for i in range(across)]
+        self.wide = math.floor((room - gap * (across - 1)) / across * ratio) / ratio
+        whole = across * (self.wide + gap) - gap
         top, self.places, self.bars, self._over = float(edge), [], [], (-1, "")
         for above, group in zip([None, *self._groups], self._groups):
             if above:
                 top += BETWEEN - gap if above.items else SLIGHT - BELOW
             if group.name:
-                self.bars.append((self._snap(QRectF(edge, top, lefts[-1] + wide - edge, BAR)), group))
+                self.bars.append((self._snap(QRectF(edge, top, whole, BAR)), group))
                 top += BAR + BELOW
+            wide = self._narrow(group.items)
+            across = int((whole + gap) / (wide + gap) + 0.001)  # dividing can end up just below a whole number
+            lefts = [edge + i * (wide + gap) for i in range(across)]
             for first in range(0, len(group.items), across):
                 row = group.items[first : first + across]
                 for left, item in zip(lefts, row):
@@ -121,6 +126,12 @@ class Grid(QAbstractScrollArea):
         self._todo = list(range(min(self.AHEAD, len(self.items))))[::-1]
         self._idle.start()
         self.viewport().update()
+
+    def _narrow(self, items: list) -> float:
+        """How wide the place for each of these is."""
+        if not items or not hasattr(self.cards, "narrow"):
+            return self.wide
+        return math.floor(self.cards.narrow(items[0], self.wide) * self._ratio) / self._ratio
 
     def _snap(self, place: QRectF) -> QRectF:
         """On whole pixels of the screen, so that everything stays sharp."""

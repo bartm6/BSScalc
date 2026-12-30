@@ -12,7 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, there, until  # noqa: F401
 
-from hivehub import beequips, cards, cloud, draw, honey_tab, listings, market, prices, selling, shop, stickers, wish
+from hivehub import beequips, cards, cloud, draw, honey_tab, listings, market, prices, selling, shop, stickers, theme, wish
 from hivehub.facts import BEEQUIPS
 from hivehub.market import Offer, Part
 from hivehub.mine import Having, worn
@@ -506,6 +506,9 @@ def test_the_graph_of_an_item(cloudflare, turn_on):
     assert "3 for 4 Star Signs" in words_of(graph.grab)
     graph.leaveEvent(None)
     assert "3 for 4 Star Signs" not in words_of(graph.grab)
+    seen, corner = window.grab().toImage(), graph.mapTo(window, QPointF(0, 0))  # it stands out from the page behind it
+    colour = lambda x, y: seen.pixelColor(*(round(at * seen.devicePixelRatio()) for at in (corner.x() + x, corner.y() + y))).name().upper()
+    assert colour(graph.width() - 9, 9) == theme.CARD != theme.INSIDE == colour(graph.width() / 2, -4)
     page.listings.kinds.go(1)
     window.shop._renew()
     settle()

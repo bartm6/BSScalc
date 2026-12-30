@@ -161,7 +161,7 @@ class PriceGraph(QWidget):
         p, plot = QPainter(self), self._plot()
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.BOX))
+        p.setBrush(QColor(theme.CARD))
         p.drawRoundedRect(QRectF(self.rect()), 9, 9)
         draw_thing(p, "", QPointF(28, 19), 28)
         write(p, "Completed trades, in Star Signs", 50, 19.5, 18, theme.INK, side="left", room=self.width() - 60)

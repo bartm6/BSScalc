@@ -4,6 +4,7 @@ them, in two tabs: what people want to sell, and what they want to buy.
 """
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Signal
@@ -39,7 +40,7 @@ class Row(NamedTuple):
 
 class Rows:
     """How a listing looks: at the left the same picture as everywhere else, then what is on it, and at the right its price and
-    who it is of."""
+    who it is of. One of a sticker is the same, but without the part in the middle."""
 
     WIDE, GAP = 520, 8
     ROOM, TILE, BETWEEN = 8, 100, 12  # around everything in a row, how big the picture with the name is, and what is next to that
@@ -94,10 +95,19 @@ class Rows:
         return wide, cls.height(row, wide)
 
     @classmethod
+    def _part(cls, wide: float) -> float:
+        """How wide the part with the price is, in a row as wide as this."""
+        return max(186, min(280, (wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN) * 0.45))
+
+    @classmethod
+    def narrow(cls, row: Row, wide: float) -> float:
+        """A sticker has no bonuses and waxes, so that part is cut out."""
+        return wide if row.offer.beequip else 2 * cls.ROOM + cls.TILE + cls.BETWEEN + cls._part(wide)
+
+    @classmethod
     def _right(cls, row: Row, wide: float) -> QRectF:
         """Where the price starts, and how wide that part is. A sticker has nothing else next to its picture."""
-        room = wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN
-        part = max(186, min(280, room * 0.45)) if row.offer.beequip else room
+        part = cls._part(wide) if row.offer.beequip else wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN
         return QRectF(wide - cls.ROOM - part, cls.ROOM, part, 0)
 
     @classmethod
@@ -216,6 +226,16 @@ class Rows:
         write(p, username + row.ago, right.left() + 1, y + 20, 13.5, "#E3E9ED", side="left", room=right.width())
 
 
+class StickerRows(Rows):
+    """Nothing but stickers. They fill the page, as long as the part with the price doesn't get wider than on a beequip."""
+
+    WIDE = 340
+
+    @classmethod
+    def narrow(cls, row: Row, wide: float) -> float:
+        return min(wide, super().narrow(row, math.inf))
+
+
 class Own(NamedTuple):
     """One of your own beequips, to choose from."""
 
@@ -264,9 +284,9 @@ class Listings(QWidget):
     HEAD, TABS = 48, 330  # how high the part above the rows is, and how wide the tabs are when there is room
     GRAPH = 0.27, 118, 200  # how high the graph is, as a part of all this, and at least and at most
 
-    def __init__(self, wide: int, tabs: bool = True) -> None:
+    def __init__(self, rows: type[Rows], tabs: bool = True) -> None:
         super().__init__()
-        self.kinds, self.grid = Choices(list(KINDS), 18, 36), Grid(type("Rows", (Rows,), {"WIDE": wide}), choosing=True)
+        self.kinds, self.grid = Choices(list(KINDS), 18, 36), Grid(rows, choosing=True)
         self.add, self.graph = Button("New offer", "green", "plus"), PriceGraph()
         for one in (self.kinds, self.add, self.graph, self.grid):
             one.setParent(self)
@@ -330,10 +350,10 @@ class Goods(Covered):
     added = Signal(object, bool)  # you want to add your own: of what you clicked at the left, and whether you want to buy it
     looked = Signal(str)  # you see the listings of this item, so there has to be a graph of it
 
-    KIND, WIDE, PICTURES = "", 0, None  # what it is, how wide a row has to be, and how the small pictures look
+    KIND, ROWS, PICTURES = "", Rows, None  # what it is, and how the listings and the small pictures look
 
     def __init__(self, stall: Stall, fill: str) -> None:
-        self.stall, self.listings = stall, Listings(self.WIDE)
+        self.stall, self.listings = stall, Listings(self.ROWS)
         goods = Grid(self.PICTURES, choosing=True)
         super().__init__(f"Search a {self.KIND} or player", goods, fill, _Stand(goods, self.listings))
         self.grid.picked.connect(lambda one: self.open(None if one == self.grid.chosen else one))  # a second click closes it again
@@ -393,7 +413,7 @@ class Goods(Covered):
 
 
 class StickerGoods(Goods):
-    KIND, WIDE, PICTURES = "sticker", 380, StickerPictures
+    KIND, ROWS, PICTURES = "sticker", StickerRows, StickerPictures
 
     @property
     def chosen(self) -> Sticker | None:
@@ -411,7 +431,7 @@ class StickerGoods(Goods):
 
 
 class BeequipGoods(Goods):
-    KIND, WIDE, PICTURES = "beequip", Rows.WIDE, Pictures
+    KIND, ROWS, PICTURES = "beequip", Rows, Pictures
 
     def belongs(self, one: Offer) -> bool:
         return one.beequip is not None
@@ -449,7 +469,7 @@ class YourOffers(Covered):
     added = Signal(object, bool)  # you want to add another one
 
     def __init__(self, stall: Stall, fill: str) -> None:
-        self.stall, self.listings = stall, Listings(Rows.WIDE, tabs=False)
+        self.stall, self.listings = stall, Listings(Rows, tabs=False)
         super().__init__("Search in your offers", self.listings.grid, fill, _Only(self.listings))
         self.grid.pressed.connect(lambda row, part: self.asked.emit(part, row.offer))
         self.listings.add.clicked.connect(lambda: self.added.emit(None, False))

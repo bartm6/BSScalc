@@ -247,7 +247,7 @@ class Graph(QWidget):
         p, plot, points = QPainter(self), self._plot(), self.points
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QPen(QColor(theme.INK), 2) if self.hasFocus() else Qt.PenStyle.NoPen)
-        p.setBrush(QColor(theme.BOX))
+        p.setBrush(QColor(theme.CARD))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 12, 12)
         p.setBrush(Qt.BrushStyle.NoBrush)
         if not self._runs:
