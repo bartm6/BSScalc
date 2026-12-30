@@ -144,7 +144,7 @@ def test_only_the_card_below_the_mouse_changes(grid):
 
 
 def test_the_line_around_the_chosen_card(grid):
-    """It fits on the page, also at the left side, and it goes away again."""
+    """It fits on the page, also at the left side. A click next to the cards changes nothing."""
     picked = []
     grid.picked.connect(lambda item: (picked.append(item), grid.choose(item)))
     before = look(grid.viewport())
@@ -159,8 +159,12 @@ def test_the_line_around_the_chosen_card(grid):
         assert rows.min() == round(box.top()) - 2 and rows.max() == round(box.bottom()) + 1
         line = pixels[round(box.center().y())]
         assert line[round(box.left()) + 1].min() > 200 and line[round(box.right()) - 2].min() > 200, "white, on both sides"
-    QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
-    assert picked == [0, across - 1, None] and (look(grid.viewport()) == before).all()
+    for beside in (QPoint(2, 2), QPoint(round(grid.places[0].right()) + 2, round(grid.places[0].center().y())), QPoint(100, round(grid.bars[0][0].center().y()))):
+        QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=beside)
+        grid.leaveEvent(None)
+        assert picked == [0, across - 1] and grid.chosen == across - 1 and (look(grid.viewport()) == pixels).all()
+    grid.choose(None)
+    assert (look(grid.viewport()) == before).all()
 
 
 class Kinds(Cards):

@@ -33,7 +33,7 @@ class Side(QWidget):
         self.setMinimumWidth(300)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        hive.picked.connect(self.open)
+        hive.picked.connect(self._on_cell)
         hive.changed.connect(self.refresh)
         self.bee.clicked.connect(self._on_bee)
         self.bee.typed.connect(self._on_level)
@@ -148,6 +148,11 @@ class Side(QWidget):
         p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, words)
 
     # ---------------------------------------------------------- what you click on
+
+    def _on_cell(self, cell: tuple[int, int]) -> None:
+        """The same one again changes nothing, so a double click doesn't close anything."""
+        if cell != self.hive.selected or not (self._choosing or self.values):
+            self.open(cell)
 
     def _on_bee(self, part: str) -> None:
         values = self.values

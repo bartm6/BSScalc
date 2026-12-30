@@ -349,7 +349,7 @@ class Goods(Covered):
         self.stall, self.listings = stall, Listings(self.ROWS)
         goods = Grid(self.PICTURES, choosing=True)
         super().__init__(f"Search a {self.KIND} or player", goods, fill, _Stand(goods, self.listings))
-        self.grid.picked.connect(lambda one: self.open(None if one == self.grid.chosen else one))  # a second click closes it again
+        self.grid.picked.connect(lambda one: one == self.grid.chosen or self.open(one))  # it stays open until you click another one
         self.listings.kinds.changed.connect(lambda _: self._fill())
         self.listings.grid.pressed.connect(lambda row, part: self.asked.emit(part, row.offer))
         self.listings.add.clicked.connect(lambda: self.added.emit(self.chosen, self.listings.buying))
@@ -368,6 +368,7 @@ class Goods(Covered):
 
     def show_new(self, item: str, buying: bool) -> None:
         """You just put this in the Market, so open it. On this page there can also be something else than what it's about."""
+        self.search.entry.clear()  # with what you searched before, you may not see it
         one = next((one for one in self.grid.items if getattr(one, "sticker", one).name == item), None)
         if one:
             self.listings.kinds.go(int(buying))
@@ -379,10 +380,12 @@ class Goods(Covered):
         raise NotImplementedError
 
     def _fill(self) -> None:
-        """The listings of what you clicked, or else the ones with the words that you search. That can also be a player."""
+        """The listings of what you clicked, or else the ones with the words that you search. That can also be a player, and of what
+        you clicked you only see theirs then."""
         words, one, buying = self.search.entry.text().lower().split(), self.chosen, self.listings.buying
-        fits = lambda offer: offer.item == one.name if one else bool(words) and all(word in offer.words for word in words)
-        rows = rows_of(self.stall, [offer for offer in self.stall.offers if offer.buying == buying and self.belongs(offer) and fits(offer)])
+        all_ = [offer for offer in self.stall.offers if offer.buying == buying and self.belongs(offer) and (not one or offer.item == one.name)]
+        found = [offer for offer in all_ if words and all(word in offer.words for word in words)]
+        rows = rows_of(self.stall, found or (all_ if one else []))
         if one:  # the best price first
             rows.sort(key=lambda row: (row.offer.signs, len(row.offer.wants)), reverse=buying)
             nothing = f"Nobody {'wants to buy' if buying else 'sells'} {one.name} now."

@@ -47,7 +47,7 @@ class Grid(QAbstractScrollArea):
     EDGE = 4  # the room around cards that you can click, for the white line around the chosen one
     AHEAD = 300  # so many cards are drawn before you see them. Of a full Market all of them would need a lot of memory
 
-    picked = Signal(object)  # the item that you clicked, or None next to them
+    picked = Signal(object)  # the item that you clicked. A click next to them does nothing, so what is open stays open
     pressed = Signal(object, str)  # the item with the button that you clicked, and the name of that
 
     def __init__(self, cards, choosing: bool = False) -> None:
@@ -201,8 +201,8 @@ class Grid(QAbstractScrollArea):
     def mousePressEvent(self, event) -> None:
         if self._choosing and event.button() == Qt.MouseButton.LeftButton:
             number, part = self._at(event.position())
-            if not hasattr(self.cards, "parts"):
-                self.picked.emit(self.items[number] if number >= 0 else None)
+            if number >= 0 and not hasattr(self.cards, "parts"):
+                self.picked.emit(self.items[number])
             elif part:
                 self._down = number, part
                 self._refresh(number)

@@ -261,13 +261,15 @@ def test_the_listings_of_one_thing(cloudflare, turn_on):
     assert numbers(page) == [12, 11] and page.chosen.name == "Moai"  # and here the one who gives the most
     pick(page.grid, "Red X")
     assert numbers(page) == [] and grid.words == "Nobody wants to buy Red X now."
-    pick(page.grid, "Red X")  # again, so then it's closed
-    assert numbers(page) == [] and page.chosen is None and grid.words == "Click a sticker to see its listings."
     pick(page.grid, "Moai")
     page.listings.kinds.go(0)
-    assert numbers(page) == [2, 1]
+    pick(page.grid, "Moai")  # again
+    box = page.grid.places[page.grid.items.index(page.grid.chosen)].translated(0, -page.grid.verticalScrollBar().value())
+    for beside in (page.grid.viewport(), box.topRight() + QPointF(3, 30)), (grid.viewport(), QPointF(300, grid.height() - 9)), (window, QPointF(20, 20)):
+        QTest.mouseClick(beside[0], Qt.MouseButton.LeftButton, pos=beside[1].toPoint())
+        assert numbers(page) == [2, 1] and page.chosen.name == "Moai", "only a click on another one closes it"
     QTest.keyClick(window, Qt.Key.Key_Escape)
-    assert numbers(page) == [] and page.chosen is None
+    assert numbers(page) == [] and page.chosen is None and grid.words == "Click a sticker to see its listings."
 
 
 def test_search_in_it(cloudflare, turn_on):
@@ -280,6 +282,11 @@ def test_search_in_it(cloudflare, turn_on):
     assert search(page, "offline star sign") == [4] and search(page, "cub skin") == [3]
     assert search(page, "bob") == [1, 3, 4] and list(map(name_of, page.grid.items)) == ["Brown Cub Skin", "Offline Voucher", "Moai"]  # what he has
     assert search(page, "nothing like this") == [] and page.listings.grid.words == page.grid.words == "Nothing found for \u201cnothing like this\u201d."
+    search(page, "zoë")
+    pick(page.grid, "Moai")
+    assert numbers(page) == [2] and search(page, "bob") == [1]  # of what you clicked you only see theirs
+    assert search(page, "sticker") == search(page, "") == [2, 1] and page.chosen.name == "Moai"
+    page.close_one()
     page.listings.kinds.go(1)
     assert search(page, "eve") == [11] and search(page, "") == []
     page = show(window, 3, 1)
@@ -546,7 +553,7 @@ def test_the_graph_of_an_item(cloudflare, turn_on):
     window.shop._renew()
     settle()
     assert "Paid with Kazoo, Lei. What that is worth isn't known yet." in words_of(graph.grab)
-    pick(page.grid, "Red X")  # again, so then you see all of them
+    page.close_one()
     assert not graph.isVisible() and below.y() == top
     page = show(window, 3, 1)
     pick(page.grid, "Kazoo")
@@ -573,7 +580,7 @@ def test_the_graph_can_not_be_reached(cloudflare, turn_on, monkeypatch):
         pick(page.grid, "Moai")
         settle()
         assert graph.dots == [] and prices.CLOSED in words_of(graph.grab)
-        pick(page.grid, "Moai")
+        page.close_one()
         now += shop.Shop.AGAIN + 1
         monkeypatch.setattr(shop.time, "monotonic", lambda now=now: now)
     cloudflare.odd = 200, b'{"sold": [[600, 1, 0, 4, 4, []], [5], "x", null, [1, 1, 0, 1, 1, 5], [500, 0, 0, 6, 6, []]], "unknown": []}'
@@ -1031,6 +1038,7 @@ def test_you_see_what_you_just_listed(cloudflare, turn_on):
     click(form.card, "+signs")
     click(form.card, "sell")
     assert page.chosen.name == "Saturn" and not page.listings.buying and sorted(numbers(page)) == [1, 101] and page.listings.graph.isVisible()
+    assert page.search.entry.text() == "" and len(page.grid.items) > 200  # what you searched was about something else
     place = page.grid.places[page.grid.items.index(page.grid.chosen)].translated(0, -page.grid.verticalScrollBar().value())
     assert 0 <= place.top() and place.bottom() <= page.grid.viewport().height()
 

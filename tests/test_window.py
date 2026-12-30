@@ -4,7 +4,7 @@ import time
 from itertools import combinations
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
@@ -253,6 +253,48 @@ def test_the_corner_of_the_hive(window):
     side.open((1, 8))
     side._show_beequip(True)
     assert side.bee.geometry().bottom() < side.beequip.y() and side.rect().adjusted(0, 0, 1, 1).contains(side.beequip.geometry())
+
+
+def test_a_click_next_to_something_closes_nothing(window):
+    """What you opened stays there until you click another bee or another icon, or its red X."""
+    window._on_row(dict(PUPPY))
+    window._on_row(PUPPY | {"Row": 10, "Beequip": "", "Mutation": ""})
+    side, hive = window.side, window.hive
+
+    def misclick():
+        for one, x, y in ((hive, 2, 2), (hive, hive.width() - 2, hive.height() - 2), (side, side.width() - 3, side.height() - 3), (window, 30, 12), (window, 8, 300)):
+            QTest.mouseClick(one, LEFT, pos=QPoint(x, y))
+            QApplication.processEvents()
+
+    misclick()
+    assert hive.selected is None and not side.bee.isVisible()
+    click_cell(window, 1, 8)
+    click(side.bee, "show")
+    misclick()
+    click_cell(window, 1, 8)  # the same bee once more
+    assert hive.selected == (1, 8) and side.bee.isVisible() and side.beequip.isVisible()
+    click(side.bee, "change")
+    click(side.bee, "mutation")
+    misclick()
+    assert side.pickers["mutation"].isVisible() and side.editing
+    click(side.pickers["mutation"], "close")
+    click_cell(window, 1, 9)
+    assert hive.selected == (1, 9) and side.bee.isVisible() and not side.beequip.isVisible()
+    click(side.bee, "close")
+    assert hive.selected is None and not side.bee.isVisible()
+    window.tabs.go(1)
+    for number, page in ((1, window.stickers), (2, window.beequips)):
+        window.collectables.tabs.go(number)
+        QApplication.processEvents()
+        grid = page.grid
+        for box in (grid.places[0], grid.places[0], grid.places[0].translated(0, -30)):  # twice on the first icon, and once above it
+            QTest.mouseClick(grid.viewport(), LEFT, pos=(box.topLeft() + QPointF(20, 20)).toPoint())
+            assert grid.chosen == grid.items[0] and page.card.isVisible()
+        misclick()
+        QTest.mouseClick(page.shelf, LEFT, pos=QPoint(page.shelf.width() - 5, page.shelf.height() - 5))
+        assert grid.chosen == grid.items[0] and page.card.isVisible()
+        click(page.card, "close")
+        assert grid.chosen is None and not page.card.isVisible()
 
 
 def test_a_panel_never_gets_too_high(window):

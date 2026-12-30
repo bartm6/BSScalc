@@ -91,7 +91,7 @@ NOTHING = Contents({}, set())
 class Hive(QWidget):
     """Every cell has a dictionary with everything about its bee. Cells without a bee are not in `cells`."""
 
-    picked = Signal(object)  # the cell that you clicked, as (column, row), or None next to the hive
+    picked = Signal(object)  # the cell that you clicked, as (column, row). A click next to the hive does nothing, so what is open stays open
     changed = Signal()
 
     def __init__(self) -> None:
@@ -413,9 +413,9 @@ class Hive(QWidget):
             self.update()
 
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            cell = self.cell_at(event.position())
-            self.picked.emit(cell if self.fillable or cell in self.cells else None)
+        cell = self.cell_at(event.position())
+        if event.button() == Qt.MouseButton.LeftButton and cell and (self.fillable or cell in self.cells):
+            self.picked.emit(cell)
 
 
 def _tinted(colour: QColor, red: float, green: float, blue: float) -> QColor:
