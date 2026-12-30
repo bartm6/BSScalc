@@ -12,11 +12,12 @@
 import beequips from '../hivehub/beequips.json' with { type: 'json' };
 import stickers from '../hivehub/stickers.json' with { type: 'json' };
 import { DAY, now } from './logins.js';
-import { answer, isObject, no, sent, switchboard, tooOften } from './talk.js';
+import { answer, isObject, lasts, no, sent, switchboard, tooOften } from './talk.js';
 
 const MOST = 60; // listings of one person
 const ITEMS = 4; // different ones in a price
 const SHOWN = 1000; // of all listings, the newest ones
+const SAME = 10; // so many seconds everybody gets the same answer
 const LASTS = 14 * DAY;
 const WAXES = new Set(['Soft Wax', 'Hard Wax', 'Swirled Wax', 'Caustic Wax'].flatMap((wax) => [wax, `${wax}, failed`]));
 
@@ -207,13 +208,11 @@ export const newVersion = (env) => env.MARKET.prepare('UPDATE changes SET versio
 const REP = `(SELECT COUNT(DISTINCT buyer) FROM trades WHERE seller = ?1 AND buyer <> ?1 AND state = 'done')`;
 export const newRep = (env, person) => env.MARKET.prepare(`UPDATE sellers SET rep = ${REP} WHERE id = ?1`).bind(person);
 
-/** Who of the people with a listing has HiveHub open now. */
-async function sellersThere(env) {
+/** Who of these people has HiveHub open now. */
+async function whoIsThere(env, people) {
   try {
     const there = new Set(await (await switchboard(env, '/there')).json());
-    if (!there.size) return [];
-    const { results } = await env.MARKET.prepare('SELECT DISTINCT seller FROM offers').all();
-    return results.map(({ seller }) => seller).filter((seller) => there.has(seller));
+    return [...new Set(people)].filter((person) => there.has(person));
   } catch (problem) {
     console.error(problem);
     return [];
@@ -224,18 +223,22 @@ async function sellersThere(env) {
  * apps before 0.19 don't know that. */
 export async function look(request, env) {
   if (await tooOften(env.MARKET_RATE_LIMIT, request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
-  const online = await sellersThere(env);
-  const { version } = await env.MARKET.prepare('SELECT version FROM changes').first();
-  if (version === Number(new URL(request.url).searchParams.get('version'))) return answer({ version, online });
-  const { results } = await env.MARKET.prepare(
-    `SELECT offers.id, item, about, amount, signs, wants, buying, ?1 - since AS age, seller, name, username, rep
-       FROM offers JOIN sellers ON sellers.id = seller ORDER BY offers.id DESC LIMIT ?2`,
-  )
-    .bind(now(), SHOWN)
-    .all();
+  const db = env.MARKET;
+  const { version } = await db.prepare('SELECT version FROM changes').first();
+  const known = version === Number(new URL(request.url).searchParams.get('version'));
+  const { results } = await (known
+    ? db.prepare('SELECT seller FROM offers ORDER BY id DESC LIMIT ?1').bind(SHOWN)
+    : db
+        .prepare(
+          `SELECT offers.id, item, about, amount, signs, wants, buying, ?2 - since AS age, seller, name, username, rep
+             FROM offers JOIN sellers ON sellers.id = seller ORDER BY offers.id DESC LIMIT ?1`,
+        )
+        .bind(SHOWN, now())
+  ).all();
+  const online = await whoIsThere(env, results.map(({ seller }) => seller));
   const listed = (kind) =>
     results.filter((one) => one.buying === kind).map(({ buying, ...one }) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) }));
-  return answer({ version, online, offers: listed(0), wanted: listed(1) });
+  return answer(known ? { version, online } : { version, online, offers: listed(0), wanted: listed(1) }, 200, lasts(request, SAME));
 }
 
 /** POST /market {item, bee, amount, signs, wants, instead}. `bee` is [column, row] of who wears the beequip, and `instead` the

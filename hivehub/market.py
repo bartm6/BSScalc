@@ -171,9 +171,10 @@ class Stall:
         self._since: dict[int, float] = {}  # when everything was put there
 
     def put(self, version: int, offers: list | None, online: set[str] = frozenset()) -> bool:
-        """What Cloudflare said. Gives whether there is something new."""
+        """What Cloudflare said. Gives whether there is something new. An answer that is for everybody can be from just before
+        something of your own, and then it's older than what is here."""
         before, self.words, self._online = (self.offers, self.words), "", set(online)
-        if offers is not None:
+        if offers is not None and version >= self.version:
             self.version, self.offers = version, [offer for one in offers if (offer := read_offer(one)) and offer.number not in self._out]
             self._since = {one["id"]: time.time() - one["age"] for one in offers if isinstance(one.get("age"), (int, float))}
         self.look_who_is_there()

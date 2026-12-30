@@ -6,9 +6,10 @@
  */
 import { now } from './logins.js';
 import { isItem, isSign, starsIn } from './market.js';
-import { answer, no, tooOften } from './talk.js';
+import { answer, lasts, no, tooOften } from './talk.js';
 
 const SOLD = 500; // trades in a graph, the newest ones
+const SAME = 60; // so many seconds everybody gets the same answer
 const COUNTS = 0.2; // so much a new trade counts for what an item is worth. Of the first ones all of them count the same
 
 /** Where to look what this is worth. More stars make another price, so of a beequip it's the ones with as many stars first. */
@@ -68,5 +69,5 @@ export async function prices(request, env) {
     .filter(({ worth }) => worth !== null)
     .map(({ age, amount, about, worth, signs, wants }) => [age, amount, starsIn(about), Math.round(worth * 100) / 100, signs, wants.map(([name, many]) => [name, many])]);
   const last = trades.find(({ worth }) => worth === null)?.wants.filter((one) => each(one, known) === undefined) ?? [];
-  return answer({ sold: sold.reverse(), unknown: [...new Set(last.map(([name]) => name))] });
+  return answer({ sold: sold.reverse(), unknown: [...new Set(last.map(([name]) => name))] }, 200, lasts(request, SAME));
 }

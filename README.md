@@ -123,6 +123,10 @@ them. The app asks that code, and shows it the key that it got when you logged i
 Every HiveHub that is open has a line to the Durable Object `Switchboard`. Over that it hears at once when something happens with a
 trade. That sleeps when there is nothing to do, so it costs almost nothing.
 
+What is the same for everybody stays at Cloudflare for some seconds (Workers Cache, `cache` in wrangler.jsonc): the offers for 10
+seconds, and the graph of an item for a minute. So the databases don't have to do more when there are more players. After something
+of your own the app asks with its key, and then it always gets a new answer. With `"enabled": false` it's all new again.
+
 `npm run deploy` does all of this by itself, with your own login at Cloudflare. When your computer doesn't have that yet, a
 page opens in your browser. It writes the address of the code in hivehub/cloud.json, so that the app knows where it is.
 

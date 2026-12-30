@@ -465,7 +465,7 @@ def press(world, grid, part, at=0):
     world.settle()
 
 
-def test_buying(world):
+def test_buying(world, monkeypatch):
     world.have(SIGNS)
     window, grid = world.window, open_page(world, 1, "Reindeer Antlers")
     assert grid.items[0].offer.online and set(parts_of(grid)) == {"buy", "offer", "profile"}
@@ -483,10 +483,13 @@ def test_buying(world):
     assert set(parts_of(grid)) == {"buy", "offer", "profile"} and grid.items[0].offer.signs == 11 and not grid.items[0].offer.online
     press(world, grid, "buy")
     assert world.letters[-1]["signs"] == 11 and window.notice.lines[0] == "Bob isn't online now"
+    looked = []
+    monkeypatch.setattr(cloud, "look", lambda version, tell, key="": looked.append(bool(key)))
     for why, words in (("sold", "That isn't in the Market anymore"), ("changed", "The price is different now"), ("said no", "You heard no already"), ("too many", "You're waiting for 10 people already")):
         world.no = cloud.NoAnswer("no", why)
         press(world, grid, "buy")
         assert window.notice.lines[0] == words
+    assert looked == [True] * 4  # it can be old what you see, so it asks for what is there now
 
 
 def test_only_what_you_can_pay(world):
@@ -544,7 +547,8 @@ def test_which_beequip_you_give(world):
 def test_making_an_offer(world):
     """You offer something else than what they ask."""
     window = world.window
-    window._on_market(2, [HIS, HERS, offer(3, "Moai", 9, [("Lei", 1)], amount=2)], {"99"})
+    rest = HERS, offer(3, "Moai", 9, [("Lei", 1)], amount=2)
+    window._on_market(2, [HIS, *rest], {"99"})
     grid = open_page(world, 1, "Reindeer Antlers")
     press(world, grid, "offer")
     assert window.notice.lines[0] == "Press Collect data first"
@@ -572,9 +576,11 @@ def test_making_an_offer(world):
     click("sell")
     assert window.notice.lines[0] == "The price is different now" and form.isVisible() and not form.busy and form.sale.signs == 7  # you don't lose it
     world.no = None
+    window._on_market(3, [HIS | {"signs": 12}, *rest], {"99"})  # and here comes that other price
+    assert form.sale.offer.signs == 12 and form.sale.signs == 7
     click("sell")
     gives = {"signs": 7, "wants": [["Kazoo", 1, [1, 1]], ["Moai", 1]]}
-    assert world.letters[-1] == {"offer": 1, "amount": 1, "signs": 10, "wants": [], "gives": gives}
+    assert world.letters[-1] == {"offer": 1, "amount": 1, "signs": 12, "wants": [], "gives": gives}
     assert not form.isVisible() and grid.isVisible() and window.notice.lines[0] == "Bob gets a message now"
     mine = {**HIS, "signs": 7, "wants": [["Kazoo", 1, on(wear(1, "Kazoo", 3, "+Ability: Melody"))]]}
     world.says(trade("asked", "buyer", goods=mine, offered=True))
@@ -689,13 +695,13 @@ def test_trying_it_with_yourself(world):
 def test_after_a_trade_the_graph_is_new(world, monkeypatch):
     """Because that trade is in it now."""
     asked = []
-    monkeypatch.setattr(cloud, "prices", lambda item, tell: asked.append(item))
+    monkeypatch.setattr(cloud, "prices", lambda item, tell, key="": asked.append((item, bool(key))))
     world.says(trade("meeting", "buyer", ONE))
     open_page(world, 1, "Reindeer Antlers")
     world.says(trade("meeting", "buyer", TWO))
-    assert asked == ["Reindeer Antlers"]
+    assert asked == [("Reindeer Antlers", False)]
     world.says(trade("done", "buyer"))
-    assert asked == ["Reindeer Antlers"] * 2
+    assert asked[1:] == [("Reindeer Antlers", True)]  # and not the answer that everybody gets for a minute
 
 
 def test_what_you_sold_is_not_lost(world):

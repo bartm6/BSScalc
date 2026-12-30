@@ -332,6 +332,13 @@ class Selling(QWidget):
             self._change(sale)
             self._go("things")
 
+    def follow(self, offers: list[Offer]) -> None:
+        """What a seller asks can change while you're making an offer for it."""
+        old = self.sale.offer
+        new = next((one for one in offers if old and one.number == old.number), old)
+        if new != old:
+            self._change(replace(self.sale, offer=new, about=new.about, amount=new.amount))
+
     def wait(self, busy: bool) -> None:
         """As long as Cloudflare didn't answer."""
         self.busy = busy

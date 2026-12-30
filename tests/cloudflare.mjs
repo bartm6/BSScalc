@@ -137,7 +137,9 @@ export async function ask(env, way, { key, body, raw } = {}) {
   const text = raw ?? (body === undefined ? undefined : JSON.stringify(body));
   const headers = { ...(key && { Authorization: `Bearer ${key}` }), ...(text !== undefined && { 'Content-Length': String(Buffer.byteLength(text)) }) };
   const answer = await worker.fetch(new Request(`https://hivehub.test${path}`, { method, headers, body: text }), env);
-  assert.equal(answer.headers.get('Cache-Control'), 'no-store');
+  // Cloudflare may only keep what is the same for everybody
+  const keeps = method === 'GET' && !key && answer.status === 200 ? { '/market': 10, '/prices': 60 }[path.split('?')[0]] : 0;
+  assert.equal(answer.headers.get('Cache-Control'), keeps ? `public, max-age=${keeps}` : 'no-store');
   return [answer.status, await answer.json()];
 }
 export async function logIn(env, different) {

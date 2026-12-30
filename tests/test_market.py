@@ -52,8 +52,18 @@ class Practice(Cloudflare):
         super().__init__()
         self.version, self.offers, self.letters, self.no, self.online = 1, [], [], None, []
         self.sold, self.unknown, self.graphs = {}, [], []  # what items sold for, what nobody knows the worth of, and which ones somebody looked at
+        self.kept = None  # as a dict it gives everybody the same answers, like Cloudflare does for some seconds
 
     def answer(self, way, path, key, letter):
+        same = way == "GET" and not key and self.kept is not None
+        if same and path in self.kept:
+            return self.kept[path]
+        said = self.new_answer(way, path, key, letter)
+        if same:
+            self.kept[path] = said
+        return said
+
+    def new_answer(self, way, path, key, letter):
         asked = urllib.parse.urlsplit(path)
         if asked.path == "/prices":
             item = dict(urllib.parse.parse_qsl(asked.query))["item"]
@@ -402,6 +412,33 @@ def test_it_looks_again(cloudflare, turn_on, monkeypatch):
     window.shop._again.timeout.emit()
     settle()
     assert len(cloudflare.asked) == count  # nobody sees it
+
+
+def test_the_same_answer_for_everybody(cloudflare, turn_on):
+    """Cloudflare gives that for some seconds. But what you do yourself is there at once."""
+    cloudflare.offers, cloudflare.kept = OFFERS, {}
+    window = turn_on()
+    log_in(window)
+    collect(window, SPICY, MANY)
+    page = show(window, 3, 2)
+    assert list(cloudflare.kept) == ["/market?version=0"] and names(page) == []
+    for new in (True, False):  # put it there, and then change it
+        if new:
+            page.listings.add.click()
+            form = window.shop._selling[page]
+            pick(form.grid, "Moai")
+        else:
+            press(page.grid, 101, "change")
+        click(form.card, "+signs")
+        click(form.card, "sell")
+        assert names(page) == ["Moai"] and window.shop.stall.version == cloudflare.version
+    assert page.grid.items[0].offer.signs == 2 and len(cloudflare.kept) == 1
+    old = json.loads(cloudflare.kept["/market?version=0"][1])
+    window._on_market(old["version"], old["offers"], {"99"})  # somebody asked this before that, and it comes now
+    assert names(page) == ["Moai"] and window.shop.stall.version == cloudflare.version and any(one.online for one in window.shop.stall.offers if one.seller == "99")
+    assert said(window) == ("Your offer is changed",)  # and not that it's gone
+    press(page.grid, 101, "out")
+    assert names(page) == [] and window.shop.stall.version == cloudflare.version
 
 
 # ---------------------------------------------------------- what it sold for

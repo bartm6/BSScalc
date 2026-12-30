@@ -199,7 +199,7 @@ test('the settings belong to the code', () => {
   assert.deepEqual(settings.ratelimits.map((one) => one.name), ['LOGIN_RATE_LIMIT', 'MINE_RATE_LIMIT', 'MARKET_RATE_LIMIT']);
   assert.deepEqual(settings.durable_objects.bindings, [{ name: 'SWITCHBOARD', class_name: 'Switchboard' }]);
   assert.deepEqual(settings.migrations[0], { tag: 'v1', new_sqlite_classes: ['Switchboard'] }); // Cloudflare took this one already
-  assert.ok(settings.name === 'hivehub' && settings.workers_dev && settings.main === 'worker/index.js');
+  assert.ok(settings.name === 'hivehub' && settings.workers_dev && settings.main === 'worker/index.js' && settings.cache.enabled);
   const client = (file) => /CLIENT = ['"](\d+)['"]/.exec(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))[1];
   assert.equal(client('worker/roblox.js'), client('hivehub/roblox.py'));
 });

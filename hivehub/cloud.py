@@ -117,13 +117,15 @@ def sync(person: Person, mine: Mine, tell: Callable[..., None]) -> None:
 # ---------------------------------------------------------- the Market
 
 
-def look(version: int, tell: Callable[..., None]) -> None:
+def look(version: int, tell: Callable[..., None], key: str = "") -> None:
     """What everybody wants to sell and to buy, and which of them have HiveHub open. Tells "market" with that, or without `offers`
-    when nothing changed since this version. When it can't be reached it tells "no_market"."""
+    when nothing changed since this version. When it can't be reached it tells "no_market".
+
+    Cloudflare gives everybody the same answer for some seconds. Only with a key it's always a new one."""
 
     def go() -> None:
         try:
-            answer = _say("GET", f"/market?version={version}")
+            answer = _say("GET", f"/market?version={version}", key)
             now, offers, online = int(answer["version"]), answer.get("offers"), {str(one) for one in answer.get("online", [])}
             if offers is not None:
                 offers = [dict(one) for one in offers] + [dict(one, buying=True) for one in answer.get("wanted", [])]
@@ -136,12 +138,13 @@ def look(version: int, tell: Callable[..., None]) -> None:
     threading.Thread(target=go, name="market", daemon=True).start()
 
 
-def prices(item: str, tell: Callable[..., None]) -> None:
-    """What people really paid for this. Tells "prices" with every trade that is done, or "no_prices" when it can't be reached."""
+def prices(item: str, tell: Callable[..., None], key: str = "") -> None:
+    """What people really paid for this. Tells "prices" with every trade that is done, or "no_prices" when it can't be reached.
+    For the key see look()."""
 
     def go() -> None:
         try:
-            said = _say("GET", f"/prices?item={urllib.parse.quote(item)}")
+            said = _say("GET", f"/prices?item={urllib.parse.quote(item)}", key)
             sold, unknown = said["sold"], said["unknown"]
             if not isinstance(sold, list) or not isinstance(unknown, list):
                 raise TypeError("that isn't a list")

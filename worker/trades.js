@@ -69,7 +69,7 @@ async function askFor(env, person, { offer: number, amount, signs, wants, bee, b
   const { results: before } = await db
     .prepare(
       `SELECT id, state, about, signs, wants, offered FROM trades
-         WHERE ?1 IN (seller, buyer) AND ${ASKER} = ?1 AND offer = ?2 AND (${OPEN} OR (state = 'no' AND changed > ?3))`,
+         WHERE (seller = ?1 OR buyer = ?1) AND ${ASKER} = ?1 AND offer = ?2 AND (${OPEN} OR (state = 'no' AND changed > ?3))`,
     )
     .bind(person, number, now() - DAY)
     .all();

@@ -81,9 +81,14 @@ class Shop(QObject):
 
     # ---------------------------------------------------------- what everybody sells and wants
 
-    def look(self) -> None:
+    def look(self, yours: bool = False) -> None:
+        """`yours` is after something of your own, because you want to see that at once."""
         self._looked = time.monotonic()
-        cloud.look(self.stall.version, self._tell)
+        cloud.look(self.stall.version, self._tell, self._key * yours)
+
+    @property
+    def _key(self) -> str:
+        return self._account.person.key if self._account.person else ""
 
     def look_soon(self) -> None:
         """You opened something where you see it."""
@@ -95,6 +100,8 @@ class Shop(QObject):
         if not self.stall.put(version, offers, online):
             return
         self._renew()
+        for form in self._selling.values():
+            form.follow(self.stall.offers)
         there = {one.number for one in self.stall.yours}
         gone = [one for one in before if one.number not in there | self._out and one.seller == self.stall.me]
         for buying, words in ((False, "You don't have that anymore."), (True, "You don't have what you give for that anymore.")):
@@ -109,7 +116,7 @@ class Shop(QObject):
     def on_collected(self) -> None:
         """Your account knows what you have now. What you don't have anymore is out of the Market by then."""
         if self.stall.yours:
-            self.look()
+            self.look(yours=True)
 
     def on_account(self) -> None:
         """Somebody logged in or out."""
@@ -131,18 +138,18 @@ class Shop(QObject):
         self.trades.on_trades(trades)
         self._out |= {one.goods.number for one in self.trades.all if not one.asked and one.state in ("meeting", "done")}
         if before - {one.number for one in self.trades.all if one.state in ("asked", "yes", "meeting")}:
-            self.look()  # one of them is over, so that listing can be gone
+            self.look(yours=True)  # one of them is over, so that listing can be gone
             self._sold.clear()  # and it can be in the graph
-            self._show_all_prices()
+            self._show_all_prices(yours=True)
 
-    def _show_prices(self, page: Goods) -> None:
+    def _show_prices(self, page: Goods, yours: bool = False) -> None:
         """The graph of what you clicked there."""
         if not page.chosen:
             return
         until, sold, words = self._sold.get(page.chosen.name, (0, [], ""))
         if time.monotonic() > until:
             self._sold[page.chosen.name] = time.monotonic() + self.PRICES, sold, words
-            cloud.prices(page.chosen.name, self._tell)
+            cloud.prices(page.chosen.name, self._tell, self._key * yours)
         page.listings.graph.put(sold, words)
 
     def on_prices(self, item: str, sold: list | None = None, unknown: list = ()) -> None:
@@ -154,10 +161,10 @@ class Shop(QObject):
             self._sold[item] = until, prices.read_sold(sold), prices.nobody(unknown)
         self._show_all_prices()
 
-    def _show_all_prices(self) -> None:
+    def _show_all_prices(self, yours: bool = False) -> None:
         for page in self.pages:
             if isinstance(page, Goods):
-                self._show_prices(page)
+                self._show_prices(page, yours)
 
     def _renew(self) -> None:
         for page in (*self.pages, self._beequips, self._stickers):
@@ -337,6 +344,8 @@ class Shop(QObject):
         page = self._answered(lambda sale: sale.offer is not None)
         if page and good:
             page.cover(None)
+        if not good:  # it can have another price by now, or be gone
+            self.look(yours=True)
 
     def on_offered(self, sale: Sale | None) -> None:
         """Cloudflare did it. Without a sale you took something out."""
@@ -345,7 +354,7 @@ class Shop(QObject):
             if page:
                 page.cover(None)
             self.says.emit("Your offer is changed" if sale.number else f"{sale.item} is in the Market", "", True)
-        self.look()
+        self.look(yours=True)
 
     def on_not_offered(self, sale: Sale | None, why: str) -> None:
         if sale:
@@ -354,4 +363,4 @@ class Shop(QObject):
             self._out.clear()
             self.stall.put_back()
         self.says.emit(*NO.get(why, CLOSED), False)
-        self.look()
+        self.look(yours=True)

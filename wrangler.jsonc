@@ -29,6 +29,9 @@
       "migrations_dir": "migrations/market"
     }
   ],
+  // What is the same for everybody, such as the Market, stays at Cloudflare for some seconds (Workers Cache). So the databases
+  // don't have to look it up for every player. Only the answers with a max-age: see answer() in worker/talk.js.
+  "cache": { "enabled": true },
   // The lines to everybody who has HiveHub open. Never change this migration, a new one comes below it.
   "durable_objects": { "bindings": [{ "name": "SWITCHBOARD", "class_name": "Switchboard" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Switchboard"] }],
