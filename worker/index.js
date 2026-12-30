@@ -8,6 +8,7 @@
  *   GET    /market?version=12                   What everybody sells and wants, when that changed since version 12
  *   POST   /market   {item, amount, signs ...}  Sell or want something, or change that (worker/market.js). Gives {id}
  *   DELETE /market?id=12                        Take it out
+ *   GET    /prices?item=Moai                    What people really paid for something (worker/prices.js)
  *   POST   /trades   {offer, signs, wants ...}  You buy or sell that, for this price (worker/trades.js). Gives {id}
  *   POST   /trades   {trade, say, server}       Say yes, no, meet, done, stop or seen. Gives {server}
  *   GET    /line                                A line over which the app hears about its trades (worker/switchboard.js)
@@ -19,6 +20,7 @@
  */
 import { forgetOldLogins, logIn, logOut, now, personOf } from './logins.js';
 import { forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut } from './market.js';
+import { prices } from './prices.js';
 import { whoIs } from './roblox.js';
 import { answer, isObject, no, sent, switchboard, tooOften } from './talk.js';
 import { forgetOldTrades, offersGone, trade } from './trades.js';
@@ -108,6 +110,7 @@ const WAYS = {
   'GET /market': look,
   'POST /market': withKey(offer),
   'DELETE /market': withKey(without),
+  'GET /prices': prices,
   'POST /trades': withKey(trade),
   'GET /line': withKey(line),
 };

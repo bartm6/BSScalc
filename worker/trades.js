@@ -7,10 +7,12 @@
  * After every change the apps of both people get all of their open ones, over their line (worker/switchboard.js).
  */
 import { DAY, now } from './logins.js';
-import { answerWith, newRep, newVersion } from './market.js';
+import { answerWith, given, givenIn, isPlace, newRep, newVersion, paid } from './market.js';
+import { counted } from './prices.js';
 import { answer, no, sent, tell } from './talk.js';
 
 const MOST = 10; // listings that one person answers at the same time
+const NOS = 3; // so often somebody can say no to what you offer for the same thing, and then you have to wait for a day
 const FRESH = 15 * 60; // after this it can be another server, because the one of the meeting can be closed by then
 const LASTS = 3 * DAY; // without an answer
 const SERVER = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -30,7 +32,8 @@ export async function tradesOf(env, person) {
     const { id, offer, item, amount, signs, state, server, age } = one;
     const [name, username, rep] = [one[`${other}_name`], one[`${other}_username`], one[`${other}_rep`] ?? 0];
     const asked = me === (one.by_seller ? 'seller' : 'buyer'); // whether it's me who answered the listing
-    return { id, me, asked, state, server, age, other: one[other], name, username, rep, offer, item, about: JSON.parse(one.about), amount, signs, wants: JSON.parse(one.wants) };
+    const goods = { offer, item, about: JSON.parse(one.about), amount, signs, wants: JSON.parse(one.wants), offered: Boolean(one.offered) };
+    return { id, me, asked, state, server, age, other: one[other], name, username, rep, ...goods };
   };
   return results.flatMap((one) => [
     ...(one.seller === person ? [seenBy(one, 'seller', 'buyer')] : []),
@@ -38,7 +41,7 @@ export async function tradesOf(env, person) {
   ]);
 }
 
-/** POST /trades {offer, amount, signs, wants, bee}, or {trade, say, server, was}. */
+/** POST /trades {offer, amount, signs, wants, ...}, or {trade, say, server, was}. */
 export async function trade(request, env, person) {
   const letter = await sent(request);
   if (Number.isSafeInteger(letter?.offer)) return askFor(env, person, letter);
@@ -46,9 +49,15 @@ export async function trade(request, env, person) {
   return no(400, 'this is not a trade');
 }
 
-/** You press Buy, or you sell what somebody wants. The app says what it shows as the price, because that can be a minute old. Of
- * a beequip that you sell, `bee` is the [column, row] of who wears it. */
-async function askFor(env, person, { offer: number, amount, signs, wants, bee }) {
+/** You answer a listing. The app says what it shows as the price, because that can be a minute old. There are three ways:
+ *
+ *   you press Buy                 `bees` are the [column, row] of who wears the beequips that you give, when they ask for those
+ *   you make an offer             `gives` is what you give, as {signs, wants}
+ *   you sell what somebody wants  `bee` is the [column, row] of who wears it, when it's a beequip
+ */
+async function askFor(env, person, { offer: number, amount, signs, wants, bee, bees, gives }) {
+  const other = gives === undefined ? null : givenIn(gives);
+  if ((gives !== undefined && !other) || !(bees === undefined || (Array.isArray(bees) && bees.every(isPlace)))) return no(400, 'this is not a trade');
   const db = env.MARKET;
   const offer = await db
     .prepare('SELECT offers.*, name, username FROM offers JOIN sellers ON sellers.id = seller WHERE offers.id = ?1')
@@ -56,23 +65,37 @@ async function askFor(env, person, { offer: number, amount, signs, wants, bee })
     .first();
   if (!offer || (offer.seller === person && !env.TESTING)) return no(409, 'sold');
   if (amount !== offer.amount || signs !== offer.signs || JSON.stringify(wants) !== offer.wants) return no(409, 'changed');
-  const before = await db
-    .prepare(`SELECT id, state FROM trades WHERE ?1 IN (seller, buyer) AND ${ASKER} = ?1 AND offer = ?2 AND (${OPEN} OR (state = 'no' AND changed > ?3))`)
+  if (offer.buying && other) return no(400, 'this is not a trade');
+  const { results: before } = await db
+    .prepare(
+      `SELECT id, state, about, signs, wants, offered FROM trades
+         WHERE ?1 IN (seller, buyer) AND ${ASKER} = ?1 AND offer = ?2 AND (${OPEN} OR (state = 'no' AND changed > ?3))`,
+    )
     .bind(person, number, now() - DAY)
-    .first();
-  if (before) return before.state === 'no' ? no(409, 'said no') : answer({ id: before.id });
-  const me = await env.USERDATA.prepare('SELECT ?1 AS id, name, username, CASE WHEN ?2 THEN mine END AS mine FROM people WHERE id = ?1').bind(person, offer.buying).first();
-  const { about, why } = offer.buying ? answerWith(JSON.parse(me.mine ?? 'null'), offer, bee) : offer;
-  if (why) return no(409, why === 'gone' ? 'not yours' : why);
-  const other = { id: offer.seller, name: offer.name, username: offer.username };
-  const people = (offer.buying ? [me, other] : [other, me]).flatMap((one) => [one.id, one.name, one.username]);
+    .all();
+  const open = before.find(({ state }) => state !== 'no');
+  if (open) return answer({ id: open.id });
+
+  const me = await env.USERDATA.prepare('SELECT id, name, username, mine FROM people WHERE id = ?1').bind(person).first();
+  const mine = JSON.parse(me.mine ?? 'null');
+  const { about, why } = offer.buying ? answerWith(mine, offer, bee) : offer;
+  let price = { signs: offer.signs, wants: JSON.parse(offer.wants) };
+  if (other) price = given(mine, other);
+  else if (!offer.buying && offer.seller !== person) price = paid(mine, price, bees); // who only tries it with themselves doesn't need it
+  if (why || price.why) return no(409, (why ?? price.why) === 'gone' ? 'not yours' : (why ?? price.why));
+  const words = JSON.stringify(price.wants);
+  const same = before.some((one) => one.about === about && one.signs === price.signs && one.wants === words);
+  if (same || (other && before.filter(({ offered }) => offered).length >= NOS)) return no(409, 'said no');
+
+  const them = { id: offer.seller, name: offer.name, username: offer.username };
+  const people = (offer.buying ? [me, them] : [them, me]).flatMap((one) => [one.id, one.name, one.username]);
   const { meta } = await db
     .prepare(
-      `INSERT INTO trades (state, changed, seller, seller_name, seller_username, buyer, buyer_name, buyer_username, offer, item, about, amount, signs, wants, by_seller)
-         SELECT 'asked', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14
-          WHERE (SELECT COUNT(*) FROM trades WHERE ?15 IN (seller, buyer) AND ${ASKER} = ?15 AND ${OPEN}) < ${MOST}`,
+      `INSERT INTO trades (state, changed, seller, seller_name, seller_username, buyer, buyer_name, buyer_username, offer, item, about, amount, signs, wants, by_seller, offered)
+         SELECT 'asked', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+          WHERE (SELECT COUNT(*) FROM trades WHERE ?16 IN (seller, buyer) AND ${ASKER} = ?16 AND ${OPEN}) < ${MOST}`,
     )
-    .bind(now(), ...people, number, offer.item, about, offer.amount, offer.signs, offer.wants, offer.buying, person)
+    .bind(now(), ...people, number, offer.item, about, offer.amount, price.signs, words, offer.buying, other ? 1 : 0, person)
     .run();
   if (!meta.changes) return no(409, 'too many');
   await tell(env, [offer.seller, person]);
@@ -81,25 +104,28 @@ async function askFor(env, person, { offer: number, amount, signs, wants, bee })
 
 /** What the two people can say, and when. ?1 is the trade, ?2 who says it and ?3 the time. The other one is seller + buyer - ?2. */
 const SAYS = {
-  yes: `state = 'yes' WHERE ${ASKED} = ?2 AND state = 'asked'`,
-  no: `state = 'no', tell = ${ASKER} WHERE ${ASKED} = ?2 AND state = 'asked'`,
-  meet: `state = 'meeting', server = ?4 WHERE ?2 IN (seller, buyer) AND (state = 'yes' OR (state = 'meeting' AND (server = ?5 OR changed < ?3 - ${FRESH})))`,
-  done: `state = 'done', tell = seller + buyer - ?2 WHERE ?2 IN (seller, buyer) AND state = 'meeting'`,
-  stop: `state = 'stopped', tell = CASE state WHEN 'asked' THEN NULL ELSE seller + buyer - ?2 END
+  yes: `changed = ?3, state = 'yes' WHERE ${ASKED} = ?2 AND state = 'asked'`,
+  no: `changed = ?3, state = 'no', tell = ${ASKER} WHERE ${ASKED} = ?2 AND state = 'asked'`,
+  meet: `changed = ?3, state = 'meeting', server = ?4
+          WHERE ?2 IN (seller, buyer) AND (state = 'yes' OR (state = 'meeting' AND (server = ?5 OR changed < ?3 - ${FRESH})))`,
+  done: `changed = ?3, state = 'done', tell = seller + buyer - ?2 WHERE ?2 IN (seller, buyer) AND state = 'meeting'`,
+  stop: `changed = ?3, state = 'stopped', tell = CASE state WHEN 'asked' THEN NULL ELSE seller + buyer - ?2 END
           WHERE (?2 IN (seller, buyer) AND state IN ('yes', 'meeting')) OR (${ASKER} = ?2 AND state = 'asked')`,
-  seen: `tell = NULL WHERE tell = ?2`,
+  seen: `tell = NULL WHERE tell = ?2`, // that isn't when it was done
 };
 
 async function say(env, person, { trade: number, say: what, server, was }) {
   if (what === 'meet' && !SERVER.test(server)) return no(400, 'this is not a server');
   const db = env.MARKET;
   const [set, when] = SAYS[what].split(/\sWHERE\s/);
-  const values = [number, person, now(), ...(what === 'meet' ? [server, was ?? null] : [])];
-  const { meta } = await db.prepare(`UPDATE trades SET changed = ?3, ${set} WHERE id = ?1 AND (${when})`).bind(...values).run();
+  const values = [number, person, ...(what === 'seen' ? [] : [now()]), ...(what === 'meet' ? [server, was ?? null] : [])];
+  const { meta } = await db.prepare(`UPDATE trades SET ${set} WHERE id = ?1 AND (${when})`).bind(...values).run();
   const one = await db.prepare('SELECT * FROM trades WHERE id = ?1 AND ?2 IN (seller, buyer)').bind(number, person).first();
   // When the other one was faster with a server, you go there. And on two computers you can see a message twice.
   if (!one || (!meta.changes && !(what === 'meet' && one.state === 'meeting') && what !== 'seen')) return no(409, 'gone');
-  if (what === 'done') await db.batch([db.prepare('DELETE FROM offers WHERE id = ?1').bind(one.offer), newRep(env, one.seller), newVersion(env)]);
+  if (what === 'done') {
+    await db.batch([db.prepare('DELETE FROM offers WHERE id = ?1').bind(one.offer), newRep(env, one.seller), newVersion(env), ...(await counted(env, one))]);
+  }
   await tell(env, what === 'seen' ? [person] : [one.seller, one.buyer]);
   if (what === 'done') await offersGone(env);
   return answer({ server: one.server });

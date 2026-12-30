@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -131,6 +132,24 @@ def look(version: int, tell: Callable[..., None]) -> None:
             tell("no_market")
         else:
             tell("market", version=now, offers=offers, online=online)
+
+    threading.Thread(target=go, name="market", daemon=True).start()
+
+
+def prices(item: str, tell: Callable[..., None]) -> None:
+    """What people really paid for this. Tells "prices" with every trade that is done, or "no_prices" when it can't be reached."""
+
+    def go() -> None:
+        try:
+            said = _say("GET", f"/prices?item={urllib.parse.quote(item)}")
+            sold, unknown = said["sold"], said["unknown"]
+            if not isinstance(sold, list) or not isinstance(unknown, list):
+                raise TypeError("that isn't a list")
+        except (NoAnswer, LookupError, TypeError) as problem:
+            log.info("The prices couldn't be reached: %s", problem)
+            tell("no_prices", item=item)
+        else:
+            tell("prices", item=item, sold=sold, unknown=unknown)
 
     threading.Thread(target=go, name="market", daemon=True).start()
 

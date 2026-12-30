@@ -25,11 +25,12 @@ const VERSION_TAG = /^v(\d+)\.(\d+)$/;
 const SCRIPT_FILE = 'scripts/release/return-version.mjs';
 const SCRIPT_COMMAND = 'node scripts/release/return-version.mjs';
 /** Everything of the part on Cloudflare, with its own tests. */
-const CLOUDFLARE = [
+export const CLOUDFLARE = [
   'worker',
   'migrations',
   'wrangler.jsonc',
   'tests/cloudflare.mjs',
+  'tests/needs.json',
   ...['worker', 'market', 'trades'].map((name) => `tests/${name}.test.mjs`),
 ];
 

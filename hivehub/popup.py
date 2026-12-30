@@ -12,7 +12,7 @@ from PySide6.QtGui import QCursor, QGuiApplication, QPainter
 
 from .cards import INK, LIGHT, Card, blend, fill_box, framed, written
 from .draw import draw_star, lines_of, picture, put_picture, write
-from .market import Offer, draw_dot, draw_thing, parts_of, price_in_words
+from .market import Offer, draw_dot, draw_potential, draw_rep, draw_thing, potential_wide, rep_wide
 from .widgets import wide_of
 
 
@@ -53,7 +53,7 @@ class Popup(Card):
             return
         if (says, busy) == (self.says, self.values.get("Busy")) and self.isVisible():
             return
-        self.says = says
+        self.says, self._down = says, ""  # a button that you hold down belongs to the message before it
         self.setAccessibleName(f"{says.title}. {says.words}")
         self.put({"Busy": busy})
         self._place()
@@ -90,15 +90,22 @@ class Popup(Card):
         if not goods:
             return 0
         name = 24 * len(lines_of(goods.item, 20, self.SIDE - 20, "title"))
-        return max(self.HEAD + 96 + 10 + name + (26 if goods.beequip or goods.amount > 1 else 0), self.HEAD + self.LINE * len(goods.wants) + self.LINE * bool(goods.signs)) + 10
+        return max(self.HEAD + 96 + 10 + name + (26 if goods.beequip or goods.amount > 1 else 0), self.HEAD + self.LINE * len(goods.price)) + 10
 
-    def _bonuses_high(self) -> float:
-        """What is on the beequip, so that you can compare it with the one in the trade."""
-        bonuses = self.says.goods.bonuses if self.says.goods else ()
-        return 16 + self.BONUS * len(bonuses) if bonuses else 0
+    def _beequips(self) -> list[tuple[str, tuple[str, ...]]]:
+        """What is on every beequip, so that you can compare it with the one in the trade. With only one of them it's clear which
+        one that is, so then it has no name."""
+        goods = self.says.goods
+        found = [(goods.item, goods.bonuses), *((part.name, part.bonuses) for part in goods.wants)] if goods else []
+        found = [(name, bonuses) for name, bonuses in found if bonuses]
+        return found if len(found) > 1 else [("", bonuses) for _, bonuses in found]
+
+    def _bonuses_high(self, name: str, bonuses: tuple[str, ...]) -> float:
+        return 16 + self.BONUS * len(bonuses) + 26 * bool(name)
 
     def room(self, most: float = math.inf) -> tuple[float, float]:
-        parts = self.WORDS * len(self._lines()), self._goods_high(), self._bonuses_high(), 44 * bool(self.says.who)
+        beequips = [self._bonuses_high(*one) for one in self._beequips()]
+        parts = self.WORDS * len(self._lines()), self._goods_high(), *beequips, 44 * bool(self.says.who)
         return self.WIDE, 62 + 14 + sum(high + 12 for high in parts if high) + 54 + 18
 
     def draw(self, p: QPainter) -> None:
@@ -120,18 +127,20 @@ class Popup(Card):
             self._draw_goods(p, boxes[not says.selling], says.goods)
             self._draw_price(p, boxes[says.selling], says.goods)
             y += deep + 12
-        if self._bonuses_high():
-            box = QRectF(20, y, 421, self._bonuses_high())
+        for name, bonuses in self._beequips():
+            box = QRectF(20, y, 421, self._bonuses_high(name, bonuses))
             fill_box(p, box, "#7C8B96", 14)
-            for i, text in enumerate(says.goods.bonuses):
+            if name:
+                write(p, name, 34, y + 21, 20, "white", side="left", room=393, edge=INK, thick=3)
+            for i, text in enumerate(bonuses):
                 colour, edge, *_ = written(text)
-                write(p, text, 34, y + 8 + self.BONUS * (i + 0.5), 19, colour, "bold", "left", room=393, edge=edge, thick=2.8)
+                write(p, text, 34, y + 8 + 26 * bool(name) + self.BONUS * (i + 0.5), 19, colour, "bold", "left", room=393, edge=edge, thick=2.8)
             y += box.height() + 12
         if says.who:
-            box, rep = QRectF(20, y, 421, 44), f"{says.rep} rep"
+            box = QRectF(20, y, 421, 44)
             fill_box(p, box, LIGHT, 14)
-            write(p, rep, box.right() - 14, box.center().y() + 0.5, 18, INK, side="right")
-            room = 421 - 28 - wide_of(rep, 18) - 36
+            draw_rep(p, box.right() - 14, box.center().y() + 0.5, says.rep, 20)
+            room = 421 - 28 - rep_wide(says.rep, 20) - 36
             write(p, says.who, box.left() + 14, box.center().y() + 0.5, 20, INK, side="left", room=room)
             draw_dot(p, QPointF(box.left() + 14 + min(room, wide_of(says.who, 20)) + 16, box.center().y()), says.online, 7)
             y += 56
@@ -156,8 +165,11 @@ class Popup(Card):
                 draw_star(p, QPointF(box.center().x() + 22 * (i - 2), y + 12), 10, INK, i < int(goods.potential or 0))
 
     def _draw_price(self, p: QPainter, box: QRectF, goods: Offer) -> None:
-        parts = zip(parts_of(goods.signs, goods.wants), price_in_words(goods.signs, goods.wants))
-        for i, ((name, _), words) in enumerate(parts):
-            y = box.top() + self.HEAD + self.LINE * (i + 0.5)
-            draw_thing(p, name, QPointF(box.left() + 28, y), 29)
-            write(p, words, box.left() + 50, y, 18, INK, side="left", room=self.SIDE - 60)
+        for i, part in enumerate(goods.price):
+            y, label = box.top() + self.HEAD + self.LINE * (i + 0.5), potential_wide(part.potential, False)
+            draw_thing(p, part.name, QPointF(box.left() + 28, y), 32)
+            room = self.SIDE - 60 - (label + 6) * bool(label)
+            write(p, part.words, box.left() + 50, y, 18, INK, side="left", room=room)
+            if label:
+                fill_box(p, QRectF(box.left() + 55 + min(room, wide_of(part.words, 18)), y - 10, label + 2, 20), "#B4C5D0", 6)
+            draw_potential(p, box.left() + 56 + min(room, wide_of(part.words, 18)), y, part.potential, False)

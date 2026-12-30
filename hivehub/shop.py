@@ -8,13 +8,13 @@ from typing import TYPE_CHECKING, Callable
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
-from . import cloud, theme
+from . import cloud, prices, theme
 from .account import Account
-from .facts import BEEQUIPS, Beequip, Sticker
+from .facts import Beequip, Sticker
 from .line import Line
-from .listings import BeequipGoods, Choosing, Goods, Own, StickerGoods, YourOffers
-from .market import Offer, Stall, same_beequip
-from .mine import Mine
+from .listings import BeequipGoods, Choosing, Goods, StickerGoods, YourOffers
+from .market import Offer, Part, Stall, same_beequip
+from .mine import Mine, Worn
 from .roblox import Person
 from .selling import MANY, Sale, Selling
 from .shelf import Covered
@@ -23,11 +23,11 @@ from .trades import CLOSED, Trades
 from .widgets import Section
 
 if TYPE_CHECKING:
-    from .user import Worn, YourBeequips, YourStickers
+    from .user import YourBeequips, YourStickers
 
 NO = {  # what Cloudflare says, and what that means
     "gone": ("You don't have that anymore", "Press Collect data, so that HiveHub knows what you have now."),
-    "already": ("You want that already", "It's in Your offers."),
+    "already": ("You want exactly that already", "It's in Your offers."),
     "too many": ("You have 60 offers already", "Take something out of the Market first."),
     "unknown": ("This beequip can't be sold yet", "HiveHub doesn't know one of its bonuses."),
     "too often": ("That goes too fast", "Try it again in a minute."),
@@ -38,6 +38,8 @@ COLLECT = "Press Collect data when you do, so that HiveHub knows it."
 
 class Shop(QObject):
     EVERY, SOONEST = 60, 8  # seconds between two looks while you see the Market, and after so many it looks again when you open it
+    PRICES, AGAIN = 300, 15  # so many seconds a graph stays, and when it couldn't be reached
+    GOES = 250  # milliseconds until what you take out is gone, so that you see what you clicked
     YOURS = 2  # the tab with your own listings
 
     says = Signal(str, str, bool)  # a message with two lines, and whether that is good news
@@ -47,8 +49,9 @@ class Shop(QObject):
         super().__init__()
         self.stall, self.trades, self._line = Stall(), Trades(account, game, tell), Line(tell)
         self._account, self._mine, self._tell, self._sync = account, mine, tell, sync
-        self.stall.asking = self.trades.asking
+        self.stall.asking, self.stall.lacking = self.trades.asking, self._lacking
         self.trades.says.connect(self.says)
+        self.trades.answered.connect(self._on_offer_sent)
         self.trades.changed.connect(self._renew)
         one, two, three = theme.IN_MARKET
         self.pages = StickerGoods(self.stall, one, theme.ALBUM), BeequipGoods(self.stall, two, theme.SLATE), YourOffers(self.stall, three, theme.MOSS)
@@ -60,14 +63,16 @@ class Shop(QObject):
         self._choosing: dict[Covered, Choosing] = {}
         self._then: Callable[[Worn], None] = lambda _: None  # what to do with the beequip that you choose
         self._out: set[int] = set()  # the listings that you took out yourself, or that are done
+        self._sold: dict[str, tuple[float, list[prices.Sold], str]] = {}  # until when to keep it, what it is, and what it says when that is nothing
         self._looked = 0.0
         self._again = QTimer(self, interval=self.EVERY * 1000)
         self._again.timeout.connect(lambda: self.section.isVisible() and self.section.window().isActiveWindow() and self.look())
         self._again.start()
         for page in self.pages:
             page.asked.connect(lambda part, one, page=page: self._on_offer(page, part, one))
+            page.added.connect(lambda what, buying, page=page: self._add(page, what, buying))
             if isinstance(page, Goods):
-                page.added.connect(lambda what, buying, page=page: self._add(page, what, buying))
+                page.looked.connect(lambda _, page=page: self._show_prices(page))
 
     def follow(self, beequips: YourBeequips, stickers: YourStickers) -> None:
         """You can sell what is on these pages."""
@@ -92,9 +97,11 @@ class Shop(QObject):
             return
         self._renew()
         there = {one.number for one in self.stall.yours}
-        gone = sorted({one.item for one in before if one.number not in there | self._out and one.seller == self.stall.me and not one.buying})
-        if gone:
-            self.says.emit(f"Out of the Market: {', '.join(gone)}", "You don't have that anymore.", True)
+        gone = [one for one in before if one.number not in there | self._out and one.seller == self.stall.me]
+        for buying, words in ((False, "You don't have that anymore."), (True, "You don't have what you give for that anymore.")):
+            if items := sorted({one.item for one in gone if one.buying == buying}):
+                self.says.emit(f"Out of the Market: {', '.join(items)}", words, True)
+                break
 
     def on_no_market(self) -> None:
         if self.stall.close():
@@ -126,6 +133,32 @@ class Shop(QObject):
         self._out |= {one.goods.number for one in self.trades.all if not one.asked and one.state in ("meeting", "done")}
         if before - {one.number for one in self.trades.all if one.state in ("asked", "yes", "meeting")}:
             self.look()  # one of them is over, so that listing can be gone
+            self._sold.clear()  # and it can be in the graph
+            self._show_all_prices()
+
+    def _show_prices(self, page: Goods) -> None:
+        """The graph of what you clicked there."""
+        if not page.chosen:
+            return
+        until, sold, words = self._sold.get(page.chosen.name, (0, [], ""))
+        if time.monotonic() > until:
+            self._sold[page.chosen.name] = time.monotonic() + self.PRICES, sold, words
+            cloud.prices(page.chosen.name, self._tell)
+        page.listings.graph.put(sold, words)
+
+    def on_prices(self, item: str, sold: list | None = None, unknown: list = ()) -> None:
+        """Without `sold` it couldn't be reached. Then what was there stays."""
+        until, before, _ = self._sold.get(item, (0, [], ""))
+        if sold is None:
+            self._sold[item] = time.monotonic() + self.AGAIN, before, prices.CLOSED
+        else:
+            self._sold[item] = until, prices.read_sold(sold), prices.nobody(unknown)
+        self._show_all_prices()
+
+    def _show_all_prices(self) -> None:
+        for page in self.pages:
+            if isinstance(page, Goods):
+                self._show_prices(page)
 
     def _renew(self) -> None:
         for page in (*self.pages, self._beequips, self._stickers):
@@ -133,8 +166,30 @@ class Shop(QObject):
                 page.renew()
 
     def close(self) -> None:
+        self._again.stop()
         self._line.hang_up()
         self.trades.close()
+
+    # ---------------------------------------------------------- what you can do
+
+    def _ready(self) -> bool:
+        """Whether it's known who you are and what you have. Otherwise it says what you have to do first."""
+        if not self._account.person:
+            self.says.emit("Log in first", "Then you can sell and buy.", False)
+        elif not self._mine.when:
+            self.says.emit("Press Collect data first", "Then HiveHub knows what you have.", False)
+        elif not self._mine.saved:
+            self._sync()
+            self.says.emit("Your account doesn't have this yet", "Try it again in a moment.", False)
+        else:
+            return True
+        return False
+
+    def _lacking(self, offer: Offer) -> tuple[int, ...]:
+        """What you don't have for this listing, see Having.lacks(). Nothing when nobody knows what you have."""
+        if not self._account.person or not self._mine.when:
+            return ()
+        return self._mine.having().lacks([Part(offer.item, offer.amount, offer.about)] if offer.buying else offer.price)
 
     # ---------------------------------------------------------- what you click on a listing
 
@@ -142,79 +197,100 @@ class Shop(QObject):
         trade = self.trades.asking(offer)
         if part in ("buy", "sell", "try"):
             self._answer(page, offer)
+        elif part == "offer" and self._ready():
+            self._start(page, Sale(offer.item, about=offer.about, amount=offer.amount, offer=offer))
         elif part in ("go", "stop") and trade:
             self.trades.say(trade, part)
         elif part == "profile":
             QDesktopServices.openUrl(QUrl(f"https://www.roblox.com/users/{offer.seller}/profile"))
-        elif part == "out" and self._account.person:
+        elif part == "out" and self._account.person and offer.number not in self._out:
             self._out.add(offer.number)
             cloud.take_out(self._account.person, offer.number, self._tell)
+            QTimer.singleShot(self.GOES, self, lambda: self._take_out(offer.number))
         elif part == "change":
             self._change(page, offer)
 
+    def _take_out(self, number: int) -> None:
+        if number in self._out:  # it can be back by now, when it didn't work
+            self.stall.take_out(number)
+            self._renew()
+
     def _answer(self, page: Covered, offer: Offer) -> None:
         """You want to buy it, or you have what somebody wants."""
-        if not offer.buying or not self._account.person:
+        having, yourself = self._mine.having(), offer.seller == self.stall.me
+        if not self._ready():
+            return
+        if offer.buying and offer.beequip:
+            fits = having.fitting(Part(offer.item, 1, offer.about))
+            nothing = "You don't have one like that" if offer.about else "You don't have that"
+            self._choose(page, fits, "Which one do you want to sell?", nothing, lambda one: self.trades.answer(offer, bee=list(one.place)))
+        elif self._lacking(offer) and (offer.buying or not yourself):
+            self.says.emit("You don't have that" if offer.buying else "You don't have enough for that", COLLECT, False)
+        elif yourself or offer.buying:
             self.trades.answer(offer)
-        elif offer.sticker:
-            if (self._mine.album.book or {}).get(offer.item, 0) >= offer.amount:
-                self.trades.answer(offer)
-            else:
-                self.says.emit("You don't have that" if offer.amount == 1 else f"You don't have {offer.amount} of those", COLLECT, False)
+        elif not having.known and (offer.signs or any(not part.beequip for part in offer.wants)):
+            self.says.emit("Press Collect data first", "Then HiveHub knows what is in your Sticker Book.", False)
         else:
-            stars = int(offer.potential or 0)
-            fits = [one for one in self._beequips.worn() if one.name == offer.item and one.stars >= stars]
-            nothing = "You don't have that" if not stars else "You don't have one like that"
-            self._choose(page, fits, nothing, lambda one: self.trades.answer(offer, self._place(one)))
+            self._pay(page, offer, [part._replace(amount=1) for part in offer.wants if part.beequip for _ in range(part.amount)])
+
+    def _pay(self, page: Covered, offer: Offer, needs: list[Part], chosen: tuple[Worn, ...] = ()) -> None:
+        """You give what they ask. When that is a beequip and you have more than one that is good enough, you choose one."""
+        if len(chosen) == len(needs):
+            self.trades.answer(offer, **({"bees": [list(one.place) for one in chosen]} if chosen else {}))
+            return
+        choices = self._mine.having().choices(needs, chosen)
+        question = f"Which {needs[len(chosen)].name} do you give?"
+        self._choose(page, choices, question, "You don't have enough for that", lambda one: self._pay(page, offer, needs, (*chosen, one)))
 
     # ---------------------------------------------------------- what you put there
 
     def _change(self, page: Covered, offer: Offer) -> None:
-        """You want another price for it."""
-        price = dict(number=offer.number, amount=offer.amount, signs=offer.signs, wants=offer.wants)
+        """You want something else for it, or you give something else."""
+        if not self._ready():
+            return
+        about = dict(about=offer.about, number=offer.number, amount=offer.amount, signs=offer.signs, buying=offer.buying)
         if offer.buying:
-            self._start(page, Sale(offer.item, 1 if offer.beequip else MANY, buying=True, stars=int(offer.potential or 0), **price))
+            self._start(page, Sale(offer.item, 1 if offer.beequip else MANY, wants=self._given(offer), **about))
         else:
             most = 1 if offer.beequip else max(offer.amount, self._left(offer.item) + offer.amount)
-            self._start(page, Sale(offer.item, most, self._who_wears(offer), dict(offer.about), **price))
+            worn = self._which(offer.item, offer.about) if offer.beequip else None
+            self._start(page, Sale(offer.item, most, worn and worn.place, wants=offer.wants, **about))
 
-    def _who_wears(self, offer: Offer) -> tuple[int, int] | None:
-        """The column and row of the bee with this beequip."""
-        found = [one for one in self._beequips.worn() if one.name == offer.item and same_beequip(one.sold, dict(offer.about))]
-        return self._place(found[0]) if found else None
+    def _which(self, item: str, about: tuple, used: tuple[Worn, ...] = ()) -> Worn | None:
+        """The one of your own beequips with this on it."""
+        all_ = self._mine.having().beequips
+        return next((one for one in all_ if one.name == item and one not in used and same_beequip(one.sold, about)), None)
 
-    @staticmethod
-    def _place(one: Worn) -> tuple[int, int]:
-        """The column and row of who wears it, as the macro counts them."""
-        return one.cell[0] + 1, one.cell[1] + 1
+    def _given(self, offer: Offer) -> tuple[Part, ...]:
+        """What you give for it, as far as you still have that. Of a beequip it's known who wears it then."""
+        found, used = [], ()
+        for part in offer.wants:
+            worn = self._which(part.name, part.about, used) if part.beequip else None
+            if worn or not part.beequip:
+                used += (worn,)
+                found.append(part._replace(bee=worn and worn.place))
+        return tuple(found)
 
     def _left(self, item: str) -> int:
         """How many of a sticker you have, without the ones that you sell already."""
         return (self._mine.album.book or {}).get(item, 0) - self.stall.for_sale(item)
 
-    def _add(self, page: Goods, what: Beequip | Sticker, buying: bool) -> None:
-        """You clicked on Add yours."""
-        there = next((one for one in self.stall.yours if one.buying and one.item == what.name), None)
-        if not self._account.person:
-            self.says.emit("Log in first", "Then you can sell and buy.", False)
-        elif buying and there:
+    def _add(self, page: Covered, what: Beequip | Sticker | None, buying: bool) -> None:
+        """You clicked on New offer. With something open at the left it's about that. When you don't have it, you can only buy it."""
+        if not self._ready():
+            return
+        name, unsold = what.name if what else "", self.stall.unsold(self._mine.having())
+        buying = buying or bool(name) and name not in unsold.book and all(one.name != name for one in unsold.beequips)
+        there = next((one for one in self.stall.yours if one.buying and one.item == name and one.sticker), None)
+        if buying and there:  # you can want a sticker only once
             self._change(page, there)
-        elif buying:
-            self._start(page, Sale(what.name, 1 if what.name in BEEQUIPS else MANY, buying=True))
-        elif isinstance(what, Beequip):
-            have = [one for one in self._beequips.worn() if one.name == what.name]
-            nothing = "It's in the Market already" if have else "You don't have that"
-            self._choose(page, [one for one in have if self._beequips.to_sell(one)], nothing, lambda one: self._sell(page, one))
-        elif self._left(what.name) > 0:
-            self._sell(page, Icon(what))
         else:
-            have = what.name in (self._mine.album.book or {})
-            self.says.emit("It's in the Market already" if have else "You don't have that", "" if have else COLLECT, False)
+            self._start(page, Sale(name, buying=buying))
 
-    def _choose(self, page: Covered, fits: list[Worn], nothing: str, then: Callable[[Worn], None]) -> None:
+    def _choose(self, page: Covered, fits: list[Worn], question: str, nothing: str, then: Callable[[Worn], None]) -> None:
         """One of your own beequips. When there is only one, that's the one."""
         if not fits:
-            self.says.emit(nothing, "" if "already" in nothing else COLLECT, False)
+            self.says.emit(nothing, COLLECT, False)
             return
         if len(fits) == 1:
             then(fits[0])
@@ -222,58 +298,65 @@ class Shop(QObject):
         if page not in self._choosing:
             choosing = self._choosing[page] = Choosing(page.back)
             choosing.closed.connect(lambda: page.cover(None))
-            choosing.chosen.connect(lambda own: (page.cover(None), self._then(own)))
-        self._then = lambda own: then(next(one for one in fits if one.cell == own.cell))
-        self._choosing[page].start([Own(Offer(0, one.name, tuple(one.sold.items()), 1, 0, (), "", "", ""), one.bee, one.cell) for one in fits])
+            choosing.chosen.connect(lambda one: (page.cover(None), self._then(one)))
+        self._then = then
+        self._choosing[page].start(fits, question)
         page.cover(self._choosing[page], "Search a bonus or a bee")
 
     def _sell(self, page: Covered, one: Icon | Worn) -> None:
-        """You clicked on Sell, on one of your own cards, or you chose it in the Market."""
-        name = one.sticker.name if isinstance(one, Icon) else one.name
-        left = self._left(name) if isinstance(one, Icon) else self._beequips.to_sell(one)
-        if not self._account.person:
-            self.says.emit("Log in first", "Then you can sell your stickers and beequips.", False)
-        elif left <= 0:
+        """You clicked on Sell, on one of your own cards."""
+        left = self._left(one.sticker.name) if isinstance(one, Icon) else self._beequips.to_sell(one)
+        if self._account.person and left <= 0:
             self.section.tabs.go(self.YOURS)
             self.opened.emit()
-        elif not self._mine.saved:
-            self._sync()
-            self.says.emit("Your account doesn't have this yet", "Try it again in a moment.", False)
-        elif isinstance(one, Icon):
-            self._start(page, Sale(name, left))
-        else:
-            self._start(page, Sale(name, 1, self._place(one), one.sold))
+        elif self._ready():
+            self._start(page, Sale(one.sticker.name) if isinstance(one, Icon) else Sale(one.name, bee=one.place, about=one.sold))
 
     def _start(self, page: Covered, sale: Sale) -> None:
         if page not in self._selling:
             selling = self._selling[page] = Selling(page.back)
             selling.closed.connect(lambda: page.cover(None))
             selling.ready.connect(lambda sale: self._send(page, sale))
-        self._selling[page].start(sale)
-        page.cover(self._selling[page], f"Search what you {'give' if sale.buying else 'want'} for it")
+        having = self._mine.having()
+        self._selling[page].start(sale, having, self.stall.unsold(having))
+        page.cover(self._selling[page], "Search an item")
 
     def _send(self, page: Covered, sale: Sale) -> None:
-        if self._account.person:
-            self._selling[page].wait(True)
+        if not self._account.person:
+            return
+        self._selling[page].wait(True)
+        if sale.offer:
+            self.trades.answer(sale.offer, gives=sale.price)
+        else:
             cloud.sell(self._account.person, sale, self._tell)
 
-    def _answered(self, sale: Sale) -> Covered | None:
+    def _answered(self, right: Callable[[Sale], bool]) -> Covered | None:
         """The page where you still see this sale. By now you can have closed it."""
-        page = next((page for page, one in self._selling.items() if one.busy and one.sale is sale), None)
+        page = next((page for page, one in self._selling.items() if one.busy and right(one.sale)), None)
         if page:
             self._selling[page].wait(False)
         return page
 
+    def _on_offer_sent(self, good: bool) -> None:
+        """What you offered went to the seller, or not."""
+        page = self._answered(lambda sale: sale.offer is not None)
+        if page and good:
+            page.cover(None)
+
     def on_offered(self, sale: Sale | None) -> None:
         """Cloudflare did it. Without a sale you took something out."""
         if sale:
-            page = self._answered(sale)
+            page = self._answered(lambda one: one is sale)
             if page:
                 page.cover(None)
-            self.says.emit(f"The price of {sale.item} is changed" if sale.number else f"{sale.item} is in the Market", "", True)
+            self.says.emit("Your offer is changed" if sale.number else f"{sale.item} is in the Market", "", True)
         self.look()
 
     def on_not_offered(self, sale: Sale | None, why: str) -> None:
-        self._answered(sale)
+        if sale:
+            self._answered(lambda one: one is sale)
+        else:  # it's still there
+            self._out.clear()
+            self.stall.put_back()
         self.says.emit(*NO.get(why, CLOSED), False)
         self.look()

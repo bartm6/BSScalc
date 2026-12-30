@@ -5,43 +5,21 @@ their cards is a button to sell them in the Market.
 """
 from __future__ import annotations
 
-from typing import NamedTuple
-
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QPainter
 
 from .beequips import Beequips, Pictures, by_event
 from .cards import BeequipCard
 from .draw import picture, put_picture
-from .facts import BEEQUIPS, stickers
+from .facts import stickers
 from .grid import Group
-from .market import Stall, same_beequip
+from .market import Stall
+from .mine import Worn, worn
 from .stickers import Album, Icon, Stickers
 
 SELL, SOLD = "Sell", "In the Market"  # what it says on that button
 
 # ---------------------------------------------------------- your beequips
-
-
-class Worn(NamedTuple):
-    """A beequip that one of your bees wears."""
-
-    name: str
-    level: int
-    beesmas: bool
-    bee: str
-    cell: tuple[int, int]  # where that one is in the hive, because two of them can wear exactly the same
-    about: tuple[tuple[str, object], ...]  # what is on its card
-
-    SOLD = "Potential", "Modifiers", "Waxes", "WaxKinds"  # what other people see of that in the Market
-
-    @property
-    def sold(self) -> dict:
-        return {name: value for name, value in self.about if name in self.SOLD}
-
-    @property
-    def stars(self) -> int:
-        return int((dict(self.about).get("Potential") or "0")[0])
 
 
 class _Pictures(Pictures):
@@ -55,7 +33,6 @@ class _Pictures(Pictures):
 
 class YourBeequips(Beequips):
     NOTHING = "Press Collect data to see the beequips of your bees here."
-    SHOWN = "Beequip", "BeequipLevel", "BeequipColor", "BeequipLimit", "BeequipTag", "Potential", "Modifiers", "Waxes", "WaxKinds"
 
     def __init__(self, fill: str, stall: Stall) -> None:
         super().__init__(fill, _Pictures, BeequipCard)
@@ -72,23 +49,11 @@ class YourBeequips(Beequips):
 
     def to_sell(self, one: Worn) -> int:
         """How many of exactly this one you don't sell yet."""
-        same = [other for other in self.worn() if other.name == one.name and same_beequip(other.sold, one.sold)]
-        for_sale = [offer for offer in self._stall.yours if not offer.buying and offer.item == one.name and same_beequip(dict(offer.about), one.sold)]
-        return max(0, len(same) - len(for_sale))
-
-    def worn(self) -> list[Worn]:
-        found = []
-        for cell, bee in sorted(self._bees.items()):
-            known = BEEQUIPS.get(bee.get("Beequip"))
-            if known:
-                about = {"BeequipLevel": known.level, "BeequipColor": known.color, "BeequipLimit": known.limit, "WornBy": bee["Bee"]}
-                about |= {name: tuple(bee[name]) if isinstance(bee[name], list) else bee[name] for name in self.SHOWN if name in bee}
-                found.append(Worn(known.name, known.level, known.beesmas, bee["Bee"], cell, tuple(about.items())))
-        return found
+        return self._stall.left_of(one, worn(self._bees))
 
     def groups(self, words: list[str]) -> list[Group]:
         everything = lambda one: " ".join(["Beesmas" if one.beesmas else "Non-event", *map(str, dict(one.about).values())]).lower()
-        return by_event([one for one in self.worn() if all(word in everything(one) for word in words)])
+        return by_event([one for one in worn(self._bees) if all(word in everything(one) for word in words)])
 
 
 # ---------------------------------------------------------- your stickers

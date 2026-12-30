@@ -52,6 +52,10 @@ def _moments(start: float, end: float, about: int) -> list[tuple[float, str]]:
     return [(at, time.strftime("%H:%M", time.localtime(at))) for at in range(int(first), int(end) + 1, step)]
 
 
+def moment(at: float) -> str:
+    return time.strftime("%d %b, %H:%M", time.localtime(at)).lstrip("0")
+
+
 def day(at: float, further: int = 0) -> float:
     """When that day started, or another one some days further."""
     return time.mktime((*time.localtime(at)[:2], time.localtime(at)[2] + further, 0, 0, 0, 0, 0, -1))
@@ -103,12 +107,64 @@ def _thin(run: list[tuple[float, int]], every: float) -> list[tuple[float, int]]
     return [one for part in parts.values() for one in sorted({part[0], part[-1], min(part, key=honey), max(part, key=honey)})]
 
 
+# ---------------------------------------------------------- what every graph has
+
+THIN = "#241B2A35"  # the lines behind it
+
+
+def draw_days(p: QPainter, plot: QRectF, start: float, end: float, right: float) -> None:
+    """A column for every day, with its name below it. Those can go on until `right`."""
+    x = lambda at: plot.left() + (at - start) / max(1, end - start) * plot.width()
+    names = []
+    for one in spans(start, end, plot.width()):
+        left, half = x(one.start), wide_of(one.words, 15) / 2 + 4
+        names.append((min((left + x(one.end)) / 2, right - half), half, one.words))
+        if one.start > start:
+            p.setPen(QPen(QColor(THIN), 1.5))
+            p.drawLine(QPointF(round(left) + 0.5, plot.top()), QPointF(round(left) + 0.5, plot.bottom()))
+    close = lambda a, b: b[0] - a[0] < a[1] + b[1]
+    if len(names) > 1 and close(*names[:2]):  # the first and the last day can be too short for their names
+        del names[0]
+    if len(names) > 1 and close(*names[-2:]):
+        del names[-1]
+    for middle, _, words in names:
+        write(p, words, middle, plot.bottom() + 20, 15, theme.SOFT)
+
+
+def draw_dot(p: QPainter, where: QPointF, r: float = 6) -> None:
+    p.setPen(QPen(QColor(theme.INK), r / 3))
+    p.setBrush(QColor(theme.GOLD))
+    p.drawEllipse(where, r, r)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+
+
+def draw_about(p: QPainter, whole: QRectF, spot: QPointF, title: str, words: str) -> None:
+    """What it says about this spot: the same box as the text next to a bee in the game."""
+    wide = max(wide_of(title, 18), wide_of(words, 15, "code")) + 28
+    left = spot.x() + 14 if spot.x() + 14 + wide < whole.width() else spot.x() - 14 - wide
+    top = min(max(4, spot.y() - 36), whole.height() - 70)
+    frame(p, QRectF(left, top, wide, 32), theme.YELLOW)
+    write(p, title, left + wide / 2, top + 16.5, 18, theme.INK)
+    p.fillRect(QRectF(left, top + 32, wide, 30), QColor("#12110A"))
+    write(p, words, left + wide / 2, top + 47, 15, "#FFF5E1", "code")
+
+
+def fill_below(p: QPainter, plot: QRectF, line: list[QPointF]) -> None:
+    """Yellow, from this line to the bottom."""
+    below = QLinearGradient(plot.topLeft(), plot.bottomLeft())
+    below.setColorAt(0, QColor("#FFD84A"))
+    below.setColorAt(1, QColor("#FFF0BC"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(below)
+    p.drawPolygon(QPolygonF([QPointF(line[0].x(), plot.bottom()), *line, QPointF(line[-1].x(), plot.bottom())]))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+
+
 # ---------------------------------------------------------- the graph
 
 
 class Graph(QWidget):
     TOP, RIGHT, BOTTOM = 26, 34, 44
-    THIN = "#241B2A35"  # the lines behind it
 
     def __init__(self) -> None:
         super().__init__()
@@ -202,16 +258,10 @@ class Graph(QWidget):
             return
         self._lines = self._lines or [[self.place(*one) for one in _thin(run, (self.end - self.start) / max(1, plot.width()))] for run in self._runs]
         lines = self._lines
-        below = QLinearGradient(plot.topLeft(), plot.bottomLeft())
-        below.setColorAt(0, QColor("#FFD84A"))
-        below.setColorAt(1, QColor("#FFF0BC"))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(below)
-        corners = QPointF(lines[0][0].x(), plot.bottom()), QPointF(lines[-1][-1].x(), plot.bottom())
-        p.drawPolygon(QPolygonF([corners[0], *(spot for line in lines for spot in line), corners[1]]))
+        fill_below(p, plot, [spot for line in lines for spot in line])
         for step, name in zip(self.steps, self._names):
             y = round(self.place(self.start, step).y()) + 0.5
-            p.setPen(QPen(QColor(theme.INK if step == 0 else self.THIN), 2 if step == 0 else 1.5))
+            p.setPen(QPen(QColor(theme.INK if step == 0 else THIN), 2 if step == 0 else 1.5))
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
             write(p, name, self._left - 12, y, 15, theme.SOFT, side="right")
         self._draw_times(p, plot)
@@ -223,53 +273,24 @@ class Graph(QWidget):
         for line in lines:
             p.drawPolyline(QPolygonF(line))
         if points:
-            self._dot(p, self.place(*points[-1]))
+            draw_dot(p, self.place(*points[-1]))
         if self._at is not None:
             self._draw_reading(p, plot, self.place(*points[self._at]), points[self._at])
 
     def _draw_times(self, p: QPainter, plot: QRectF) -> None:
         """Hours below the place where they are, or a column for every day."""
-        y = plot.bottom() + 20
-        if not self._in_days:
-            for at, words in _moments(self.start, self.end, max(2, int(plot.width() // 110))):
-                write(p, words, self._x(at), y, 15, theme.SOFT)
+        if self._in_days:
+            draw_days(p, plot, self.start, self.end, self.width())
             return
-        names = []
-        for one in spans(self.start, self.end, plot.width()):
-            left, half = self._x(one.start), wide_of(one.words, 15) / 2 + 4
-            names.append((min((left + self._x(one.end)) / 2, self.width() - half), half, one.words))
-            if one.start > self.start:
-                p.setPen(QPen(QColor(self.THIN), 1.5))
-                p.drawLine(QPointF(round(left) + 0.5, plot.top()), QPointF(round(left) + 0.5, plot.bottom()))
-        close = lambda a, b: b[0] - a[0] < a[1] + b[1]
-        if len(names) > 1 and close(*names[:2]):  # the first and the last day can be too short for their names
-            del names[0]
-        if len(names) > 1 and close(*names[-2:]):
-            del names[-1]
-        for middle, _, words in names:
-            write(p, words, middle, y, 15, theme.SOFT)
-
-    @staticmethod
-    def _dot(p: QPainter, where: QPointF) -> None:
-        p.setPen(QPen(QColor(theme.INK), 2))
-        p.setBrush(QColor(theme.GOLD))
-        p.drawEllipse(where, 6, 6)
-        p.setBrush(Qt.BrushStyle.NoBrush)
+        for at, words in _moments(self.start, self.end, max(2, int(plot.width() // 110))):
+            write(p, words, self._x(at), plot.bottom() + 20, 15, theme.SOFT)
 
     def _draw_reading(self, p: QPainter, plot: QRectF, spot: QPointF, point: tuple[float, int]) -> None:
         """An upright line with how much honey you had then."""
         p.setPen(QPen(QColor(theme.SOFT), 1))
         p.drawLine(QPointF(spot.x(), plot.top()), QPointF(spot.x(), plot.bottom()))
-        self._dot(p, spot)
-        # the same box as the text next to a bee in the game
-        title, when = full(point[1]), time.strftime("%d %b, %H:%M", time.localtime(point[0])).lstrip("0")
-        wide = max(wide_of(title, 18), wide_of(when, 15, "code")) + 28
-        left = spot.x() + 14 if spot.x() + 14 + wide < self.width() else spot.x() - 14 - wide
-        top = min(max(4, spot.y() - 36), self.height() - 70)
-        frame(p, QRectF(left, top, wide, 32), theme.YELLOW)
-        write(p, title, left + wide / 2, top + 16.5, 18, theme.INK)
-        p.fillRect(QRectF(left, top + 32, wide, 30), QColor("#12110A"))
-        write(p, when, left + wide / 2, top + 47, 15, "#FFF5E1", "code")
+        draw_dot(p, spot)
+        draw_about(p, QRectF(self.rect()), spot, full(point[1]), moment(point[0]))
 
 
 # ---------------------------------------------------------- the page

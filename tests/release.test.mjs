@@ -16,7 +16,7 @@ import {
   unsafeStagedPath,
 } from '../scripts/release/deploy.mjs';
 import { describe } from '../scripts/release/publish.mjs';
-import { chooseTag, sortedVersionTags } from '../scripts/release/return-version.mjs';
+import { CLOUDFLARE, chooseTag, sortedVersionTags } from '../scripts/release/return-version.mjs';
 
 test('the version counts up and never becomes 1 by itself', () => {
   const next = { '0.01': '0.02', '0.09': '0.10', '0.10': '0.11', '0.99': '0.100', '0.100': '0.101', '1.00': '1.01' };
@@ -87,6 +87,13 @@ test('return finds the right version', () => {
   assert.equal(chooseTag('previous', tags), 'v0.99');
   assert.equal(chooseTag('0.10', tags), 'v0.10');
   assert.equal(chooseTag('hello', tags), null);
+});
+
+test('return keeps every file that the tests of the part on Cloudflare need', async () => {
+  for (const name of CLOUDFLARE.filter((one) => one.endsWith('.mjs'))) {
+    const code = await readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+    for (const [, file] of code.matchAll(/from '\.\/([^']+)'/g)) assert.ok(CLOUDFLARE.includes(`tests/${file}`), `${name} needs ${file}`);
+  }
 });
 
 test('deploy sees in the activity log that GitHub could not make it', () => {

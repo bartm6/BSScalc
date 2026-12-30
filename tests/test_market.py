@@ -2,6 +2,7 @@
 worker/market.js."""
 import json
 import threading
+import time
 import urllib.parse
 
 import pytest
@@ -11,15 +12,28 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, there, until  # noqa: F401
 
-from hivehub import cards, cloud, draw, listings, market, shop, stickers
+from hivehub import cards, cloud, draw, honey_tab, listings, market, prices, selling, shop, stickers, wish
+from hivehub.facts import BEEQUIPS
+from hivehub.market import Offer, Part
+from hivehub.mine import Having, worn
 
-LOOK, SELL, TAKE_OUT = cloud.look, cloud.sell, cloud.take_out  # the real ones, because the windows of the other tests don't have those
+REAL = {name: getattr(cloud, name) for name in ("look", "sell", "take_out", "prices")}  # because the windows of the other tests don't have those
 SCARF = {
     "Column": 4, "Row": 7, "Bee": "Rad", "Level": 15, "Beequip": "Warm Scarf", "Potential": "1/5", "Modifiers": ["+29% Convert Amount (28+1)", "+26% Energy"],
     "Waxes": 1, "WaxKinds": ["Soft Wax"],
 }  # fmt: skip
 ON_SCARF = {name: SCARF[name] for name in ("Potential", "Modifiers", "Waxes", "WaxKinds")}
 MANY = {"Book": {"Moai": 3, "Red X": 1, "Saturn": 2}, "Stack": {}}
+SIGNS = {"Book": {**MANY["Book"], "Leo Star Sign": 3, "Libra Star Sign": 1}, "Stack": {}}
+
+
+def kazoo(column, stars, *bonuses, bee="Rage"):
+    """Somebody in the first row who wears one."""
+    return {"Column": column, "Row": 1, "Bee": bee, "Level": 15, "Beequip": "Kazoo", "Potential": f"{stars}/5", "Modifiers": [*bonuses], "Waxes": 0, "WaxKinds": []}
+
+
+def on(bee):
+    return {name: bee[name] for name in ON_SCARF}
 
 
 def offer(number, item, signs=1, wants=(), seller="99", name="Bob", amount=1, about=None, age=60, buying=False, rep=0, username=None):
@@ -37,9 +51,14 @@ class Practice(Cloudflare):
     def __init__(self) -> None:
         super().__init__()
         self.version, self.offers, self.letters, self.no, self.online = 1, [], [], None, []
+        self.sold, self.unknown, self.graphs = {}, [], []  # what items sold for, what nobody knows the worth of, and which ones somebody looked at
 
     def answer(self, way, path, key, letter):
         asked = urllib.parse.urlsplit(path)
+        if asked.path == "/prices":
+            item = dict(urllib.parse.parse_qsl(asked.query))["item"]
+            self.graphs.append(item)
+            return self.odd or (200, json.dumps({"sold": self.sold.get(item, []), "unknown": self.unknown}).encode())
         if asked.path != "/market" or self.odd:
             return super().answer(way, path, key, letter)
         self.asked.append(f"{way} {path}")
@@ -59,11 +78,13 @@ class Practice(Cloudflare):
             self.offers = [one for one in self.offers if one["id"] != int(about["id"]) or str(one["seller"]) != person]
             return 200, b"{}"
         self.letters.append(letter)
-        assert set(letter) == {"item", "amount", "signs", "wants", "instead"} | ({"buying", "stars"} if letter.get("buying") else {"bee"})
+        assert set(letter) == {"item", "amount", "signs", "wants", "instead"} | ({"buying", "about"} if letter.get("buying") else {"bee"})
         number, buying = letter["instead"] or 100 + len(self.letters), bool(letter.get("buying"))
-        on_it = {"Potential": f"{letter['stars']}/5"} if buying and letter["stars"] else ON_SCARF if letter.get("bee") == [4, 7] else None
+        worn = lambda place: next(on(bee) for bee in self.accounts[person][1]["hive"] if [bee["Column"], bee["Row"]] == place)
+        on_it = letter["about"] if buying else worn(letter["bee"]) if letter["bee"] else None
+        wants = [[name, amount, *(worn(more) if buying else more for more in rest)] for name, amount, *rest in letter["wants"]]
         self.offers = [one for one in self.offers if one["id"] != number]
-        self.offers.insert(0, offer(number, letter["item"], letter["signs"], letter["wants"], person, "Zoë", letter["amount"], on_it, 0, buying))
+        self.offers.insert(0, offer(number, letter["item"], letter["signs"], wants, person, "Zoë", letter["amount"], on_it, 0, buying))
         return 200, json.dumps({"id": number}).encode()
 
 
@@ -77,7 +98,7 @@ def cloudflare(monkeypatch):
 
 @pytest.fixture
 def turn_on(cloudflare, computer, monkeypatch):  # noqa: F811
-    for name, real in (("look", LOOK), ("sell", SELL), ("take_out", TAKE_OUT)):
+    for name, real in REAL.items():
         monkeypatch.setattr(cloud, name, real)
 
     def go():
@@ -150,7 +171,7 @@ def press(grid, number, part):
 def words_of(draw_it):
     words = []
     with pytest.MonkeyPatch.context() as patch:
-        for place in (cards, stickers, listings):
+        for place in (cards, stickers, listings, market, selling, wish, prices, honey_tab):
             patch.setattr(place, "write", lambda p, text, *_, **__: words.append(text))
         draw_it()
     return words
@@ -160,14 +181,18 @@ def written_on(card):
     return words_of(card.grab)
 
 
-def written_in(grid, number=None):
-    """The texts on one listing, or on the only one that there is."""
-    at = 0 if number is None else next(i for i, row in enumerate(grid.items) if row.offer.number == number)
+def written_at(grid, at):
+    """The texts on this card."""
     box = grid.places[at]
-    _, p = draw.paper(box.width(), box.height(), 1)
+    paper, p = draw.paper(box.width(), box.height(), 1)
     words = words_of(lambda: grid.cards.draw(p, grid.items[at], box.width(), box.height(), ""))
     p.end()
     return words
+
+
+def written_in(grid, number=None):
+    """The texts on one listing, or on the only one that there is."""
+    return written_at(grid, 0 if number is None else next(i for i, row in enumerate(grid.items) if row.offer.number == number))
 
 
 def said(window):
@@ -188,17 +213,18 @@ def test_what_is_in_the_market(cloudflare, turn_on):
     cloudflare.offers = OFFERS + WANTED
     page = show(window, 3)
     assert cloudflare.asked == ["GET /market?version=0"]
-    assert numbers(page) == [1, 2, 3, 4] and page.listings.kinds.names == ["Want to sell (4)", "Want to buy (2)"]
+    assert numbers(page) == [1, 2, 3, 4] and page.listings.kinds.names == ["Want to sell", "Want to buy"]
     window.stickers.prepare()
     assert [name_of(one) for one in page.grid.items] == [name_of(one) for one in window.stickers.grid.items]  # the same list as in Collectables
     assert [group.name for _, group in page.grid.bars] == ["Cub Skins", "Hive Skins", "Vouchers", "Stickers"]
-    assert {one.what.name: one.many for one in page.grid.items if one.many} == {"Moai": 2, "Brown Cub Skin": 1, "Offline Voucher": 1}
+    assert written_at(page.grid, next(i for i, one in enumerate(page.grid.items) if name_of(one) == "Moai")) == []  # no numbers on the icons
     page.listings.kinds.go(1)
-    assert numbers(page) == [11, 12] and {one.what.name: one.many for one in page.grid.items if one.many} == {"Moai": 2}
+    assert numbers(page) == [11, 12]
     page = show(window, 3, 1)
     assert names(page) == ["Warm Scarf", "Kazoo"] and [group.name for _, group in page.grid.bars] == ["Non-event", "Beesmas"]
     page = show(window, 3, 2)
     assert names(page) == [] and page.grid.words == "Log in to sell and buy stickers and beequips."
+    assert [group.name for _, group in page.grid.bars] == ["Want to sell", "Want to buy"]
     window.grab()
 
 
@@ -207,14 +233,13 @@ def test_the_listings_of_one_thing(cloudflare, turn_on):
     window = turn_on()
     page = show(window, 3)
     grid = page.listings.grid
-    assert page.listings.hint == "Click a sticker to add yours" and not page.listings.add.isVisible() and grid.bars[0][1].name == "All stickers"
+    assert page.listings.add.isVisible() and grid.bars[0][1].name == "All stickers"
     pick(page.grid, "Moai")
     assert numbers(page) == [2, 1] and grid.bars[0][1].name == "Moai"  # the cheapest first
-    assert page.listings.hint == "" and page.listings.add.isVisible() and page.listings.kinds.names == ["Want to sell (2)", "Want to buy (2)"]
     page.listings.kinds.go(1)
     assert numbers(page) == [12, 11] and page.chosen.name == "Moai"  # and here the one who gives the most
     pick(page.grid, "Red X")
-    assert numbers(page) == [] and grid.words == "Nobody wants to buy Red X now." and page.listings.kinds.names == ["Want to sell", "Want to buy"]
+    assert numbers(page) == [] and grid.words == "Nobody wants to buy Red X now." and grid.bars[0][1].name == "Red X"
     pick(page.grid, "Red X")  # again, so then you see all of them
     assert numbers(page) == [11, 12] and page.chosen is None
     pick(page.grid, "Moai")
@@ -232,15 +257,16 @@ def test_search_in_it(cloudflare, turn_on):
         page.search.entry.setText(words)
         return numbers(page)
 
-    assert search("moai") == [1, 2] and [one.what.name for one in page.grid.items] == ["Moai"]
+    assert search("moai") == [1, 2] and list(map(name_of, page.grid.items)) == ["Moai"]
+    assert [group.name for _, group in page.grid.bars] == ["Cub Skins", "Hive Skins", "Vouchers", "Stickers"]  # those stay
     assert search("moai zoë") == [2] and search("KAZOO") == [3]  # who wants one for it
     assert search("offline star sign") == [4] and search("cub skin") == [3]
-    assert search("bob") == [1, 3, 4] and [one.what.name for one in page.grid.items] == ["Brown Cub Skin", "Offline Voucher", "Moai"]  # what he has
+    assert search("bob") == [1, 3, 4] and list(map(name_of, page.grid.items)) == ["Brown Cub Skin", "Offline Voucher", "Moai"]  # what he has
     assert search("nothing like this") == [] and page.listings.grid.words == page.grid.words == "Nothing found for \u201cnothing like this\u201d."
     page.listings.kinds.go(1)
     assert search("eve") == [11]
     page = show(window, 3, 1)
-    assert search("honey king melody") == [6] and search("rad") == [5] and "Warm Scarf" in [one.what.name for one in page.grid.items]
+    assert search("honey king melody") == [6] and search("rad") == [5] and "Warm Scarf" in map(name_of, page.grid.items)
 
 
 def test_what_a_listing_says(cloudflare, turn_on, monkeypatch):
@@ -250,11 +276,11 @@ def test_what_a_listing_says(cloudflare, turn_on, monkeypatch):
     page = show(window, 3)
     grid = rows(page)
     assert "Brown Cub Skin" in " ".join(written_in(grid, 3)) and "x3" in written_in(grid, 4)
-    assert {"2x Kazoo", "Red X", "Bob", "0 rep", "1 minute ago", "Buy"} <= set(written_in(grid, 3))
-    assert {"1 Star Sign", "Honey King", "27 rep", "@hk_2016  \u00b7  1 minute ago"} <= set(written_in(grid, 7))
+    assert {"2x Kazoo", "Red X", "Bob", "0", "1 minute ago", "Buy", "Make an offer"} <= set(written_in(grid, 3))
+    assert {"1 Star Sign", "Honey King", "27", "@hk_2016  \u00b7  1 minute ago"} <= set(written_in(grid, 7))
     assert [row.offer.online for row in grid.items] == [False, False, False, False, True]
     page.listings.kinds.go(1)
-    assert {"4 Star Signs", "Eve", "Sell yours", "x2"} <= set(written_in(grid, 11)) and "8 rep" in written_in(grid, 12)
+    assert {"4 Star Signs", "Eve", "Sell yours", "x2"} <= set(written_in(grid, 11)) and "8" in written_in(grid, 12)
     page = show(window, 3, 1)
     assert {"+29% Convert Amount (28+1)", "+26% Energy", "9 Star Signs", "Bob", "1"} <= set(written_in(rows(page), 5))
     page.listings.kinds.go(1)
@@ -272,7 +298,7 @@ def test_only_the_buttons_can_be_clicked(cloudflare, turn_on):
     box, heard = grid.places[0], []
     grid.pressed.connect(lambda row, part: heard.append(part))
     parts = dict(grid.cards.parts(grid.items[0], box.width(), box.height()))
-    assert set(parts) == {"buy", "profile"}
+    assert set(parts) == {"buy", "offer", "profile"}
     for where, cursor in ((box.topLeft() + parts["buy"].center(), Qt.CursorShape.PointingHandCursor), (box.topLeft() + QPointF(50, 50), Qt.CursorShape.ArrowCursor)):
         place = QMouseEvent(QEvent.Type.MouseMove, where, grid.viewport().mapToGlobal(where), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
         QApplication.sendEvent(grid.viewport(), place)  # and not QTest.mouseMove(), because then the real mouse can get in between
@@ -282,10 +308,12 @@ def test_only_the_buttons_can_be_clicked(cloudflare, turn_on):
 
 
 def test_every_price_and_size(cloudflare, turn_on):
-    wants = [("Kazoo", 99), ("Brown Cub Skin", 1), ("x2 Convert Speed Voucher", 99), ("Peppermint Antennas", 99)]
     everything = {"Potential": "5/5", "Modifiers": ["+9 Gather Amount", "+25 Convert Amount", "+37% Red Bomb Pollen", "+7% Mark Duration", "+Ability: Festive Mark"], "Waxes": 5, "WaxKinds": ["Hard Wax"] * 5}
-    cloudflare.offers = [offer(i, item, signs, wants[:many], name="A very long name that somebody has", amount=999, about=about, buying=buying) for i, (item, signs, many, about, buying) in enumerate((
+    much = {"Potential": "4/5", "Modifiers": [bonus.least for bonus in BEEQUIPS["Demon Talisman"].bonuses]}
+    wants = [("Demon Talisman", 1, much), ("Brown Cub Skin", 1), ("x2 Convert Speed Voucher", 99), ("Peppermint Antennas", 99)]
+    cloudflare.offers = [offer(i, item, signs, wants[:many], name="A very long name that somebody has", rep=99_999, amount=999, about=about, buying=buying) for i, (item, signs, many, about, buying) in enumerate((
         ("Moai", 9999, 4, None, False), ("x2 Convert Speed Voucher", 0, 1, None, False), ("Festive Wreath", 9999, 4, everything, False), ("Moai", 0, 4, None, True), ("Festive Wreath", 1, 0, None, True),
+        ("Demon Talisman", 1, 1, much, True),
     ))]  # fmt: skip
     window = turn_on()
     for wide, high in ((940, 600), (1360, 1040), (2400, 900)):
@@ -370,6 +398,104 @@ def test_it_looks_again(cloudflare, turn_on, monkeypatch):
     assert len(cloudflare.asked) == count  # nobody sees it
 
 
+# ---------------------------------------------------------- what it sold for
+
+
+def test_the_graph_of_an_item(cloudflare, turn_on):
+    """The completed trades, above the listings of what you clicked."""
+    day = 24 * 3600
+    cloudflare.offers = OFFERS
+    cloudflare.sold = {"Moai": [[5 * day, 1, 0, 4, 4, []], [2 * day, 3, 0, 4, 4, []], [600, 1, 0, 1, 1, []]], "Kazoo": [[40 * day, 1, 4, 12.4, 2, [["Moai", 2], ["Lei", 1]]]]}
+    window = turn_on()
+    page = show(window, 3)
+    graph, below = page.listings.graph, page.listings.grid
+    assert not graph.isVisible() and cloudflare.graphs == []
+    top = below.y()
+    pick(page.grid, "Moai")
+    settle()
+    assert graph.isVisible() and cloudflare.graphs == ["Moai"] and below.y() == graph.geometry().bottom() + 11 > top
+    assert [(round(one.price, 2), one.title) for one in graph.dots] == [(4, "4 Star Signs"), (1.33, "3 for 4 Star Signs"), (1, "1 Star Sign")]
+    assert graph.steps == [0, 1, 2, 3, 4, 5] and "Completed trades, in Star Signs" in words_of(graph.grab)
+    places = [graph.place(one) for one in graph.dots]
+    assert [spot.x() for spot in places] == sorted(spot.x() for spot in places) and places[0].y() < places[1].y() < places[2].y()
+    assert all(graph._plot().contains(spot) for spot in places)
+    mouse = QMouseEvent(QEvent.Type.MouseMove, places[1] + QPointF(6, -9), graph.mapToGlobal(places[1]), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(graph, mouse)
+    assert "3 for 4 Star Signs" in words_of(graph.grab)
+    graph.leaveEvent(None)
+    assert "3 for 4 Star Signs" not in words_of(graph.grab)
+    page.listings.kinds.go(1)
+    window.shop._renew()
+    settle()
+    assert cloudflare.graphs == ["Moai"] and graph.isVisible()  # it doesn't ask that all the time
+    pick(page.grid, "Red X")
+    settle()
+    assert graph.dots == [] and "No completed trades yet." in words_of(graph.grab)
+    cloudflare.unknown = ["Kazoo", "Lei"]  # somebody paid with those, and nobody ever sold them
+    window.shop._sold.clear()
+    window.shop._renew()
+    settle()
+    assert "Paid with Kazoo, Lei. What that is worth isn't known yet." in words_of(graph.grab)
+    pick(page.grid, "Red X")  # again, so then you see all of them
+    assert not graph.isVisible() and below.y() == top
+    page = show(window, 3, 1)
+    pick(page.grid, "Kazoo")
+    settle()
+    graph = page.listings.graph
+    assert graph.end - graph.start > 40 * day and [one.title for one in graph.dots] == ["About 12 Star Signs"]  # worked out from what those are worth
+    assert graph.dots[0].words.endswith(", 4 stars: 2 Star Signs, 2x Moai, Lei") and graph.dots[0].price == 12.4
+    window.grab()
+    cloudflare.sold["Kazoo"].append([1, 1, 5, 9, 9, []])
+    window.shop._sold.clear()  # as after a trade of your own
+    window.shop._renew()
+    settle()
+    assert len(graph.dots) == 2 and cloudflare.graphs == ["Moai", "Red X", "Red X", "Kazoo", "Kazoo"]
+
+
+def test_the_graph_can_not_be_reached(cloudflare, turn_on, monkeypatch):
+    cloudflare.sold = {"Moai": [[600, 1, 0, 4, 4, []]]}
+    window = turn_on()
+    page = show(window, 3)
+    graph = page.listings.graph
+    now = time.monotonic()
+    for odd in ((500, b""), (404, b'{"error": "there is nothing here"}'), (200, b"{}"), (200, b'{"sold": 5, "unknown": []}'), (200, b'{"sold": []}')):
+        cloudflare.odd = odd
+        pick(page.grid, "Moai")
+        settle()
+        assert graph.dots == [] and prices.CLOSED in words_of(graph.grab)
+        pick(page.grid, "Moai")
+        now += shop.Shop.AGAIN + 1
+        monkeypatch.setattr(shop.time, "monotonic", lambda now=now: now)
+    cloudflare.odd = 200, b'{"sold": [[600, 1, 0, 4, 4, []], [5], "x", null, [1, 1, 0, 1, 1, 5], [500, 0, 0, 6, 6, []]], "unknown": []}'
+    pick(page.grid, "Moai")
+    settle()
+    assert [one.title for one in graph.dots] == ["4 Star Signs", "6 Star Signs"]
+    cloudflare.odd = 500, b""
+    now += shop.Shop.PRICES + 1
+    window.shop._renew()
+    settle()
+    assert len(graph.dots) == 2  # what was there stays
+
+
+def test_a_graph_of_many_trades():
+    now = time.time()
+    sold = [prices.Sold(now - 1000 * (400 - i), 1, 0, 10 + i % 3, 10 + i % 3) for i in range(400)]
+    dots = prices.dots_of(sold, 40)
+    assert len(dots) == 40 and all(10 < one.price < 12 for one in dots) and dots[5].title == "About 11 Star Signs" and dots[5].words.endswith(", 10 trades")
+    assert [one.at for one in dots] == sorted(one.at for one in dots) and sold[0].at <= dots[0].at and dots[-1].at <= sold[-1].at
+    assert len(prices.dots_of(sold[:40], 40)) == 40 and prices.dots_of([], 40) == []
+    same = [prices.Sold(now, 1, 0, 1, 1)] * 50  # all at the same moment
+    assert [one.title for one in prices.dots_of(same, 40)] == ["About 1 Star Sign"]
+    for one, title in (
+        (prices.Sold(now, 1, 0, 1, 1), "1 Star Sign"), (prices.Sold(now, 1, 0, 1234, 1234), "1,234 Star Signs"), (prices.Sold(now, 3, 0, 4, 4), "3 for 4 Star Signs"),
+        (prices.Sold(now, 1, 0, 2.52, 1, (Part("Moai"),)), "About 2.5 Star Signs"), (prices.Sold(now, 1, 0, 0.98, 0, (Part("Moai"),)), "About 1 Star Sign"),
+        (prices.Sold(now, 2, 0, 25.4, 1, (Part("Moai"),)), "2 for about 25 Star Signs"),
+    ):  # fmt: skip
+        assert one.dot.title == title
+    for high, steps in ((1, [0, 1, 2]), (0.3, [0, 1]), (4, [0, 1, 2, 3, 4, 5]), (5, [0, 2, 4, 6]), (19, [0, 5, 10, 15, 20]), (20, [0, 5, 10, 15, 20, 25]), (120, [0, 50, 100, 150]), (9999, [0, 5000, 10000, 15000])):
+        assert prices.steps_to(high) == steps, high
+
+
 # ---------------------------------------------------------- what you put there yourself
 
 
@@ -381,30 +507,31 @@ def test_selling_a_sticker(cloudflare, turn_on):
     pick(page.grid, "Moai")
     assert page.card.values["Sell"] == "Sell" and page.card.values["Yours"] == ("In Book: 3",)
     click(page.card, "sell")
-    selling = window.shop._selling[page]
-    assert selling.isVisible() and not page.grid.isVisible() and not page.card.isVisible()
-    assert selling.sale.most == 3 and "sell" not in [name for name, _ in selling.card._spots]  # there is no price yet
-    click(selling.card, "+amount")
-    click(selling.card, "+signs")
-    click(selling.card, "type:signs")
-    selling.card._entry.setText("12")
-    QTest.keyClick(selling.card._entry, Qt.Key.Key_Return)
-    for name in ("Kazoo", "Red X", "Kazoo"):
-        pick(selling.grid, name)
+    form = window.shop._selling[page]
+    assert form.isVisible() and not page.grid.isVisible() and not page.card.isVisible() and page.search.entry.placeholderText() == "Search an item"
+    assert form.sale.most == 3 and "sell" not in [name for name, _ in form.card._spots] and form.heading == "Click what you want for it"
+    click(form.card, "+amount")
+    click(form.card, "+signs")
+    click(form.card, "type:signs")
+    form.card._entry.setText("12")
+    QTest.keyClick(form.card._entry, Qt.Key.Key_Return)
+    for name in ("Saturn", "Red X", "Saturn"):  # you can want everything, also what you don't have
+        pick(form.grid, name)
     page.search.entry.setText("offline")
-    assert [one.name for one in selling.grid.items] == ["Offline Voucher"]
-    pick(selling.grid, "Offline Voucher")
-    click(selling.card, "less:1")
-    assert (selling.sale.amount, selling.sale.signs, selling.sale.wants) == (2, 12, (("Kazoo", 2), ("Offline Voucher", 1)))
+    assert [one.name for one in form.grid.items] == ["Offline Voucher"] and len(form.grid.bars) == 5
+    pick(form.grid, "Offline Voucher")
+    click(form.card, "less:1")
+    click(form.card, "less:0")
+    assert (form.sale.amount, form.sale.signs, form.sale.wants) == (2, 12, (Part("Saturn"), Part("Offline Voucher")))
     window.grab()
-    click(selling.card, "sell")
-    assert cloudflare.letters == [{"item": "Moai", "bee": None, "amount": 2, "signs": 12, "wants": [["Kazoo", 2], ["Offline Voucher", 1]], "instead": None}]
-    assert not selling.isVisible() and page.grid.isVisible() and page.card.isVisible() and page.search.entry.text() == ""
+    click(form.card, "sell")
+    assert cloudflare.letters == [{"item": "Moai", "bee": None, "amount": 2, "signs": 12, "wants": [["Saturn", 1], ["Offline Voucher", 1]], "instead": None}]
+    assert not form.isVisible() and page.grid.isVisible() and page.card.isVisible() and page.search.entry.text() == ""
     assert said(window) == ("Moai is in the Market",) and page.to_sell(page.grid.chosen) == 1
     click(page.card, "sell")
-    assert selling.sale.most == 1  # the other two are for sale
-    click(selling.card, "+signs")
-    click(selling.card, "sell")
+    assert form.sale.most == 1 and "The only one that you" in written_on(form.card)  # the other two are for sale
+    click(form.card, "+signs")
+    click(form.card, "sell")
     assert page.card.values["Sell"] == "In the Market"
     click(page.card, "sell")
     page = window.shop.pages[2]
@@ -418,14 +545,82 @@ def test_selling_a_beequip(cloudflare, turn_on):
     page = show(window, 4, 0)
     pick(page.grid, "Warm Scarf")
     click(page.card, "sell")
-    selling = window.shop._selling[page]
-    pick(selling.grid, "Kazoo")
+    form = window.shop._selling[page]
+    assert "2 bonuses, 1 wax used" in written_on(form.card)
+    pick(form.grid, "Kazoo")
+    click(form.wish, "done")
     window.grab()
-    click(selling.card, "sell")
+    click(form.card, "sell")
     assert cloudflare.letters == [{"item": "Warm Scarf", "bee": [4, 7], "amount": 1, "signs": 0, "wants": [["Kazoo", 1]], "instead": None}]
     assert page.card.values["Sell"] == "In the Market"
     page = show(window, 3, 1)
     assert names(page) == ["Warm Scarf"] and dict(rows(page).items[0].offer.about) == {**ON_SCARF, "Modifiers": tuple(SCARF["Modifiers"]), "WaxKinds": ("Soft Wax",)}
+
+
+def test_what_a_beequip_needs_to_have(cloudflare, turn_on):
+    """How many stars, which bonuses and how high. For one that you want for what you sell, and also later on."""
+    window = turn_on()
+    log_in(window)
+    collect(window, SPICY, MANY)
+    page = show(window, 4, 1)
+    pick(page.grid, "Moai")
+    click(page.card, "sell")
+    form = window.shop._selling[page]
+    pick(form.grid, "Kazoo")
+    assert form.wish.isVisible() and not form.grid.isVisible() and form.heading == "What does it need at least?"
+    assert {"Kazoo", "Any one is fine", "Click a bonus to add it:"} < set(written_on(form.wish))
+    parts = lambda: {name for name, _ in form.wish._spots}
+    known = {bonus.what: i for i, bonus in enumerate(BEEQUIPS["Kazoo"].bonuses)}
+    for part, words in (("stars:4", "4 stars or more"), ("stars:5", "Only with 5 stars"), ("stars:5", "Any one is fine"), ("stars:1", "1 star or more"), ("stars:3", "3 stars or more")):
+        click(form.wish, part)
+        assert words in written_on(form.wish)
+    for name in ("Ability: Melody", "Convert Amount"):
+        click(form.wish, f"add:{known[name]}")
+        assert f"add:{known[name]}" not in parts()
+    assert form.wish.values["Modifiers"] == ("+20% Convert Amount", "+Ability: Melody")  # in the order of the list, and with the least that it can be
+    form.wish.grab()
+    assert {"+bonus:0", "drop:0", "type:bonus:0", "drop:1"} <= parts() and not {"-bonus:0", "+bonus:1"} & parts()
+    click(form.wish, "+bonus:0")
+    click(form.wish, "+bonus:0")
+    click(form.wish, "-bonus:0")
+    assert form.wish.values["Modifiers"][0] == "+21% Convert Amount"
+    click(form.wish, "type:bonus:0")
+    form.wish._entry.setText("+27")
+    window.grab()
+    click(form.wish, "done")  # and that also takes what you were typing
+    assert form.grid.isVisible() and not form.wish.isVisible()
+    assert form.sale.wants == (Part("Kazoo", 1, (("Potential", "3/5"), ("Modifiers", ("+27% Convert Amount", "+Ability: Melody")))),)
+    assert "Kazoo: 3 stars or more, +27% Convert Amount," in written_on(form.card)
+    pick(form.grid, "Kazoo")  # another one, because those can be different
+    click(form.wish, "done")
+    pick(form.grid, "Lei")
+    click(form.card, "less:2")  # that one is still open at the left
+    assert form.grid.isVisible() and [part.name for part in form.sale.wants] == ["Kazoo", "Kazoo"]
+    pick(form.grid, "Red X")
+    click(form.card, "wish:1")
+    click(form.wish, "stars:5")
+    QTest.keyClick(window, Qt.Key.Key_Escape)  # one step back
+    assert form.isVisible() and form.grid.isVisible()
+    pick(form.grid, "Saturn")
+    pick(form.grid, "Beret")
+    assert len(form.sale.wants) == 4 and form.grid.isVisible()  # there is no room for more
+    click(form.card, "less:3")
+    click(form.card, "sell")
+    needs = {"Potential": "3/5", "Modifiers": ["+27% Convert Amount", "+Ability: Melody"]}
+    assert cloudflare.letters[-1]["wants"] == [["Kazoo", 1, needs], ["Kazoo", 1, {"Potential": "5/5"}], ["Red X", 1]]
+
+    page = show(window, 3, 2)
+    assert [text for text in written_in(page.grid) if text in ("Kazoo", "3", "5", "+", "+27% Convert Amount", "+Ability: Melody", "Red X")] == ["Kazoo", "3", "+", "+27% Convert Amount", "+Ability: Melody", "Kazoo", "5", "Red X"]
+    press(page.grid, 101, "change")
+    form = window.shop._selling[page]
+    click(form.card, "wish:0")
+    click(form.wish, "drop:1")
+    click(form.wish, "stars:3")
+    click(form.wish, "drop:0")
+    click(form.wish, "done")
+    click(form.card, "sell")
+    assert cloudflare.letters[-1]["wants"] == [["Kazoo", 1], ["Kazoo", 1, {"Potential": "5/5"}], ["Red X", 1]] and cloudflare.letters[-1]["instead"] == 101
+    assert said(window) == ("Your offer is changed",)
 
 
 def test_a_letter_that_was_misread(cloudflare, turn_on):
@@ -449,23 +644,64 @@ def test_a_letter_that_was_misread(cloudflare, turn_on):
 
 
 def test_another_price_and_out_again(cloudflare, turn_on):
-    cloudflare.offers = [offer(7, "Moai", 4, [("Kazoo", 1)], seller="4815", name="Zoë", amount=2), offer(8, "Moai", 1)]
+    cloudflare.offers = [offer(7, "Moai", 4, [("Saturn", 1)], seller="4815", name="Zoë", amount=2), offer(8, "Moai", 1)]
     window = turn_on()
     log_in(window)
     collect(window, SPICY, MANY)
     page = show(window, 3, 2)
-    assert names(page) == ["Moai"] and {"You", "Change price", "Take it out", "x2"} < set(written_in(page.grid)) and "Buy" not in written_in(page.grid)
+    assert names(page) == ["Moai"] and {"You", "Change", "Take it out", "x2"} < set(written_in(page.grid)) and "Buy" not in written_in(page.grid)
     press(page.grid, 7, "change")
-    selling = window.shop._selling[page]
-    assert (selling.sale.most, selling.sale.amount, selling.sale.signs, selling.sale.wants) == (3, 2, 4, (("Kazoo", 1),))
-    click(selling.card, "-signs")
-    click(selling.card, "sell")
-    assert cloudflare.letters[-1] == {"item": "Moai", "bee": None, "amount": 2, "signs": 3, "wants": [["Kazoo", 1]], "instead": 7}
-    assert said(window) == ("The price of Moai is changed",) and [row.offer.signs for row in page.grid.items] == [3]
+    form = window.shop._selling[page]
+    assert (form.sale.most, form.sale.amount, form.sale.signs, form.sale.wants) == (3, 2, 4, (Part("Saturn"),))
+    assert {"Change your offer", "Save it"} < set(written_on(form.card)) and not {"kind:0", "other"} & {name for name, _ in form.card._spots}
+    click(form.card, "-signs")
+    click(form.card, "sell")
+    assert cloudflare.letters[-1] == {"item": "Moai", "bee": None, "amount": 2, "signs": 3, "wants": [["Saturn", 1]], "instead": 7}
+    assert said(window) == ("Your offer is changed",) and [row.offer.signs for row in page.grid.items] == [3]
+
+
+def test_taking_it_out(cloudflare, turn_on, monkeypatch):
+    """The button goes down like every other one, and a moment later it's gone. It doesn't wait for Cloudflare."""
+    cloudflare.offers = [offer(7, "Moai", 4, seller="4815", name="Zoë"), offer(9, "Saturn", 1, seller="4815", name="Zoë"), offer(8, "Moai", 1)]
+    window = turn_on()
+    log_in(window)
+    collect(window, SPICY, MANY)
+    page = show(window, 3, 2)
+    grid, over, asked = page.grid, [], len(cloudflare.asked)
+    look = grid.cards.draw
+    monkeypatch.setattr(grid.cards, "draw", lambda p, row, wide, high, how: (over.append((row.offer.number, how)), look(p, row, wide, high, how)))
+    box = grid.places[0]
+    where = (dict(grid.cards.parts(grid.items[0], box.width(), box.height()))["out"].center() + box.topLeft()).toPoint()
+    away = (dict(grid.cards.parts(grid.items[0], box.width(), box.height()))["change"].center() + box.topLeft()).toPoint()
+    cloudflare.wait.clear()
+    grid._mouse = QPointF(where)
+    grid._look_below_mouse()
+    QTest.mousePress(grid.viewport(), Qt.MouseButton.LeftButton, pos=where)
+    grid.grab()
+    assert over[-1] == (7, "out!") and len(cloudflare.asked) == asked
+    grid._mouse = QPointF(away)
+    grid._look_below_mouse()
+    QTest.mouseRelease(grid.viewport(), Qt.MouseButton.LeftButton, pos=away)  # you changed your mind
+    QApplication.processEvents()
+    assert len(cloudflare.asked) == asked and names(page) == ["Moai", "Saturn"]
     window.notice.lines = ()
-    press(page.grid, 7, "out")
-    assert names(page) == [] and page.grid.words == "You have nothing in the Market."
-    assert [one["id"] for one in cloudflare.offers] == [8] and said(window) == ()  # you know that you did that
+    QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=where)
+    assert names(page) == ["Moai", "Saturn"]
+    until(lambda: names(page) == ["Saturn"])
+    assert window.shop.stall.for_sale("Moai") == 0 and len(cloudflare.offers) == 3  # it didn't answer yet
+    cloudflare.wait.set()
+    settle()
+    assert [one["id"] for one in cloudflare.offers] == [9, 8] and said(window) == ()  # you know that you did that
+    cloudflare.no = 429, "too often"
+    press(grid, 9, "out")
+    assert said(window)[0] == "That goes too fast"
+    until(lambda: names(page) == ["Saturn"])  # it's there again
+    QTest.qWait(shop.Shop.GOES + 100)
+    assert names(page) == ["Saturn"]
+    cloudflare.no = None
+    press(grid, 9, "out")
+    until(lambda: names(page) == [])
+    assert grid.words == "You have nothing in the Market." and [one["id"] for one in cloudflare.offers] == [8]
 
 
 def test_who_is_not_logged_in(cloudflare, turn_on):
@@ -612,89 +848,132 @@ def test_the_space_bar_never_starts_collect_data(cloudflare, turn_on):
     assert window.focusWidget() is page.inside
 
 
-def test_adding_your_own(cloudflare, turn_on):
-    """In the Market itself, for what you clicked there."""
+def test_a_new_offer(cloudflare, turn_on):
+    """With one button, that is always there. First you choose what it's about."""
     window = turn_on()
     page = show(window, 3)
-    pick(page.grid, "Moai")
     page.listings.add.click()
     assert said(window)[0] == "Log in first"
     log_in(window)
-    collect(window, SPICY, SCARF, RAGE | {"Beequip": "Kazoo", "Potential": "3/5", "Modifiers": ["+Ability: Melody"]}, MANY)
-    page = show(window, 3)
     page.listings.add.click()
-    selling = window.shop._selling[page]
-    assert selling.isVisible() and (selling.sale.item, selling.sale.most, selling.sale.buying) == ("Moai", 3, False)
-    assert page.search.entry.placeholderText() == "Search what you want for it"
-    for part in ("+amount", "+amount", "+signs", "sell"):
-        click(selling.card, part)
-    assert names(page) == ["Moai"] and page.chosen.name == "Moai" and page.listings.isVisible() and page.listings.kinds.names[0] == "Want to sell (1)"
+    assert said(window) == ("Press Collect data first", "Then HiveHub knows what you have.") and not window.shop._selling
+    collect(window, SPICY, SCARF, kazoo(3, 3, "+Ability: Melody"), SIGNS)
+    show(window, 3)
     page.listings.add.click()
-    assert said(window)[0] == "It's in the Market already" and not selling.isVisible()
-    pick(page.grid, "Baby Bee Sticker" if any(name_of(one) == "Baby Bee Sticker" for one in page.grid.items) else "Leo Star Sign")
+    form = window.shop._selling[page]
+    assert form.isVisible() and form.heading == "Click what you want to sell" and form.sale == selling.Sale()
+    assert "Put it in the Market" not in written_on(form.card) and {"New offer", "Click at the left", "what you want to sell"} < set(written_on(form.card))
+    have = ["Beret", "Kazoo", "Warm Scarf", "Leo Star Sign", "Libra Star Sign", "Moai", "Red X", "Saturn"]
+    assert sorted(one.name for one in form.grid.items) == sorted(have)  # and nothing else
+    assert [group.name for _, group in form.grid.bars] == ["Beequips", "Cub Skins", "Hive Skins", "Vouchers", "Stickers"]
+    assert {one.name: one.have for one in form.grid.items}["Moai"] == 3
+    pick(form.grid, "Moai")
+    assert form.heading == "Click what you want for it" and len(form.grid.items) > 100
+    click(form.card, "other")  # something else
+    assert form.sale.item == "" and len(form.grid.items) == len(have)
+    pick(form.grid, "Warm Scarf")
+    assert (form.sale.bee, form.sale.about) == ((4, 7), worn({(3, 6): SCARF})[0].sold)
+    click(form.card, "+signs")
+    click(form.card, "sell")
+    assert cloudflare.letters == [{"item": "Warm Scarf", "bee": [4, 7], "amount": 1, "signs": 1, "wants": [], "instead": None}] and not form.isVisible()
     page.listings.add.click()
-    assert said(window) == ("You don't have that", shop.COLLECT)
-    page = show(window, 3, 1)
-    pick(page.grid, "Warm Scarf")
+    assert "Warm Scarf" not in [one.name for one in form.grid.items]  # that is for sale already
+    page.close_one()
+
+    pick(page.grid, "Moai")  # with something open at the left it's about that
     page.listings.add.click()
-    selling = window.shop._selling[page]
-    click(selling.card, "+signs")
-    click(selling.card, "sell")
-    assert cloudflare.letters[-1] == {"item": "Warm Scarf", "bee": [4, 7], "amount": 1, "signs": 1, "wants": [], "instead": None}
+    assert (form.sale.item, form.sale.most, form.sale.buying) == ("Moai", 3, False)
+    page.close_one()
+    pick(page.grid, "Baby Bee Sticker" if any(name_of(one) == "Baby Bee Sticker" for one in page.grid.items) else "Cub Buddy Voucher")
+    page.listings.add.click()  # you don't have it, so you can only buy that
+    assert form.sale.buying and form.sale.item == name_of(page.grid.chosen)
+    click(form.card, "kind:0")
+    assert not form.sale.buying and form.sale.item == ""
+    page.close_one()
+    page = show(window, 3, 2)
     page.listings.add.click()
-    assert said(window)[0] == "It's in the Market already"
-    pick(page.grid, "Lei")
-    page.listings.add.click()
-    assert said(window)[0] == "You don't have that"
+    assert window.shop._selling[page].heading == "Click what you want to sell"
 
 
 def test_what_you_want_to_buy(cloudflare, turn_on):
     window = turn_on()
-    log_in(window)  # nothing is collected, and that isn't needed for this
+    log_in(window)
+    collect(window, SPICY, SCARF, kazoo(3, 3, "+Ability: Melody"), kazoo(4, 5, "+Ability: Melody", "+22% Convert Amount", bee="Shy"), SIGNS)
     page = show(window, 3)
     page.listings.kinds.go(1)
-    pick(page.grid, "Moai")
     page.listings.add.click()
-    selling = window.shop._selling[page]
-    assert {"How many?", "What do you give for it?"} < set(words_of_form(selling)) and page.search.entry.placeholderText() == "Search what you give for it"
-    for part in ("+amount", "+signs", "+signs"):
-        click(selling.card, part)
-    assert "What do you give for these 2?" in words_of_form(selling)
-    pick(selling.grid, "Red X")
-    click(selling.card, "sell")
-    assert cloudflare.letters == [{"item": "Moai", "buying": True, "stars": 0, "amount": 2, "signs": 2, "wants": [["Red X", 1]], "instead": None}]
+    form = window.shop._selling[page]
+    assert form.sale.buying and form.heading == "Click what you want to buy" and len(form.grid.items) > 100
+    pick(form.grid, "Moai")
+    assert form.heading == "Click what you give for it" and {"How many?", "What do you give for it?", "You have 4"} < set(written_on(form.card))
+    have = ["Beret", "Kazoo", "Leo Star Sign", "Libra Star Sign", "Moai", "Red X", "Saturn", "Warm Scarf"]
+    assert sorted(one.name for one in form.grid.items) == have and {one.name: one.have for one in form.grid.items}["Kazoo"] == 2
+    for part in ("+amount", *["+signs"] * 6):
+        click(form.card, part)
+    assert form.sale.signs == 4 and "What do you give for these 2?" in written_on(form.card)  # that is all of them
+    for _ in range(4):
+        pick(form.grid, "Leo Star Sign")
+    assert form.sale.wants == (Part("Leo Star Sign", 3),) and form.sale.signs == 1
+    click(form.card, "less:0")
+    click(form.card, "+signs")
+    pick(form.grid, "Kazoo")
+    assert form.owns.isVisible() and form.heading == "Which one do you give?" and [own.one.bee for own in form.owns.items] == ["Rage", "Shy"]
+    window.grab()
+    page.search.entry.setText("shy")
+    assert [own.one.bee for own in form.owns.items] == ["Shy"]
+    page.search.entry.clear()
+    form.back.click()
+    assert form.grid.isVisible() and len(form.sale.wants) == 1
+    pick(form.grid, "Kazoo")
+    press_own(form.owns, "Shy")
+    assert form.grid.isVisible() and form.sale.wants[1] == Part("Kazoo", 1, tuple({**on(kazoo(4, 5)), "Modifiers": ("+Ability: Melody", "+22% Convert Amount"), "WaxKinds": ()}.items()), (4, 1))
+    pick(form.grid, "Kazoo")  # there is only one left now
+    pick(form.grid, "Kazoo")
+    assert [part.bee for part in form.sale.wants] == [None, (4, 1), (3, 1)] and "Kazoo: 3 stars, +Ability: Melody" in written_on(form.card)
+    click(form.card, "less:2")
+    click(form.card, "sell")
+    assert cloudflare.letters == [{"item": "Moai", "buying": True, "about": None, "amount": 2, "signs": 2, "wants": [["Leo Star Sign", 2], ["Kazoo", 1, [4, 1]]], "instead": None}]
     assert said(window) == ("Moai is in the Market",) and numbers(page) == [101] and page.listings.buying
+    assert {"2 Star Signs", "2x Leo Star Sign", "Kazoo", "5", "+22% Convert Amount"} < set(written_in(rows(page)))
+    pick(page.grid, "Moai")
     page.listings.add.click()  # you want it only once, so this is to change that
-    assert (selling.sale.number, selling.sale.amount, selling.sale.signs, selling.sale.wants) == (101, 2, 2, (("Red X", 1),))
+    assert (form.sale.number, form.sale.amount, form.sale.signs, [part.bee for part in form.sale.wants]) == (101, 2, 2, [None, (4, 1)])
     page.close_one()
 
     page = show(window, 3, 1)
     page.listings.kinds.go(1)
     pick(page.grid, "Snowglobe")
     page.listings.add.click()
-    selling = window.shop._selling[page]
-    for part, words in (("stars:4", "4 stars or more"), ("stars:5", "Only with 5 stars"), ("stars:5", "Any one is fine"), ("stars:1", "1 star or more"), ("stars:3", "3 stars or more")):
-        click(selling.card, part)
-        assert words in words_of_form(selling)
-    window.grab()
-    click(selling.card, "+signs")
-    click(selling.card, "sell")
-    assert cloudflare.letters[-1] == {"item": "Snowglobe", "buying": True, "stars": 3, "amount": 1, "signs": 1, "wants": [], "instead": None}
+    form = window.shop._selling[page]
+    assert form.wish.isVisible()  # first what it needs
+    click(form.wish, "stars:4")
+    click(form.wish, "add:0")
+    least = BEEQUIPS["Snowglobe"].bonuses[0].least
+    assert "or more" in written_on(form.card) and least in written_on(form.card)
+    click(form.wish, "done")
+    click(form.card, "+signs")
+    click(form.card, "sell")
+    needs = {"Potential": "4/5", "Modifiers": [least]}
+    assert cloudflare.letters[-1] == {"item": "Snowglobe", "buying": True, "about": needs, "amount": 1, "signs": 1, "wants": [], "instead": None}
+    assert {"It needs at least:", least, "4", "+"} < set(written_in(rows(page)))
     press(rows(page), 102, "change")
-    assert (selling.sale.stars, selling.sale.number) == (3, 102)
-    page.close_one()
+    click(form.card, "wish")
+    click(form.wish, "stars:4")
+    click(form.wish, "drop:0")
+    click(form.wish, "done")
+    click(form.card, "sell")
+    assert cloudflare.letters[-1]["about"] is None and "Any one is fine" in written_in(rows(page))
     page = show(window, 3, 2)
-    assert [group.name for _, group in page.grid.bars] == ["Want to buy"] and names(page) == ["Snowglobe", "Moai"]
-    press(page.grid, 101, "out")
-    assert names(page) == ["Snowglobe"]
+    assert [group.name for _, group in page.grid.bars] == ["Want to sell", "Want to buy"] and names(page) == ["Snowglobe", "Moai"]
 
 
-def words_of_form(selling):
-    words = []
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("hivehub.selling.write", lambda p, text, *_, **__: words.append(text))
-        selling.card.grab()
-    return words
+def press_own(grid, bee):
+    """This one, of the beequips that you can choose from."""
+    at = next(i for i, own in enumerate(grid.items) if own.one.bee == bee)
+    box = grid.places[at]
+    where = dict(grid.cards.parts(grid.items[at], box.width(), box.height()))["this"].center() + box.topLeft()
+    QTest.mouseClick(grid.viewport(), Qt.MouseButton.LeftButton, pos=(where - QPointF(0, grid.verticalScrollBar().value())).toPoint())
+    settle()
 
 
 def test_which_one_you_sell(cloudflare, turn_on):
@@ -705,33 +984,68 @@ def test_which_one_you_sell(cloudflare, turn_on):
     page = show(window, 3, 1)
     pick(page.grid, "Warm Scarf")
     page.listings.add.click()
-    choosing = window.shop._choosing[page]
-    assert choosing.isVisible() and not page.listings.isVisible() and sorted(one.bee for one in choosing.grid.items) == ["Rad", "Rage"]
-    assert {"Rad Bee", "This one", "+26% Energy"} < set(written_in(choosing.grid)) | set(written_in_row(choosing.grid, 1))
+    form = window.shop._selling[page]
+    assert form.owns.isVisible() and form.heading == "Which one do you want to sell?" and sorted(own.one.bee for own in form.owns.items) == ["Rad", "Rage"]
+    assert {"Rad Bee", "Rage Bee", "This one", "+26% Energy"} < {text for at in (0, 1) for text in written_at(form.owns, at)}
     window.grab()
-    page.search.entry.setText("rage")
-    assert [one.bee for one in choosing.grid.items] == ["Rage"]
     QTest.keyClick(window, Qt.Key.Key_Escape)
-    assert not choosing.isVisible() and page.listings.isVisible() and page.chosen.name == "Warm Scarf"
-    page.listings.add.click()
-    choosing.back.click()
-    assert not choosing.isVisible()
-    page.listings.add.click()
-    choosing.chosen.emit(next(one for one in choosing.grid.items if one.bee == "Rad"))
-    selling = window.shop._selling[page]
-    assert selling.isVisible() and selling.sale.bee == (4, 7) and selling.sale.about["Potential"] == "1/5"
+    assert form.isVisible() and form.heading == "Click what you want to sell"
+    pick(form.grid, "Warm Scarf")
+    press_own(form.owns, "Rad")
+    assert form.grid.isVisible() and form.sale.bee == (4, 7) and dict(form.sale.about)["Potential"] == "1/5"
     window._on_left(window.account.person)
     window.account.put(None)
     window._save_account()
-    assert not selling.isVisible() and page.listings.isVisible()
+    assert not form.isVisible() and page.listings.isVisible()
 
 
-def written_in_row(grid, at):
-    box = grid.places[at]
-    _, p = draw.paper(box.width(), box.height(), 1)
-    words = words_of(lambda: grid.cards.draw(p, grid.items[at], box.width(), box.height(), ""))
-    p.end()
-    return words
+def test_what_you_gave_away(cloudflare, turn_on):
+    """What you give for something has to be yours too. Cloudflare takes it out when you collect your data again."""
+    cloudflare.offers = [offer(7, "Red X", 0, [("Kazoo", 1, on(kazoo(3, 3))), ("Moai", 1)], seller="4815", name="Zoë", buying=True)]
+    window = turn_on()
+    log_in(window)
+    collect(window, SPICY, kazoo(3, 5), SIGNS)
+    page = show(window, 3, 2)
+    press(page.grid, 7, "change")
+    assert window.shop._selling[page].sale.wants == (Part("Moai"),)  # that Kazoo isn't yours anymore
+    page.close_one()
+    cloudflare.offers, cloudflare.version = [], 2
+    collect(window, SPICY, SIGNS)
+    settle()
+    assert said(window) == ("Out of the Market: Red X", "You don't have what you give for that anymore.")
+
+
+def test_what_you_have():
+    """Which of these prices can you pay?"""
+    hive = {(i, 0): bee for i, bee in enumerate((kazoo(1, 1), kazoo(2, 4, "+Ability: Melody"), kazoo(3, 5), SCARF))}
+    have = Having({"Moai": 3, "Leo Star Sign": 2, "Aries Star Sign": 3}, worn(hive))
+    good, melody = (("Potential", "4/5"),), (("Modifiers", ("+Ability: Melody",)),)
+    for price, lacks in (
+        ([Part("", 5)], ()), ([Part("", 6)], (0,)), ([Part("", 4), Part("Leo Star Sign", 1)], ()), ([Part("", 5), Part("Leo Star Sign", 1)], (0,)),
+        ([Part("Moai", 3), Part("Leo Star Sign", 3), Part("Saturn")], (1, 2)), ([Part("Kazoo", 3)], ()), ([Part("Moai"), Part("Kazoo", 4)], (1,)), ([Part("Lei")], (0,)),
+        ([Part("Kazoo", 1, good)] * 2, ()), ([Part("Kazoo", 1, good)] * 3, (2,)), ([Part("Kazoo"), Part("Kazoo", 1, good), Part("Kazoo", 1, melody)], ()),
+        ([Part("Kazoo", 1, melody), Part("Kazoo", 1, melody)], (1,)), ([Part("Kazoo", 99)], (0,)),
+    ):  # fmt: skip
+        assert have.lacks(price) == lacks, price
+    stars = lambda needs, *chosen: [one.stars for one in have.choices(needs, chosen)]
+    needs = [Part("Kazoo"), Part("Kazoo", 1, good), Part("Kazoo", 1, melody)]
+    assert stars(needs) == [1] and stars(needs[:2]) == [1, 4, 5]  # the others have to be left
+    assert stars(needs[1:]) == [5] and stars([needs[1], needs[0]], have.beequips[2]) == [1, 4]
+    unknown = Having(None, worn(hive))
+    assert unknown.lacks([Part("", 5), Part("Moai", 9), Part("Lei")]) == (2,)  # it never looked in the Sticker Book
+    stall = market.Stall()
+    stall.me = "4815"
+    stall.put(1, [offer(1, "Moai", 1, amount=2, seller="4815"), offer(2, "Kazoo", 1, about=on(hive[2, 0]), seller="4815"), offer(3, "Kazoo", 1, about=on(hive[0, 0]))])
+    left = stall.unsold(have)
+    assert left.book == {"Moai": 1, "Leo Star Sign": 2, "Aries Star Sign": 3} and [one.stars for one in left.beequips] == [1, 4, 1]
+
+
+def test_the_letters_about_a_price(cloudflare, turn_on):
+    """Cloudflare looks whether the price that you saw is still the same, so what goes back has to be exactly that."""
+    wants = [["Kazoo", 1, {"Potential": "4/5", "Modifiers": ["+20% Convert Amount"]}], ["Moai", 2], ["Lei", 3], ["Kazoo", 1, on(SCARF)]]
+    one: Offer = market.read_offer(offer(1, "Moai", 1, wants))
+    assert json.dumps([part.letter() for part in one.wants]) == json.dumps(wants)
+    assert [part.words for part in one.price] == ["1 Star Sign", "Kazoo", "2x Moai", "3x Lei", "Kazoo"]
 
 
 def test_escape(cloudflare, turn_on):

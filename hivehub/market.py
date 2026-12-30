@@ -6,18 +6,21 @@ A price is a number of Star Signs and a few items. How the Market looks is in li
 from __future__ import annotations
 
 import logging
-import math
 import re
 import time
-from typing import Callable, NamedTuple
+from typing import TYPE_CHECKING, Callable, Iterable, NamedTuple
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QColor, QPainter, QPen
 
 from . import theme
-from .cards import INK
-from .draw import picture, put_picture
+from .cards import INK, LIGHT, fill_box
+from .draw import draw_star, picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers_by_name
+from .widgets import wide_of
+
+if TYPE_CHECKING:
+    from .mine import Having, Worn
 
 log = logging.getLogger(__name__)
 LOOKING = "Looking what is in the Market\u2026"
@@ -26,15 +29,63 @@ TESTING = True  # you can trade with yourself, to try how that works. TESTING in
 THERE, AWAY = "#3FA0FF", "#A9B4BB"  # the dot of somebody who has HiveHub open, and of who hasn't
 
 
+About = tuple[tuple[str, object], ...]  # what is on a beequip, or what it needs to have when it's one that somebody wants
+
+
+def wish(stars: int, bonuses: Iterable[str]) -> About:
+    """What a beequip needs to have. Nothing when any one is fine."""
+    return (("Potential", f"{stars}/5"),) * (stars > 0) + (("Modifiers", tuple(bonuses)),) * bool(bonuses)
+
+
+def _potential(one: Part | Offer) -> str:
+    """How many stars it has, or needs to have. Nothing when nobody said that."""
+    return str(dict(one.about).get("Potential") or "")[:1]
+
+
+def _bonuses(one: Part | Offer) -> tuple[str, ...]:
+    return dict(one.about).get("Modifiers", ())
+
+
+class Part(NamedTuple):
+    """One of the things in a price. Without a name it's any Star Sign."""
+
+    name: str
+    amount: int = 1
+    about: About = ()
+    bee: tuple[int, int] | None = None  # who wears it, as the column and row of the macro. Only for a beequip that you give yourself
+
+    potential, bonuses = property(_potential), property(_bonuses)
+
+    @property
+    def beequip(self) -> bool:
+        return self.name in BEEQUIPS
+
+    @property
+    def words(self) -> str:
+        if not self.name:
+            return f"{self.amount} Star Sign{'s' * (self.amount > 1)}"
+        return self.name if self.amount == 1 else f"{self.amount}x {self.name}"
+
+    def letter(self) -> list:
+        """For Cloudflare."""
+        about = {name: list(value) if isinstance(value, tuple) else value for name, value in self.about}
+        return [self.name, self.amount, *([list(self.bee)] if self.bee else [about] if about else [])]
+
+
+def price_of(signs: int, wants: Iterable[Part]) -> list[Part]:
+    """Everything in a price."""
+    return [Part("", signs)] * bool(signs) + list(wants)
+
+
 class Offer(NamedTuple):
     """A listing: something that somebody wants to sell, or wants to buy."""
 
     number: int
     item: str
-    about: tuple[tuple[str, object], ...]  # what is on it, when it's a beequip. Of what somebody wants, only how many stars it needs
+    about: About
     amount: int
     signs: int  # the price: so many Star Signs
-    wants: tuple[tuple[str, int], ...]  # and these items
+    wants: tuple[Part, ...]  # and these items
     seller: str  # the number at Roblox of who put it there
     name: str
     username: str
@@ -50,14 +101,11 @@ class Offer(NamedTuple):
     def sticker(self) -> Sticker | None:
         return stickers_by_name().get(self.item)
 
-    @property
-    def potential(self) -> str:
-        """How many stars this beequip has."""
-        return str(dict(self.about).get("Potential") or "")[:1]
+    potential, bonuses = property(_potential), property(_bonuses)
 
     @property
-    def bonuses(self) -> tuple[str, ...]:
-        return dict(self.about).get("Modifiers", ())
+    def price(self) -> list[Part]:
+        return price_of(self.signs, self.wants)
 
     @property
     def waxes(self) -> tuple[str, ...]:
@@ -68,7 +116,8 @@ class Offer(NamedTuple):
     def words(self) -> str:
         """Everything that you can search for."""
         about = [self.sticker.kind, self.sticker.event] if self.sticker else [*self.beequip.bees, self.beequip.needs, *self.bonuses, *self.waxes]
-        return "\n".join([self.item, self.name, self.username, *(name for name, _ in self.wants), *["Star Sign"] * bool(self.signs), *about]).lower()
+        price = [text for part in self.price for text in (part.name or "Star Sign", *part.bonuses)]
+        return "\n".join([self.item, self.name, self.username, *price, *about]).lower()
 
 
 def _frozen(value):
@@ -76,27 +125,30 @@ def _frozen(value):
     return tuple(map(_frozen, value)) if isinstance(value, list) else value
 
 
+def _about(said: dict | None) -> About:
+    return tuple((str(name), _frozen(value)) for name, value in (said or {}).items())
+
+
 def read_offer(said: dict) -> Offer | None:
     """What Cloudflare says about it, or None when this version of the app doesn't know something in it."""
     try:
-        wants = tuple((str(name), int(amount)) for name, amount in said["wants"])
-        about = tuple((str(name), _frozen(value)) for name, value in (said["about"] or {}).items())
+        wants = tuple(Part(str(name), int(amount), _about(more[0] if more else None)) for name, amount, *more in said["wants"])
         price = int(said["amount"]), int(said["signs"]), wants
         who = str(said["seller"]), str(said["name"]), str(said["username"])
-        offer = Offer(int(said["id"]), str(said["item"]), about, *price, *who, rep=int(said.get("rep") or 0), buying=bool(said.get("buying")))
+        offer = Offer(int(said["id"]), str(said["item"]), _about(said["about"]), *price, *who, rep=int(said.get("rep") or 0), buying=bool(said.get("buying")))
     except (LookupError, TypeError, ValueError, AttributeError):
         log.warning("There is a listing that can't be read: %.200s", said)
         return None
-    known = all(name in BEEQUIPS or name in stickers_by_name() for name in (offer.item, *(name for name, _ in wants)))
+    known = all(name in BEEQUIPS or name in stickers_by_name() for name in (offer.item, *(part.name for part in wants)))
     return offer if known else None
 
 
-def same_beequip(one: dict, other: dict) -> bool:
+def same_beequip(one: About, other: About) -> bool:
     """Whether these are the same, by what is on them. Cloudflare writes a bonus with the words of the list, and the app can have
     misread a letter of it. So only the amounts have to be the same."""
     amounts = lambda about: [re.findall(r"\d[\d,.]*", text) for text in about.get("Modifiers", ())]
-    rest = lambda about: (about.get("Potential") or "", about.get("Waxes") or 0)
-    return rest(one) == rest(other) and amounts(one) == amounts(other)
+    rest = lambda about: (about.get("Potential") or "", about.get("Waxes") or 0, amounts(about))
+    return rest(dict(one)) == rest(dict(other))
 
 
 class Stall:
@@ -107,6 +159,8 @@ class Stall:
         self.offers: list[Offer] = []  # the newest first
         self.me = ""  # your number at Roblox, as long as you are logged in
         self.asking: Callable[[Offer], object | None] = lambda offer: None  # gives your trade when you answered this listing
+        self.lacking: Callable[[Offer], tuple[int, ...]] = lambda offer: ()  # what you don't have for it, see Having.lacks()
+        self._out: set[int] = set()  # what you took out just now, and is still in what Cloudflare said before that
         self._online: set[str] = set()  # who has HiveHub open
         self.words = LOOKING  # why there is nothing to see, or nothing when that is because there are no listings
         self._since: dict[int, float] = {}  # when everything was put there
@@ -115,13 +169,23 @@ class Stall:
         """What Cloudflare said. Gives whether there is something new."""
         before, self.words, self._online = (self.offers, self.words), "", set(online)
         if offers is not None:
-            self.version, self.offers = version, [offer for one in offers if (offer := read_offer(one))]
+            self.version, self.offers = version, [offer for one in offers if (offer := read_offer(one)) and offer.number not in self._out]
             self._since = {one["id"]: time.time() - one["age"] for one in offers if isinstance(one.get("age"), (int, float))}
         self.look_who_is_there()
         return before != (self.offers, self.words)
 
     def look_who_is_there(self) -> None:
         self.offers = [one._replace(online=one.seller in self._online or one.seller == self.me) for one in self.offers]
+
+    def take_out(self, number: int) -> None:
+        """You don't have to wait for Cloudflare to see that it's gone."""
+        self._out.add(number)
+        self.offers = [one for one in self.offers if one.number != number]
+
+    def put_back(self) -> None:
+        """It didn't work, so it's still there. The next time that it looks, it gets everything again."""
+        self._out.clear()
+        self.version = 0
 
     def close(self) -> bool:
         """It can't be reached. What was there the last time stays."""
@@ -132,9 +196,25 @@ class Stall:
     def yours(self) -> list[Offer]:
         return [one for one in self.offers if self.me and one.seller == self.me]
 
-    def for_sale(self, item: str, about: tuple = ()) -> int:
-        """How many of this you sell already."""
-        return sum(one.amount for one in self.yours if not one.buying and (one.item, one.about) == (item, about))
+    def for_sale(self, item: str) -> int:
+        """How many of a sticker you sell already."""
+        return sum(one.amount for one in self.yours if not one.buying and one.item == item)
+
+    def unsold(self, having: Having) -> Having:
+        """What you don't sell yet, out of everything that you have."""
+        book = {name: left for name, amount in having.book.items() if (left := amount - self.for_sale(name)) > 0}
+        same = lambda one, all_: sum(other.name == one.name and same_beequip(other.sold, one.sold) for other in all_)
+        worn: list[Worn] = []
+        for one in having.beequips:
+            if same(one, worn) < self.left_of(one, having.beequips):
+                worn.append(one)
+        return type(having)(book if having.known else None, worn)
+
+    def left_of(self, one: Worn, all_: list[Worn]) -> int:
+        """How many beequips exactly like this one you don't sell yet. These are all of your beequips."""
+        same = [other for other in all_ if other.name == one.name and same_beequip(other.sold, one.sold)]
+        for_sale = [offer for offer in self.yours if not offer.buying and offer.item == one.name and same_beequip(offer.about, one.sold)]
+        return max(0, len(same) - len(for_sale))
 
     def ago(self, offer: Offer) -> str:
         """How long it's there."""
@@ -156,31 +236,36 @@ def draw_dot(p: QPainter, middle: QPointF, online: bool, r: float) -> None:
     p.drawEllipse(middle, r, r)
 
 
-def draw_sign(p: QPainter, middle: QPointF, size: float) -> None:
-    """For any Star Sign: a yellow star with a dark line around it and white around that, like the stickers in the game."""
-    points = [middle + QPointF(math.sin(i * math.pi / 5 + 0.1), 0.05 - math.cos(i * math.pi / 5 + 0.1)) * size / 2 * (0.94 if i % 2 == 0 else 0.5) for i in range(10)]
-    for colour, thick in (("white", 0.23), (INK, 0.13)):
-        p.setPen(QPen(QColor(colour), size * thick, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        p.setBrush(QColor("#FFD83A"))
-        p.drawPolygon(QPolygonF(points))
+def rep_wide(rep: int, size: float) -> float:
+    return size * 1.4 + wide_of(str(rep), size)
+
+
+def draw_rep(p: QPainter, right: float, y: float, rep: int, size: float, colour: str = INK) -> None:
+    """A yellow star with the number of people that they sold something to. It ends at `right`."""
+    middle = QPointF(right - rep_wide(rep, size) + size * 0.55, y - size * 0.03)
+    draw_star(p, middle, size * 0.72, INK)
+    draw_star(p, middle, size * 0.5, "#FFD83A")
+    write(p, str(rep), right, y, size, colour, side="right")
 
 
 def draw_thing(p: QPainter, name: str, middle: QPointF, size: float) -> None:
-    """A sticker or a beequip in a price. Without a name it's any Star Sign."""
-    if not name:
-        draw_sign(p, middle, size)
-        return
-    kind = "beequips" if name in BEEQUIPS else "stickers"
-    found = picture(kind, name)
+    """A sticker or a beequip in a price. Without a name it's any Star Sign, and that is a few of them together."""
+    found = picture("beequips" if name in BEEQUIPS else "stickers", name) if name else picture("rewards", "Star Signs")
     if found:
-        put_picture(p, found, middle, size * min(1, found.width() / found.height()))
+        put_picture(p, found, middle, size * (min(1, found.width() / found.height()) if name else 1.15))
 
 
-def parts_of(signs: int, wants: tuple[tuple[str, int], ...]) -> list[tuple[str, int]]:
-    """A price as the things in it and how many. A Star Sign has no name."""
-    return [("", signs)] * bool(signs) + list(wants)
+def potential_wide(potential: str, least: bool) -> float:
+    return 32 + 11 * (least and potential != "5") if potential else 0
 
 
-def price_in_words(signs: int, wants: tuple[tuple[str, int], ...]) -> list[str]:
-    signs_ = [f"{signs} Star Sign{'s' * (signs > 1)}"] if signs else []
-    return signs_ + [name if amount == 1 else f"{amount}x {name}" for name, amount in wants]
+def draw_potential(p: QPainter, left: float, y: float, potential: str, least: bool) -> None:
+    """How many stars a beequip has, on a light label. With a + behind it when that is the least that it needs."""
+    if not potential:
+        return
+    box = QRectF(left, y - 9, potential_wide(potential, least), 18)
+    fill_box(p, box, LIGHT, 5)
+    write(p, potential, left + 10, y + 0.5, 15.5, INK)
+    draw_star(p, QPointF(left + 21.5, y + 0.3), 7, INK)
+    if box.width() > 32:
+        write(p, "+", box.right() - 7.5, y, 17, INK)

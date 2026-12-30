@@ -192,25 +192,16 @@ class Side(QWidget):
         elif name == "stars":
             now = str(self.values.get("Potential", ""))
             self._change(Potential="0/5" if rest == "1" and now == "1/5" else f"{rest}/5")
-        elif name in ("-bonus", "+bonus"):
-            text = bonuses[int(rest)]
-            bonuses[int(rest)] = changed(text, known and known.bonus(text), 1 if name[0] == "+" else -1)
-            self._change(Modifiers=bonuses)
-        elif name == "drop":
-            del bonuses[int(rest)]
-            self._change(Modifiers=bonuses)
         elif name == "type":
             self.beequip.ask(part, bonuses[int(rest.split(":")[1])], 24)
-        elif name == "add":
-            self._change(Modifiers=known.in_order([*bonuses, known.bonuses[int(rest)].texts[0]]))
+        elif name in ("-bonus", "+bonus", "drop", "add") and known:
+            self._change(Modifiers=known.changed(bonuses, part))
 
     def _on_bonus(self, part: str, text: str) -> None:
         """You typed another amount. Only the number counts."""
         bonuses, known = [str(bonus) for bonus in as_list(self.values.get("Modifiers"))], BEEQUIPS.get(self.values.get("Beequip"))
-        number = int(part.split(":")[2])
-        if number < len(bonuses) and text != bonuses[number]:
-            bonuses[number] = changed(bonuses[number], known and known.bonus(bonuses[number]), typed=text)
-            self._change(Modifiers=bonuses)
+        if known and text not in bonuses:
+            self._change(Modifiers=known.changed(bonuses, part, text))
 
     # ---------------------------------------------------------- what you choose from a list
 

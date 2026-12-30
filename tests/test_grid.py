@@ -151,6 +151,74 @@ def test_the_line_around_the_chosen_card(grid):
     assert picked == [0, across - 1, None] and (look(grid.viewport()) == before).all()
 
 
+class Buttons(Cards):
+    """With two buttons on every card, next to each other."""
+
+    @staticmethod
+    def parts(_, wide, high):
+        return [("yes", QRectF(0, 0, wide / 2, high)), ("no", QRectF(wide / 2, 0, wide / 2, high))]
+
+
+def test_a_button_goes_down(app):
+    """It does something when you let go of it, and not when the mouse went somewhere else by then."""
+    grid, pressed = Grid(Buttons(), BACK, choosing=True), []
+    grid.resize(500, 400)
+    grid.put([Group([1, 2, 3])], "")
+    grid.pressed.connect(lambda item, part: pressed.append((item, part)))
+    grid.show()
+    grid.grab()
+    view, (yes, no) = grid.viewport(), [grid.places[1].topLeft() + QPointF(x, 20) for x in (10, grid.wide - 10)]
+
+    def mouse(kind, there, button=Qt.MouseButton.LeftButton):
+        QApplication.sendEvent(view, QMouseEvent(kind, there, view.mapToGlobal(there), button, button, Qt.KeyboardModifier.NoModifier))
+        grid.grab()
+        return grid.cards.drawn[-1]
+
+    move, press, release = QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease
+    assert mouse(move, yes) == (2, "yes") and mouse(press, yes) == (2, "yes!") and pressed == []
+    mouse(release, yes)
+    assert pressed == [(2, "yes")] and grid._down is None
+    mouse(press, yes)
+    assert mouse(move, no) == (2, "no")
+    mouse(release, no)
+    assert pressed == [(2, "yes")]
+    mouse(press, yes, Qt.MouseButton.RightButton)
+    mouse(release, yes)
+    assert pressed == [(2, "yes")]
+    mouse(move, yes)
+    mouse(press, yes)
+    grid.put([Group([7])], "")  # it's gone while you hold the button
+    mouse(release, yes)
+    assert pressed == [(2, "yes")]
+    grid.close()
+
+
+# ---------------------------------------------------------- groups
+
+
+def test_the_names_of_empty_groups_stay(app):
+    """And below those it says why there is nothing."""
+    grid = Grid(Cards(), BACK)
+    grid.resize(500, 400)
+    grid.show()
+    grid.put([Group([], "One"), Group([1, 2], "Two"), Group([], "Three"), Group([])], "Nothing")
+    tops = [box.top() for box, _ in grid.bars]
+    assert [group.name for _, group in grid.bars] == ["One", "Two", "Three"] and tops == sorted(tops) and tops[0] == 0
+    assert grid.bars[0][0].bottom() < tops[1] < grid.places[0].top() and grid.places[-1].bottom() < tops[2] and not grid.verticalScrollBar().maximum()
+    for groups in ([Group([], "One"), Group([], "Two")], []):
+        for high in (400, 60):  # it can always be read, if necessary after scrolling
+            grid.put([], "")
+            grid.resize(500, high)
+            grid.put(groups, "")
+            bar = grid.verticalScrollBar()
+            bar.setValue(bar.maximum())
+            before = look(grid.viewport())
+            grid.words = "Nothing"
+            rows = np.where((look(grid.viewport()) != before).any(axis=(1, 2)))[0]
+            assert len(rows) and rows.min() > (grid.bars[-1][0].bottom() - grid._shift if groups else 0) and rows.max() < high - 5
+    grid.close()
+
+
 # ---------------------------------------------------------- text
 
 

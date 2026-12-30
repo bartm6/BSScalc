@@ -1,10 +1,13 @@
 /*
  * The Market: what people want to sell and what they want to buy, in the database hivehub-market. You can only sell what you
- * have, going by what Collect data found the last time. What you don't have anymore the next time goes out by itself, and so does
- * everything of somebody who didn't use HiveHub for two weeks.
+ * have, and only give what you have, going by what Collect data found the last time. What you don't have anymore the next time
+ * goes out by itself, and so does everything of somebody who didn't use HiveHub for two weeks.
  *
- * A price is a number of Star Signs and a few items. The names of all items come from the same lists as in the app, and what is
- * on a beequip is written again with the words of those lists. So nobody can put a text of their own in the Market.
+ * A price is a number of Star Signs and a few items, such as [["Moai", 2], ["Kazoo", 1, {Potential, Modifiers}]]. What it says
+ * about a beequip is what is on it. Or what it needs to have at least, when it's one that somebody wants.
+ *
+ * The names of all items come from the same lists as in the app, and a bonus is written again with the words of those lists. So
+ * nobody can put a text of their own in the Market.
  */
 import beequips from '../hivehub/beequips.json' with { type: 'json' };
 import stickers from '../hivehub/stickers.json' with { type: 'json' };
@@ -19,6 +22,7 @@ const WAXES = new Set(['Soft Wax', 'Hard Wax', 'Swirled Wax', 'Caustic Wax'].fla
 
 const AMOUNT = /\d[\d,]*(?:\.\d+)?/;
 const STICKERS = new Set(stickers.map((one) => one.name));
+export const isSign = (name) => name.endsWith(' Star Sign');
 /** A bonus without its amount, to compare two of them. The game writes "(28+1)" behind one with wax on it. */
 const letters = (text) =>
   text.replace(/\([^a-z]*\)$/, '').replaceAll(/[+-]?\d[\d,]*(?:\.\d+)?/g, '').replaceAll(' ', '').toLowerCase().replace('beeattack', 'attack');
@@ -28,8 +32,12 @@ const BONUSES = new Map(
     return [one.name, new Map(texts.map((text) => [letters(text.replace('{}', '1')), text]))];
   }),
 );
-const isItem = (name) => STICKERS.has(name) || BONUSES.has(name);
+/** The bonuses that are better when they are lower. Wax never makes something worse. */
+const LOWER = new Set(beequips.flatMap((one) => one.bonuses.filter(({ wax }) => wax?.[0] < 0).map(({ text }) => letters(text.replace('{}', '1')))));
+export const isItem = (name) => STICKERS.has(name) || BONUSES.has(name);
 const isCount = (number, most, least = 1) => Number.isInteger(number) && number >= least && number <= most;
+/** [column, row] of a bee. */
+export const isPlace = (one) => Array.isArray(one) && one.length === 2 && one.every((number) => isCount(number, 50));
 
 /** How many letters are different, up to 3. */
 function apart(one, other) {
@@ -53,10 +61,42 @@ export function bonusOf(beequip, text) {
   const right = known.get(near[1]);
   if (!right.includes('{}')) return right;
   const amount = AMOUNT.exec(text);
-  if (!amount) return null;
-  const minus = text[amount.index - 1] === '-';
-  const wax = /\((\d[\d,.]*)\+(\d[\d,.]*)\)$/.exec(text);
-  return right.replace(/\+?\{\}/, (place) => (minus && place[0] === '+' ? '-' : place.slice(0, -2)) + amount[0]) + (wax ? ` ${wax[0]}` : '');
+  if (!amount || amount[0].length > 9) return null;
+  const sign = text[amount.index - 1];
+  const wax = /\((\d[\d,.]{0,8})\+(\d[\d,.]{0,8})\)$/.exec(text);
+  return right.replace(/([+-]?)\{\}/, (_, usual) => (usual && '+-'.includes(sign) ? sign : usual) + amount[0]) + (wax ? ` ${wax[0]}` : '');
+}
+
+/** What a beequip needs to have, in the words of the lists: {Potential, Modifiers}, or null when any one is fine. Gives undefined
+ * when that isn't something that it can have. */
+function wishOf(beequip, about) {
+  if (about === null) return null;
+  const { Potential = '0/5', Modifiers = [] } = isObject(about) ? about : { Potential: 'wrong' };
+  if (!/^[0-5]\/5$/.test(Potential) || !Array.isArray(Modifiers) || Modifiers.length > 20) return undefined;
+  const bonuses = Modifiers.map((text) => bonusOf(beequip, text));
+  if (bonuses.includes(null) || new Set(bonuses.map(letters)).size < bonuses.length) return undefined;
+  if (Potential === '0/5' && !bonuses.length) return null;
+  return { ...(Potential !== '0/5' && { Potential }), ...(bonuses.length && { Modifiers: bonuses }) };
+}
+
+export const starsIn = (about) => Number(about?.Potential?.[0] ?? 0);
+/** The amount of a bonus, below 0 with a minus. An ability has none. */
+function amountIn(text) {
+  const amount = AMOUNT.exec(text);
+  return amount && Number(amount[0].replaceAll(',', '')) * (text[amount.index - 1] === '-' ? -1 : 1);
+}
+/** Whether a beequip with this on it is what somebody wants. The app looks at that in the same way: Beequip.meets() in facts.py. */
+function meets(wish, about) {
+  const has = new Map(about.Modifiers.map((text) => [letters(text), amountIn(text)]));
+  return (
+    starsIn(about) >= starsIn(wish) &&
+    (wish?.Modifiers ?? []).every((text) => {
+      const [kind, least] = [letters(text), amountIn(text)];
+      if (least === null) return has.has(kind);
+      const [own, better] = [has.get(kind) ?? (/x\d/.test(text) ? 1 : 0), LOWER.has(kind) ? -1 : 1];
+      return own * better >= least * better;
+    })
+  );
 }
 
 /** What is on the beequip of this bee, or null when that isn't something that can be sold. */
@@ -71,26 +111,26 @@ function aboutBeequip(bee) {
   return JSON.stringify(about);
 }
 
-/** How many of everything there is in what somebody collected, as [name, what is on it] and how many. Without the kinds of
- * things that weren't in there at all, because then nobody knows. */
+/** What somebody collected: how many they have of every sticker, and their bees. */
+const bookOf = (mine) => new Map(Object.entries(isObject(mine?.book) ? mine.book : {}).filter(([name, amount]) => STICKERS.has(name) && isCount(amount, 1e6)));
+const hiveOf = (mine) => (Array.isArray(mine?.hive) ? mine.hive.filter(isObject) : []);
+
+/** How many of everything there is in that, by keyOf(). Without the kinds of things that weren't in there at all, because then
+ * nobody knows. */
 function having(mine) {
-  const has = new Map();
-  const count = (key, amount) => has.set(key, (has.get(key) ?? 0) + amount);
-  const hive = Array.isArray(mine?.hive) ? mine.hive.filter(isObject) : [];
-  for (const [name, amount] of Object.entries(isObject(mine?.book) ? mine.book : {})) {
-    if (STICKERS.has(name) && isCount(amount, 1e6)) count(name, amount);
-  }
+  const [has, hive] = [bookOf(mine), hiveOf(mine)];
   for (const bee of hive) {
     const about = BONUSES.has(bee.Beequip) ? aboutBeequip(bee) : null;
-    if (about) count(`${bee.Beequip} ${about}`, 1);
+    if (about) has.set(keyOf(bee.Beequip, about), (has.get(keyOf(bee.Beequip, about)) ?? 0) + 1);
   }
   return { has, book: isObject(mine?.book), hive: hive.length > 0 };
 }
 const keyOf = (item, about) => (about ? `${item} ${about}` : item);
+const isThere = (bee, place) => bee.Column === place[0] && bee.Row === place[1];
 
 /** The beequip of the bee in this [column, row]: what is on it, or why it can't be sold. */
 function beequipOf(mine, item, place) {
-  const bee = Array.isArray(mine?.hive) && mine.hive.find((one) => one?.Beequip === item && one.Column === place?.[0] && one.Row === place?.[1]);
+  const bee = isPlace(place) && hiveOf(mine).find((one) => one.Beequip === item && isThere(one, place));
   const about = bee ? aboutBeequip(bee) : null;
   return about ? { about } : { why: bee ? 'unknown' : 'gone' };
 }
@@ -99,18 +139,67 @@ function beequipOf(mine, item, place) {
 export function answerWith(mine, { item, amount, about }, place) {
   if (!BONUSES.has(item)) return (having(mine).has.get(item) ?? 0) >= amount ? { about: null } : { why: 'gone' };
   const found = beequipOf(mine, item, place);
-  const stars = (words) => Number(JSON.parse(words ?? 'null')?.Potential?.[0] ?? 0);
-  return found.about && stars(found.about) < stars(about) ? { why: 'too few stars' } : found;
+  return found.about && !meets(JSON.parse(about ?? 'null'), JSON.parse(found.about)) ? { why: 'too few stars' } : found;
 }
 
-function priceIn({ signs, wants }) {
-  const right =
-    isCount(signs, 9999, 0) &&
-    Array.isArray(wants) &&
-    wants.length <= ITEMS &&
-    wants.every((one) => Array.isArray(one) && one.length === 2 && isItem(one[0]) && isCount(one[1], 99)) &&
-    new Set(wants.map(([name]) => name)).size === wants.length;
-  return right && (signs || wants.length) ? { signs, wants: JSON.stringify(wants) } : null;
+/** The price in a letter, or null when it isn't right. `about` reads what it says about a beequip. */
+function priceIn(letter, about) {
+  const { signs, wants } = isObject(letter) ? letter : {};
+  if (!isCount(signs, 9999, 0) || !Array.isArray(wants) || wants.length > ITEMS || !(signs || wants.length)) return null;
+  const items = [];
+  for (const one of wants) {
+    const [name, amount, more] = Array.isArray(one) ? one : [];
+    if (!isItem(name) || !isCount(amount, 99)) return null;
+    const read = more === undefined ? null : BONUSES.has(name) && amount === 1 ? about(name, more) : undefined;
+    if (read === undefined) return null;
+    items.push(read ? [name, 1, read] : [name, amount]);
+  }
+  const named = items.map(([name]) => name).filter((name) => STICKERS.has(name)); // no two beequips are the same, but these are
+  return new Set(named).size === named.length ? { signs, wants: items } : null;
+}
+/** Of what somebody asks for, it says what a beequip needs to have. And of what they give, it says [column, row] of who wears it. */
+export const askedIn = (letter) => priceIn(letter, wishOf);
+export const givenIn = (letter) => priceIn(letter, (_, place) => (isPlace(place) ? place : undefined));
+
+/** Takes this out of what somebody has, and gives the price with what is on their beequips. Or `why` they can't give it. Every item
+ * is [name, how many, which ones]. That last one says of a beequip whether it can be this one, by its bee and what is on it. */
+function taken(mine, signs, items) {
+  const [book, names, wants] = [bookOf(mine), new Set(items.map(([name]) => name)), []];
+  const worn = hiveOf(mine)
+    .filter((bee) => names.has(bee.Beequip))
+    .map((bee) => ({ bee, about: JSON.parse(aboutBeequip(bee)) }));
+  for (const [name, amount, fits] of items) {
+    if (STICKERS.has(name)) {
+      if (!(book.get(name) >= amount)) return { why: 'gone' };
+      book.set(name, book.get(name) - amount);
+      wants.push([name, amount]);
+      continue;
+    }
+    for (let i = 0; i < amount; i++) {
+      const at = worn.findIndex(({ bee, about }) => bee.Beequip === name && fits(bee, about));
+      if (at < 0) return { why: 'gone' };
+      const [{ about }] = worn.splice(at, 1);
+      if (!about) return { why: 'unknown' };
+      wants.push([name, 1, about]);
+    }
+  }
+  const left = [...book].reduce((sum, [name, amount]) => sum + (isSign(name) ? amount : 0), 0);
+  return left >= signs ? { signs, wants } : { why: 'gone' };
+}
+
+/** What somebody gives, with the beequips that they chose for that. */
+export function given(mine, { signs, wants }) {
+  const which = (place) => (bee, about) => (place ? isThere(bee, place) : about);
+  return taken(mine, signs, wants.map(([name, amount, place]) => [name, amount, which(place)]));
+}
+
+/** What somebody gives who pays what is asked. `places` are of the beequips that they chose, and without those it's the first one
+ * that is good enough. */
+export function paid(mine, { signs, wants }, places = []) {
+  const all = wants.flatMap(([name, amount, wish]) => (BONUSES.has(name) ? Array(amount).fill([name, 1, wish ?? null]) : [[name, amount]]));
+  let next = 0;
+  const which = (wish, place) => (bee, about) => about && (!place || isThere(bee, place)) && meets(wish, about);
+  return taken(mine, signs, all.map(([name, amount, wish]) => (BONUSES.has(name) ? [name, 1, which(wish, places[next++])] : [name, amount])));
 }
 
 export const newVersion = (env) => env.MARKET.prepare('UPDATE changes SET version = version + 1');
@@ -150,26 +239,30 @@ export async function look(request, env) {
 }
 
 /** POST /market {item, bee, amount, signs, wants, instead}. `bee` is [column, row] of who wears the beequip, and `instead` the
- * number of the listing that gets this price now. For something that you want to buy it's {item, buying, stars, amount, ...}. */
+ * number of the listing that you change. For something that you want to buy it's {item, buying, about, amount, ...}, and then the
+ * price is what you give. (Until version 0.19 it says `stars` in place of `about`.) */
 export async function offer(request, env, person) {
-  const letter = await sent(request);
-  const price = letter && priceIn(letter);
-  if (!price || !isItem(letter.item) || !isCount(letter.amount, 999)) return no(400, 'this is not an offer');
+  const letter = (await sent(request)) ?? {};
   const [buying, beequip] = [letter.buying ? 1 : 0, BONUSES.has(letter.item)];
-  if (buying && beequip && !(letter.amount === 1 && isCount(letter.stars, 5, 0))) return no(400, 'this is not an offer');
+  const wish = buying && beequip ? wishOf(letter.item, letter.about ?? { Potential: `${letter.stars ?? 0}/5` }) : null;
+  let price = buying ? givenIn(letter) : askedIn(letter);
+  if (!price || wish === undefined || !isItem(letter.item) || !isCount(letter.amount, buying && beequip ? 1 : 999)) return no(400, 'this is not an offer');
   const who = await env.USERDATA.prepare('SELECT username, name, mine FROM people WHERE id = ?1').bind(person).first();
   const mine = JSON.parse(who.mine ?? 'null');
-  let about = buying && beequip && letter.stars ? JSON.stringify({ Potential: `${letter.stars}/5` }) : null;
-  if (beequip && !buying) {
+  let about = wish && JSON.stringify(wish);
+  if (buying) {
+    price = given(mine, price);
+    if (price.why) return no(409, price.why);
+  } else if (beequip) {
     const found = beequipOf(mine, letter.item, letter.bee);
     if (found.why) return no(409, found.why);
     about = found.about;
   }
   const has = having(mine).has.get(keyOf(letter.item, about)) ?? 0;
-  const values = [person, letter.item, about, letter.instead ?? 0, letter.amount, has, price.signs, price.wants, buying];
-  // You can't sell more than you have, and you can want something only once.
-  const others = `FROM offers WHERE seller = ?1 AND item = ?2 AND buying = ?9 AND id <> ?4`;
-  const room = buying ? `NOT EXISTS (SELECT 1 ${others})` : `(SELECT COALESCE(SUM(amount), 0) ${others} AND about IS ?3) + ?5 <= ?6`;
+  const values = [person, letter.item, about, letter.instead ?? 0, letter.amount, has, price.signs, JSON.stringify(price.wants), buying];
+  // You can't sell more than you have, and you can want exactly the same only once.
+  const others = `FROM offers WHERE seller = ?1 AND item = ?2 AND about IS ?3 AND buying = ?9 AND id <> ?4`;
+  const room = buying ? `NOT EXISTS (SELECT 1 ${others})` : `(SELECT COALESCE(SUM(amount), 0) ${others}) + ?5 <= ?6`;
   const db = env.MARKET;
   if (letter.instead) {
     const same = `id = ?4 AND seller = ?1 AND item = ?2 AND buying = ?9 ${buying ? '' : 'AND about IS ?3'}`;
@@ -177,7 +270,9 @@ export async function offer(request, env, person) {
       db.prepare(`UPDATE offers SET about = ?3, amount = ?5, signs = ?7, wants = ?8 WHERE ${same} AND ${room}`).bind(...values),
       newVersion(env),
     ]);
-    return changed.meta.changes ? answer({ id: letter.instead }) : no(409, 'gone');
+    if (changed.meta.changes) return answer({ id: letter.instead });
+    const there = await db.prepare('SELECT id FROM offers WHERE id = ?1 AND seller = ?2 AND item = ?3 AND buying').bind(letter.instead, person, letter.item).first();
+    return no(409, buying && there ? 'already' : 'gone');
   }
   const [, added] = await db.batch([
     db
@@ -207,13 +302,22 @@ export async function takeOut(request, env, person) {
   return answer({});
 }
 
+/** Whether somebody still has what they give for something. When it isn't known, they do. */
+function stillGives(mine, signs, wants, book, hive) {
+  const [beequips, others] = [wants.some(([name]) => BONUSES.has(name)), signs || wants.some(([name]) => STICKERS.has(name))];
+  if ((beequips && !hive) || (others && !book)) return true;
+  const same = (about) => (_, other) => other && (!about || JSON.stringify(about) === JSON.stringify(other));
+  return !taken(mine, signs, wants.map(([name, amount, about]) => [name, amount, same(about)])).why;
+}
+
 /** Somebody collected their data again, so what they don't have anymore goes out. The newest offers first. */
 export async function onlyWhatIsThere(env, person, mine) {
   const db = env.MARKET;
-  const { results } = await db.prepare('SELECT id, item, about, amount FROM offers WHERE seller = ?1 AND NOT buying ORDER BY id').bind(person).all();
+  const { results } = await db.prepare('SELECT id, item, about, amount, signs, wants, buying FROM offers WHERE seller = ?1 ORDER BY id').bind(person).all();
   if (!results.length) return;
   const { has, book, hive } = having(mine);
-  const gone = results.filter(({ item, about, amount }) => {
+  const gone = results.filter(({ item, about, amount, signs, wants, buying }) => {
+    if (buying) return !stillGives(mine, signs, JSON.parse(wants), book, hive);
     if (about ? !hive : !book) return false;
     const left = (has.get(keyOf(item, about)) ?? 0) - amount;
     if (left >= 0) has.set(keyOf(item, about), left);

@@ -35,7 +35,7 @@ NO = {  # what Cloudflare says, and what that means
     "said no": ("You heard no already", "You can ask it again tomorrow."),
     "too many": ("You're waiting for 10 people already", "Stop with one of those first."),
     "not yours": ("You don't have that anymore", "Press Collect data, so that HiveHub knows what you have now."),
-    "too few stars": ("That one doesn't have enough stars", ""),
+    "too few stars": ("That one isn't good enough", "They want more stars or other bonuses."),
     "unknown": ("This beequip can't be sold yet", "HiveHub doesn't know one of its bonuses."),
     "gone": ("That trade is over", ""),
     "too often": ("That goes too fast", "Try it again in a minute."),
@@ -56,6 +56,7 @@ class Trade(NamedTuple):
     online: bool  # whether the other one has HiveHub open
     rep: int
     goods: Offer
+    offered: bool = False  # the buyer offers something else than what the seller asked
 
     @property
     def key(self) -> tuple[int, bool]:
@@ -75,7 +76,8 @@ def read_trade(said: dict) -> Trade | None:
             return None
         selling, since = said["me"] == "seller", time.time() - float(said["age"])
         about = str(said["other"]), str(said["name"]), str(said["username"]), bool(said["online"]), int(said["rep"]), goods
-        return Trade(int(said["id"]), selling, bool(said["asked"]), str(said["state"]), str(said["server"] or ""), since, *about)
+        state = bool(said["asked"]), str(said["state"]), str(said["server"] or ""), since
+        return Trade(int(said["id"]), selling, *state, *about, offered=bool(said.get("offered")))
     except (LookupError, TypeError, ValueError):
         log.warning("There is a trade that can't be read: %.200s", said)
         return None
@@ -95,6 +97,7 @@ class _Trip:
 class Trades(QObject):
     says = Signal(str, str, bool)  # a message for in the window with two lines, and whether that is good news
     changed = Signal()
+    answered = Signal(bool)  # whether what you said last went well
 
     def __init__(self, account: Account, game, tell: Callable[..., None]) -> None:
         super().__init__()
@@ -192,7 +195,7 @@ class Trades(QObject):
     def _about(self, one: Trade) -> Says | None:
         if one.state == "asked":
             buttons = ("yes", "Yes", "green"), ("no", "No", "red"), ("later", "Later", "light")
-            wish = "wants to buy this" if one.selling else "wants to sell you this"
+            wish = "makes you an offer" if one.offered else "wants to buy this" if one.selling else "wants to sell you this"
             return None if one.asked else self._with(one, f"{one.name} {wish}", "", *buttons)
         if one.state == "meeting":
             return self._with(one, f"{one.name} is waiting for you", "Go to the same server. You leave the one that you're in now.", GO, STOP)
@@ -216,7 +219,7 @@ class Trades(QObject):
     @staticmethod
     def _about_end(one: Trade) -> Says:
         title, words = {
-            "no": (f"{one.name} said no", f"You can't {'sell' if one.selling else 'buy'} {one.goods.item} for that now."),
+            "no": (f"{one.name} said no", f"You can't {'sell' if one.selling else 'buy'} {one.goods.item} for that now." + " Try another offer." * one.offered),
             "stopped": (f"{one.name} stopped the trade", f"It was about {one.goods.item}."),
             "gone": (f"{one.goods.item} is gone", f"{one.name} doesn't {'want' if one.selling else 'sell'} it anymore."),
             "done": ("The trade is done!", f"{one.name} says that it's done."),
@@ -225,14 +228,11 @@ class Trades(QObject):
 
     # ---------------------------------------------------------- what you do
 
-    def answer(self, offer: Offer, bee: tuple[int, int] | None = None) -> None:
-        """You want to buy what is in this listing, or to sell what somebody wants there. Then `bee` is the column and row of who
-        wears the beequip that you sell."""
-        if not self._account.person:
-            self.says.emit("Log in first", "Then you can trade.", False)
-            return
-        self._answered, wants = offer, [list(one) for one in offer.wants]
-        self._ask({"offer": offer.number, "amount": offer.amount, "signs": offer.signs, "wants": wants} | ({"bee": list(bee)} if bee else {}), "answered")
+    def answer(self, offer: Offer, **more) -> None:
+        """You want to buy what is in this listing, or to sell what somebody wants there. `more` is what you give, or which beequip
+        that you sell. See askFor() in worker/trades.js."""
+        self._answered = offer
+        self._ask({"offer": offer.number, "amount": offer.amount, "signs": offer.signs, "wants": [part.letter() for part in offer.wants], **more}, "answered")
 
     def say(self, trade: Trade, what: str) -> None:
         if what == "go":
@@ -282,6 +282,7 @@ class Trades(QObject):
             self.says.emit(f"{self._answered.name} gets a message now", "You hear it when there is an answer.", True)
         else:
             self.says.emit(f"{self._answered.name} isn't online now", "They get your message when they open HiveHub.", True)
+        self.answered.emit(True)
         self._show()
 
     def on_said(self) -> None:
@@ -291,6 +292,7 @@ class Trades(QObject):
     def on_not_said(self, why: str) -> None:
         self._busy = False
         self.says.emit(*NO.get(why, CLOSED), False)
+        self.answered.emit(False)
         self._show()
 
     # ---------------------------------------------------------- to the same server

@@ -141,6 +141,16 @@ class Bonus:
         return self.sign == "-" or self.sign == "x" and 0 < self.high < 1
 
     @property
+    def better(self) -> int:
+        """1 when more of it is better, and -1 when less of it is. Wax never makes it worse."""
+        return -1 if self.wax[0] < 0 else 1
+
+    @property
+    def least(self) -> str:
+        """The worst that it can be, for who only wants to have it at all."""
+        return self.text(self.limits[self.better < 0]) if self.has_amount else self.texts[0]
+
+    @property
     def limits(self) -> tuple[float, float]:
         """The lowest and the highest amount that it can have, also with all the wax that can go to it. Below 0 with a minus."""
         points = [points * one for points in (1, self.times) for one in self.wax]
@@ -196,12 +206,22 @@ def _amount_in(text: str) -> float | None:
     return -amount if text[: found.start()].endswith("-") else amount
 
 
+def _closest(text: str, bonus: Bonus) -> str:
+    """Which of its abilities this is. A letter of it can be misread."""
+    return get_close_matches(text, bonus.texts, 1, 0)[0]
+
+
+def stars_in(about: dict) -> int:
+    """How much potential a beequip has, or needs to have: "4/5" is 4."""
+    found = re.match(r"[0-5]", str(about.get("Potential") or ""))
+    return int(found[0]) if found else 0
+
+
 def changed(text: str, known: Bonus | None, steps: int = 0, typed: str = "") -> str:
     """The same bonus with another amount: some steps higher or lower, or what you typed. It never gets an amount that isn't
     possible. Without steps it only makes sure of that. An ability can become another one."""
     if known and known.one_of:
-        now = get_close_matches(text, known.texts, 1, 0)[0]
-        return known.texts[(known.texts.index(now) + steps) % len(known.texts)]
+        return known.texts[(known.texts.index(_closest(text, known)) + steps) % len(known.texts)]
     now, new = _amount_in(text), _amount_in(typed)
     if now is None or typed and new is None or known and not known.has_amount:
         return text
@@ -291,6 +311,36 @@ class Beequip:
         """These bonuses in the order of the list."""
         order = {bonus: i for i, bonus in enumerate(self.bonuses)}
         return sorted(texts, key=lambda text: order.get(self.bonus(text), len(order)))
+
+    def changed(self, texts: list[str], part: str, typed: str = "", least: bool = False) -> list[str]:
+        """These bonuses after a click on that part of the card of a beequip, such as "+bonus:2", or after you typed an amount.
+        With `least` a new one starts with the lowest amount that it can have, and otherwise with one that is common."""
+        name, _, rest = part.partition(":")
+        texts, number = list(texts), int(rest.rpartition(":")[2])
+        if name == "add":
+            return self.in_order([*texts, self.bonuses[number].least if least else self.bonuses[number].texts[0]])
+        if number >= len(texts):
+            return texts
+        if name == "drop":
+            del texts[number]
+        else:
+            texts[number] = changed(texts[number], self.bonus(texts[number]), {"+": 1, "-": -1}.get(name[0], 0), typed)
+        return texts
+
+    def meets(self, wish: dict, about: dict) -> bool:
+        """Whether one with this on it is what somebody wants: at least so many stars, and all of those bonuses with at least so
+        much. The Market on Cloudflare looks at that in the same way, see meets() in worker/market.js."""
+        have = {self.bonus(text): text for text in about.get("Modifiers", ())}
+
+        def enough(text: str) -> bool:
+            bonus = self.bonus(text)
+            own = have.get(bonus) if bonus else None
+            if not bonus or not bonus.has_amount:
+                return own is not None and (not bonus.one_of or _closest(own, bonus) == _closest(text, bonus))
+            has = float(bonus.sign == "x") if own is None else _amount_in(own)
+            return has * bonus.better >= _amount_in(text) * bonus.better
+
+        return stars_in(about) >= stars_in(wish) and all(map(enough, wish.get("Modifiers", ())))
 
     def complete(self, texts: list[str]) -> list[str]:
         """These bonuses with amounts that are possible, together with the ones that it always has."""

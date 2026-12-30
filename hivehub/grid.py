@@ -23,7 +23,7 @@ BAR = 38  # how high the bar with the name of a group is
 
 
 class Group(NamedTuple):
-    """Cards that belong together. With a name there is a bar above them."""
+    """Cards that belong together. With a name there is a bar above them, also when there are no cards."""
 
     items: list
     name: str = ""
@@ -36,9 +36,11 @@ class Grid(QAbstractScrollArea):
     height(item, wide): how high the place for a card is. A row is as high as its highest place
     size(item, wide): how big the card itself is. It hangs in the middle of that place
     draw(p, item, wide, high, over): draws a card of that size. `over` is empty when the mouse is not on it
-    parts(item, wide, high): only for cards with buttons on them, the name and the place of each. `over` is one of those names then
+    parts(item, wide, high): only for cards with buttons on them, the name and the place of each. `over` is one of those names then,
+    with an ! behind it as long as you hold that button down
     """
 
+    WORDS = 90  # the room for the words when there are no cards
     EDGE = 4  # the room around cards that you can click, for the white line around the chosen one
     AHEAD = 300  # so many cards are drawn before you see them. Of a full Market all of them would need a lot of memory
 
@@ -58,6 +60,7 @@ class Grid(QAbstractScrollArea):
         self.chosen = None  # the item that you clicked last
         self._over = -1, ""  # the number of the card below the mouse, and which button on it
         self._mouse: QPointF | None = None
+        self._down: tuple[int, str] | None = None  # the button that you hold down
         self._drawn: dict = {}  # the pictures of the cards and the bars
         self._todo: list[int] = []
         self._idle = QTimer(self, interval=0)
@@ -76,7 +79,7 @@ class Grid(QAbstractScrollArea):
 
     def put(self, groups: list[Group], words: str) -> None:
         """Show these cards. `words` is what it says when there are none."""
-        self._groups, self.words = [group for group in groups if group.items], words
+        self._groups, self.words, self._down = [group for group in groups if group.items or group.name], words, None
         self.items = [item for group in self._groups for item in group.items]
         self._glide.stop()
         self._arrange()
@@ -98,7 +101,7 @@ class Grid(QAbstractScrollArea):
         lefts = [edge + i * (wide + gap) for i in range(across)]
         top, self.places, self.bars, self._over = float(edge), [], [], (-1, "")
         for group in self._groups:
-            top += BETWEEN - gap if self.places else 0
+            top += BETWEEN - gap if self.places or self.bars else 0
             if group.name:
                 self.bars.append((self._snap(QRectF(edge, top, lefts[-1] + wide - edge, BAR)), group))
                 top += BAR + 10
@@ -108,6 +111,7 @@ class Grid(QAbstractScrollArea):
                     size = self.cards.size(item, wide)
                     self.places.append(self._snap(QRectF(left + (wide - size[0]) / 2, top, *size)))
                 top += max(self.cards.height(item, wide) for item in row) + gap
+        top += 0 if self.items else self.WORDS
         high = self.viewport().height()
         self._bar.setPageStep(round(high * ratio))
         self._bar.setSingleStep(round(Glide.NOTCH / 3 * ratio))
@@ -180,7 +184,16 @@ class Grid(QAbstractScrollArea):
             if not hasattr(self.cards, "parts"):
                 self.picked.emit(self.items[number] if number >= 0 else None)
             elif part:
-                self.pressed.emit(self.items[number], part)
+                self._down = number, part
+                self._refresh(number)
+
+    def mouseReleaseEvent(self, event) -> None:
+        """A button does something when you let go of it, just like every other button."""
+        down, self._down = self._down, None
+        if down:
+            self._refresh(down[0])
+            if self._at(event.position()) == down:
+                self.pressed.emit(self.items[down[0]], down[1])
 
     # ---------------------------------------------------------- drawing
 
@@ -217,10 +230,6 @@ class Grid(QAbstractScrollArea):
             self._arrange()
         p, seen = QPainter(self.viewport()), QRectF(event.rect()).translated(0, self._shift)
         p.fillRect(event.rect(), self.back)
-        if not self.items:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            write(p, self.words, self.viewport().width() / 2, self.viewport().height() / 2, 21, theme.SOFT, room=self.viewport().width() - 20)
-            return
         corner = p.deviceTransform().map(QPointF(0, 0))  # with a scaling of 125% this can be half a pixel
         p.translate((round(corner.x()) - corner.x()) / self._ratio, (round(corner.y()) - corner.y()) / self._ratio - self._shift)
         for place, group in self.bars:
@@ -228,7 +237,13 @@ class Grid(QAbstractScrollArea):
                 p.drawPixmap(place.topLeft(), self._picture(group.name, place, lambda q, group=group, place=place: self._draw_bar(q, place, group)))
         for number, place in enumerate(self.places):
             if place.intersects(seen):
-                p.drawPixmap(place.topLeft(), self._card(number, self._over[1] if number == self._over[0] else ""))
+                over = self._over[1] if number == self._over[0] else ""
+                p.drawPixmap(place.topLeft(), self._card(number, over + "!" * (over != "" and self._down == self._over)))
+        if not self.items:  # in the middle of what is left
+            above = self.bars[-1][0].bottom() if self.bars else 0
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            y = (above + max(self.viewport().height(), above + self.WORDS)) / 2
+            write(p, self.words, self.viewport().width() / 2, y, 21, theme.SOFT, room=self.viewport().width() - 20)
         if self.chosen in self.items:
             self._draw_line(p, self.places[self.items.index(self.chosen)])
 

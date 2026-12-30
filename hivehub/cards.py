@@ -61,14 +61,15 @@ def _hanging(box: QRectF, round_by: float) -> QPainterPath:
     return path
 
 
-def draw_button(p: QPainter, box: QRectF, text: str, size: float = 21, look: str = "green", on: bool = False, works: bool = True) -> None:
-    """One like Collect data and Delete, see Button. `on` is whether the mouse is on it."""
-    front, over, edge, ink, around = Button.LOOKS[look]
+def draw_button(p: QPainter, box: QRectF, text: str, size: float = 21, look: str = "green", on: bool = False, works: bool = True, down: bool = False) -> None:
+    """One like Collect data and Delete, see Button. `on` is whether the mouse is on it, and `down` whether you press it."""
+    (front, over, edge, ink, around), low = Button.LOOKS[look], Button.DEEP - 1 if down else 0
     p.save()
     p.setOpacity(1 if works else 0.45)
-    fill_box(p, box, edge, 7)
-    fill_box(p, box.adjusted(0, 0, 0, -Button.DEEP), over if on and works else front, 7)
-    write(p, text, box.center().x(), box.center().y() - Button.DEEP / 2, size, ink, room=box.width() - min(24, box.width() * 0.12), edge=around, thick=3)
+    fill_box(p, box.adjusted(0, low, 0, 0), edge, 7)
+    face = box.adjusted(0, low, 0, low - Button.DEEP)
+    fill_box(p, face, over if on and works else front, 7)
+    write(p, text, face.center().x(), face.center().y(), size, ink, room=box.width() - min(24, box.width() * 0.12), edge=around, thick=3)
     p.restore()
 
 
@@ -87,6 +88,8 @@ class Card(QWidget):
         self._again = QTimer(self)  # a button to change an amount goes on while you hold it
         self._again.timeout.connect(self._click_again)
         self._held = ""
+        self._deep: set[str] = set()  # the parts that are a button like Collect data
+        self._down = ""  # the one of those that you press
         self._entry: QLineEdit | None = None
         self._asked = ""  # the part that you type a text for
         self.setMouseTracking(True)
@@ -149,8 +152,10 @@ class Card(QWidget):
         write(p, text, box.center().x(), box.center().y(), size, "white", room=box.width() - 16, edge="#D03A3620", thick=3.2)
 
     def deep_button(self, p: QPainter, box: QRectF, name: str, text: str, size: float = 21, look: str = "green", works: bool = True) -> None:
-        """One like Collect data and Delete, see Button."""
-        draw_button(p, box, text, size, look, self.spot(p, name if works else "", box), works)
+        """One like Collect data and Delete, see Button. It does something when you let go of it."""
+        if works:
+            self._deep.add(name)
+        draw_button(p, box, text, size, look, self.spot(p, name if works else "", box), works, works and self._down == name)
 
     def ask(self, name: str, text: str, size: float = 27) -> None:
         """Type a new text in the place of a part. Enter keeps it and Esc doesn't."""
@@ -201,6 +206,7 @@ class Card(QWidget):
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         p.scale(self._k, self._k)
         self._spots.clear()
+        self._deep.clear()
         self.draw(p)
 
     def _part_at(self, place: QPointF) -> str:
@@ -222,13 +228,22 @@ class Card(QWidget):
         self.setFocus()
         part = self._part_at(event.position())
         if part and event.button() == Qt.MouseButton.LeftButton:
+            if part in self._deep:
+                self._down = part
+                self.update()
+                return
             if part[0] in "+-":
                 self._held = part
                 self._again.start(420)
             self.clicked.emit(part)
 
-    def mouseReleaseEvent(self, _) -> None:
+    def mouseReleaseEvent(self, event) -> None:
         self._again.stop()
+        down, self._down = self._down, ""
+        if down:
+            self.update()
+            if self._part_at(event.position()) == down:
+                self.clicked.emit(down)
 
     def _click_again(self) -> None:
         if self._held in (name for name, _ in self._spots):
@@ -603,6 +618,7 @@ class BeequipCard(Card):
     User it says which bee wears it, instead of the ones that can."""
 
     WIDTH = 461
+    KEEPS = True  # what every one of this kind has, can't be taken off
     changing = False
 
     @property
@@ -615,8 +631,8 @@ class BeequipCard(Card):
         known, found = BEEQUIPS.get(self.get("Beequip")), []
         for text in map(str, as_list(self.values.get("Modifiers"))):
             bonus, (_, _, size, _, step), buttons = known and known.bonus(text), written(text), ""
-            if self.changing:  # what it always has can't be removed
-                buttons = "x" * (not (bonus and bonus.always)) + "-+" * ("Ability: " not in text or bool(bonus and bonus.one_of))
+            if self.changing:
+                buttons = "x" * (not (self.KEEPS and bonus and bonus.always)) + "-+" * ("Ability: " not in text or bool(bonus and bonus.one_of))
             room = 370 - 34 * len(buttons)
             lines = lines_of(text, size, room - 34 * bool(bonus and bonus.only_caustic))
             found.append(Row(text, lines, 39.0 + (step if self.changing else 39.0) * (len(lines) - 1), bonus, room, buttons))

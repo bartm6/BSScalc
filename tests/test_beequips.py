@@ -1,4 +1,7 @@
 """Collectables > Beequips: what is known about them, their small pictures and their cards."""
+import json
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
@@ -232,3 +235,9 @@ def test_search(beequips):
     assert "Thimble" in found("caustic") and "Pinecone" not in found("caustic")
     assert found("zzz") == [] and "zzz" in beequips.grid.words
     assert len(found("")) == 41
+
+
+def test_what_a_beequip_needs_to_have():
+    """The Market on Cloudflare has to say the same, so that has a test with this file too."""
+    for name, wish, about, good in json.loads(Path(__file__).with_name("needs.json").read_text(encoding="utf-8")):
+        assert BEEQUIPS[name].meets(wish or {}, about) == good, (name, wish, about)

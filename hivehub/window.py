@@ -176,6 +176,7 @@ class Window(QWidget):
         self.shop.opened.connect(lambda: self.tabs.go(MARKET))
         self._on_market, self._on_no_market = self.shop.on_market, self.shop.on_no_market
         self._on_offered, self._on_not_offered = self.shop.on_offered, self.shop.on_not_offered
+        self._on_prices = self._on_no_prices = self.shop.on_prices
         self._on_trades, trades = self.shop.on_trades, self.shop.trades
         self._on_answered, self._on_said, self._on_not_said = trades.on_answered, trades.on_said, trades.on_not_said
         self._on_meet, self._on_arrived = trades.on_meet, trades.on_arrived

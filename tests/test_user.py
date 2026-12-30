@@ -115,6 +115,9 @@ def test_search_your_beequips(window, user):
     found = lambda text: (page.search.entry.setText(text), names(page))[1]
     assert found("rad") == found("convert") == found("beesmas") == found("soft wax") == ["Warm Scarf"] and found("fuzzy") == ["Candy Ring"]
     assert found("zzz") == [] and page.grid.words == "Nothing found for \u201czzz\u201d." and len(found("")) == 2
+    assert [group.name for _, group in page.grid.bars] == ["Non-event", "Beesmas"] and [len(group.items) for _, group in page.grid.bars] == [1, 1]
+    collect(window, SCARF)
+    assert [len(group.items) for _, group in page.grid.bars] == [0, 1]  # the names of those stay
 
 
 # ---------------------------------------------------------- stickers
@@ -131,9 +134,13 @@ def test_your_sticker_book(window, user, make_window):
     assert page.isVisible() and not page.grid.items and page.grid.words == "Press Collect data to see your stickers here."
     window._on_row({"Book": {"Moai": 2, "Red X": 1, "Nothing Like It": 4}, "Stack": {"Red X": True, "Saturn": True, "Moai": False, "Nothing Like It": True}})
     assert shown(page) == [("Red X", 1), ("Moai", 2)], "in the order of the game"
-    assert [group.name for _, group in page.grid.bars] == ["Stickers"] and not any(one.check for one in page.grid.items)
+    kinds = ["Cub Skins", "Hive Skins", "Vouchers", "Stickers"]
+    assert [group.name for _, group in page.grid.bars] == kinds and not any(one.check for one in page.grid.items)  # also of what you don't have
+    page.search.entry.setText("moai")
+    assert [group.name for _, group in page.grid.bars] == kinds and shown(page) == [("Moai", 2)]
+    page.search.entry.clear()
     window._on_row({"Book": {"Moai": 2, "Red X": 1, "Brown Cub Skin": 1, "Basic Red Hive Skin": 1}})
-    assert [group.name for _, group in page.grid.bars] == ["Cub Skins", "Hive Skins", "Stickers"], "like in Collectables"
+    assert [group.name for _, group in page.grid.bars] == kinds, "like in Collectables"
     window._on_row({"Book": {"Moai": 2, "Red X": 1}})
     window.grab()
     window.close()

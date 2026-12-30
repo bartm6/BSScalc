@@ -12,6 +12,14 @@ from .draw import write
 from .grid import Grid, Page
 
 
+def show(one: QWidget, shown: bool, instead: QWidget) -> None:
+    """Show or hide it. When you were typing in there, the keyboard goes to `instead`. Otherwise Collect data gets it, and then the
+    space bar would start that."""
+    if not shown and one.isAncestorOf(instead.window().focusWidget() or instead):
+        instead.setFocus()
+    one.setVisible(shown)
+
+
 class Inside(QWidget):
     """What is on a page. Something else can be on top of all of that, such as what you see when you sell something."""
 
@@ -36,9 +44,7 @@ class Inside(QWidget):
         raise NotImplementedError
 
     def _show(self, one: QWidget, shown: bool) -> None:
-        if not shown and one.isAncestorOf(self.window().focusWidget() or self):
-            self.setFocus()  # otherwise Collect data gets it, and then the space bar would start that
-        one.setVisible(shown)
+        show(one, shown, self)
 
     def resizeEvent(self, _) -> None:
         if self.cover:
@@ -60,7 +66,8 @@ class Covered(Page):
         """The page was filled again."""
 
     def cover(self, one: QWidget | None, hint: str = "") -> None:
-        """Show this in place of the whole page, or the page again. What you search goes to its look_for()."""
+        """Show this in place of the whole page, or the page again. What you search goes to its look_for(), and its leave() goes
+        one step back."""
         entry = self.search.entry
         self.inside.put_on_top(one)
         entry.setPlaceholderText(hint if one else self._hint)
@@ -72,7 +79,7 @@ class Covered(Page):
     def close_one(self) -> None:
         """Close what is open: what is on top of the page, or else what you clicked."""
         if self.inside.cover:
-            self.inside.cover.closed.emit()
+            self.inside.cover.leave()
         else:
             self.open(None)
 
