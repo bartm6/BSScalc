@@ -6,8 +6,8 @@ import time
 import urllib.parse
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, there, until  # noqa: F401
@@ -290,7 +290,8 @@ def test_what_a_listing_says(cloudflare, turn_on, monkeypatch):
     grid = rows(page)
     assert "Brown Cub Skin" in " ".join(written_in(grid, 3)) and "x3" in written_in(grid, 4)
     assert {"2x Kazoo", "Red X", "Bob", "0", "1 minute ago", "Buy", "Make an offer"} <= set(written_in(grid, 3))
-    assert {"1 Star Sign", "Honey King", "27", "@hk_2016  \u00b7  1 minute ago"} <= set(written_in(grid, 7))
+    order = ["Price:", "1 Star Sign", "Honey King", "27", "@hk_2016 \u2022 1 minute ago"]
+    assert [text for text in written_in(grid, 7) if text in order] == order
     assert [row.offer.online for row in grid.items] == [False, False, False, False, True]
     page.listings.kinds.go(1)
     assert {"4 Star Signs", "Eve", "Sell yours", "x2"} <= set(written_in(grid, 11)) and "8" in written_in(grid, 12)
@@ -307,6 +308,29 @@ def test_what_a_listing_says(cloudflare, turn_on, monkeypatch):
     assert opened == ["https://www.roblox.com/users/99/profile"]
 
 
+def test_waxes_and_a_monitor(cloudflare, turn_on, monkeypatch):
+    """A place for every wax, like on the card of a beequip. And whether somebody has HiveHub open."""
+    waxed = {**ON_SCARF, "Waxes": 2, "WaxKinds": ["Soft Wax", "Hard Wax, failed"]}
+    cloudflare.offers = [offer(5, "Warm Scarf", 9, about=waxed), offer(6, "Kazoo", 3, about={"Potential": "5/5", "Modifiers": ["+Ability: Melody"]}, seller="77", name="Eve"), *WANTED]
+    cloudflare.online = [77]
+    window = turn_on()
+    page = show(window, 3, 1)
+    seen = []
+    monkeypatch.setattr(listings, "blend", lambda box, *_, **__: seen.append(box) or QColor("gray"))
+    monkeypatch.setattr(listings, "draw_mark", lambda p, middle, size, worked: seen.append(worked))
+    monkeypatch.setattr(market, "draw_monitor", lambda p, middle, online, wide: seen.append("green" if online else "gray"))
+    for number, more in ((5, [True, False, "gray"]), (6, ["green"])):
+        seen.clear()
+        written_in(rows(page), number)
+        places = [one for one in seen if isinstance(one, QRectF)]
+        assert [one for one in seen if not isinstance(one, QRectF)] == more and len(places) == 5
+        assert all(one.right() < other.left() and one.top() == other.top() for one, other in zip(places, places[1:]))
+    page.listings.kinds.go(1)
+    seen.clear()
+    written_in(rows(page), 13)
+    assert seen == ["gray"]  # on one that somebody wants there is no wax yet
+
+
 def test_only_the_buttons_can_be_clicked(cloudflare, turn_on):
     cloudflare.offers = OFFERS
     window = turn_on()
@@ -314,7 +338,7 @@ def test_only_the_buttons_can_be_clicked(cloudflare, turn_on):
     box, heard = grid.places[0], []
     grid.pressed.connect(lambda row, part: heard.append(part))
     parts = dict(grid.cards.parts(grid.items[0], box.width(), box.height()))
-    assert set(parts) == {"buy", "offer", "profile"}
+    assert set(parts) == {"buy", "offer", "profile"} and parts["offer"].right() < parts["buy"].left() and parts["buy"].bottom() < box.height()
     for where, cursor in ((box.topLeft() + parts["buy"].center(), Qt.CursorShape.PointingHandCursor), (box.topLeft() + QPointF(50, 50), Qt.CursorShape.ArrowCursor)):
         place = QMouseEvent(QEvent.Type.MouseMove, where, grid.viewport().mapToGlobal(where), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
         QApplication.sendEvent(grid.viewport(), place)  # and not QTest.mouseMove(), because then the real mouse can get in between
@@ -340,6 +364,9 @@ def test_every_price_and_size(cloudflare, turn_on):
                 page.listings.kinds.go(kind)
                 grid = rows(page)
                 for row, box in zip(grid.items, grid.places):
+                    middle = grid.cards._middle(row, box.width())
+                    size = grid.cards._wax(middle.width())
+                    assert inside == 0 or 20 < size <= grid.cards.WAX and 5 * size + 4 * grid.cards.APART <= middle.width() + 0.01
                     parts = [place for _, place in grid.cards.parts(row, box.width(), box.height())]
                     assert all(0 <= place.left() and place.right() <= box.width() and place.bottom() <= box.height() for place in parts)
                     assert not any(one.intersects(other) for i, one in enumerate(parts) for other in parts[i + 1 :]), (wide, row)

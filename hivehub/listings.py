@@ -12,11 +12,11 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .beequips import Pictures, by_event
-from .cards import INK, draw_button, draw_mark, fill_box, written
+from .cards import INK, blend, draw_button, draw_mark, fill_box, written
 from .draw import lines_of, picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers
 from .grid import Grid, Group
-from .market import TESTING, Offer, Stall, draw_dot, draw_potential, draw_rep, draw_thing, potential_wide, rep_wide
+from .market import TESTING, Offer, Stall, draw_potential, draw_thing, draw_who, name_wide, potential_wide
 from .mine import Worn
 from .prices import PriceGraph
 from .shelf import Covered, Inside
@@ -44,14 +44,16 @@ class Rows:
 
     WIDE, GAP = 520, 8
     ROOM, TILE, BETWEEN = 8, 100, 12  # around everything in a row, how big the picture with the name is, and what is next to that
-    PRICE, SMALL, WHO, BONUS, BUTTON = 28, 19, 48, 27, 36  # how high is a part of the price, a bonus in it, who it is of, a bonus and a button
+    PRICE, SMALL, WHO, BONUS, BUTTON = 28, 19, 50, 27, 36  # how high is a part of the price, a bonus in it, who it is of, a bonus and a button
+    TITLE, EDGE = 24, 6  # how high the word "Price:" is, and the room around the price in its dark box
+    WAXES, WAX, APART = 5, 34, 6  # so many waxes can be used on a beequip, how big the place for one is, and the room between those
 
     SELL = (("sell", "Sell yours", "green"),)
     NOTHING = (("", "You don't have it", "green"),)
     ASKED = (("", "Waiting for a yes", "light"), ("stop", "Stop", "red"))
     MEET = (("go", "Go to the server", "green"), ("stop", "Stop", "red"))
     OWN = (("change", "Change", "light"), ("out", "Take it out", "red"))
-    TRY = (("try", "Test Buy", "light"), ("offer", "Test an offer", "light"))  # with yourself
+    TRY = (("offer", "Test an offer", "light"), ("try", "Test Buy", "light"))  # with yourself
     TRY_SELLING = (("try", "Test Sell yours", "light"),)
 
     # ---------------------------------------------------------- where everything is
@@ -65,11 +67,11 @@ class Rows:
             return [cls.OWN, *([trade or (cls.TRY_SELLING if row.offer.buying else cls.TRY)] if TESTING else [])]
         if row.offer.buying:
             return [trade or (cls.NOTHING if row.lacks else cls.SELL)]
-        return [trade or (("" if row.lacks else "buy", "Buy", "green"), ("offer", "Make an offer", "light"))]
+        return [trade or (("offer", "Make an offer", "light"), ("" if row.lacks else "buy", "Buy", "green"))]
 
     @classmethod
     def _price_high(cls, row: Row) -> float:
-        return sum(cls.PRICE + cls.SMALL * len(part.bonuses) for part in row.offer.price)
+        return cls.TITLE + 2 * cls.EDGE + sum(cls.PRICE + cls.SMALL * len(part.bonuses) for part in row.offer.price)
 
     @classmethod
     def _right_high(cls, row: Row) -> float:
@@ -78,8 +80,15 @@ class Rows:
     @classmethod
     def height(cls, row: Row, wide: float) -> float:
         offer = row.offer
-        middle = len(offer.all_bonuses) * cls.BONUS - 3 + 30 * bool(offer.waxes) + 24 * offer.buying
+        middle = len(offer.all_bonuses) * cls.BONUS - 3 + 24 * offer.buying
+        if offer.beequip and not offer.buying:
+            middle += 10 + cls._wax(cls._middle(row, wide).width())
         return 2 * cls.ROOM + max(cls.TILE, middle, cls._right_high(row))
+
+    @classmethod
+    def _wax(cls, wide: float) -> float:
+        """How big the place for a wax is. All of them fit next to each other."""
+        return min(cls.WAX, (wide - cls.APART * (cls.WAXES - 1)) / cls.WAXES)
 
     @classmethod
     def size(cls, row: Row, wide: float) -> tuple[float, float]:
@@ -91,6 +100,12 @@ class Rows:
         room = wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN
         part = max(186, min(280, room * 0.45)) if row.offer.beequip else room
         return QRectF(wide - cls.ROOM - part, cls.ROOM, part, 0)
+
+    @classmethod
+    def _middle(cls, row: Row, wide: float) -> QRectF:
+        """Where what is on a beequip starts, and how wide that part is."""
+        left = cls.ROOM + cls.TILE + cls.BETWEEN
+        return QRectF(left, cls.ROOM, cls._right(row, wide).left() - cls.BETWEEN - left, 0)
 
     @classmethod
     def _places(cls, row: Row, wide: float, high: float) -> list[tuple[str, str, str, QRectF]]:
@@ -109,8 +124,8 @@ class Rows:
     @classmethod
     def parts(cls, row: Row, wide: float, high: float) -> list[tuple[str, QRectF]]:
         """What you can click: the buttons, and the name of somebody else."""
-        right = cls._right(row, wide)
-        name = QRectF(right.left(), right.top() + cls._price_high(row), right.width() - 60, 26)
+        right, offer = cls._right(row, wide), row.offer
+        name = QRectF(right.left(), right.top() + cls._price_high(row) + 5, name_wide(offer.name, offer.rep, 17.5, right.width()) + 4, 24)
         return [(part, box) for part, _, _, box in cls._places(row, wide, high) if part] + [("profile", name)] * (not row.own)
 
     # ---------------------------------------------------------- drawing
@@ -124,8 +139,7 @@ class Rows:
         (cls._draw_beequip if offer.beequip else cls._draw_sticker)(p, offer)
         p.restore()
         if offer.beequip:
-            left = cls.ROOM + cls.TILE + cls.BETWEEN
-            cls._draw_bonuses(p, offer, QRectF(left, cls.ROOM, right.left() - cls.BETWEEN - left, high - 2 * cls.ROOM))
+            cls._draw_bonuses(p, offer, cls._middle(row, wide))
         cls._draw_right(p, row, right, over)
         for part, text, look, box in cls._places(row, wide, high):
             draw_button(p, box, text, 16, look, bool(part) and part == over.rstrip("!"), bool(part), bool(part) and over == f"{part}!")
@@ -164,41 +178,48 @@ class Rows:
             fill_box(p, strip, "#7C8B96", 5)
             write(p, text, strip.left() + 9, strip.center().y(), 17, colour, "bold", "left", room=strip.width() - 16, edge=edge, thick=2.6)
             y += cls.BONUS
-        for i, wax in enumerate(offer.waxes):
-            kind, _, failed = wax.partition(", ")
-            middle = QPointF(box.left() + 14 + 32 * i, y + 13)
-            put_picture(p, picture("rewards", kind), middle, 26)
-            draw_mark(p, middle + QPointF(9, 8), 13, not failed)
+        if not offer.buying:
+            cls._draw_waxes(p, offer.waxes, box.left(), y - 3 + 10, cls._wax(box.width()))
+
+    @classmethod
+    def _draw_waxes(cls, p: QPainter, waxes: tuple[str, ...], left: float, top: float, size: float) -> None:
+        """In the same way as on the card of a beequip. The places that aren't used are empty."""
+        for i in range(cls.WAXES):
+            place = QRectF(left + (size + cls.APART) * i, top, size, size)
+            fill_box(p, place, blend(place, "#75808C", "#8B98A0", down=True), size * 0.17)
+            if i < len(waxes):
+                kind, _, failed = waxes[i].partition(", ")
+                put_picture(p, picture("rewards", kind), place.center() - QPointF(size * 0.03, 0), size * 0.86)
+                draw_mark(p, place.center() + QPointF(size * 0.29, size * 0.2), size * 0.36, not failed)
 
     @classmethod
     def _draw_price(cls, p: QPainter, row: Row, right: QRectF) -> float:
-        """What you don't have of it is red, like in the shops of the game. Gives where it ends."""
-        y, lacks = right.top(), () if row.offer.buying else row.lacks
+        """In a dark box. What you don't have of it is red, like in the shops of the game. Gives where it ends."""
+        write(p, "Price:", right.left() + 1, right.top() + 10, 18, "white", side="left", edge=theme.INK, thick=3)
+        box = QRectF(right.left(), right.top() + cls.TITLE, right.width(), cls._price_high(row) - cls.TITLE)
+        fill_box(p, box, QColor(20, 28, 36, 120), 7)
+        left, wide, y = box.left() + 8, box.width() - 16, box.top() + cls.EDGE
+        lacks = () if row.offer.buying else row.lacks
         for i, part in enumerate(row.offer.price):
-            draw_thing(p, part.name, QPointF(right.left() + 14, y + 12.5), 28)
-            label = potential_wide(part.potential, not row.offer.buying)
-            room = right.width() - 36 - (label + 7) * bool(label)
-            write(p, part.words, right.left() + 34, y + 12.5, 18, "#FFA79C" if i in lacks else "white", "bold", "left", room, theme.INK, 3)
-            draw_potential(p, right.left() + 41 + min(room, wide_of(part.words, 18, "bold")), y + 12.5, part.potential, not row.offer.buying)
+            middle, label = y + cls.PRICE / 2, potential_wide(part.potential, not row.offer.buying)
+            draw_thing(p, part.name, QPointF(left + 14, middle), 28)
+            room = wide - 36 - (label + 7) * bool(label)
+            write(p, part.words, left + 34, middle, 18, "#FFA79C" if i in lacks else "white", "bold", "left", room, theme.INK, 3)
+            draw_potential(p, left + 41 + min(room, wide_of(part.words, 18, "bold")), middle, part.potential, not row.offer.buying)
             y += cls.PRICE
             for text in part.bonuses:
                 colour, edge, *_ = written(text)
-                write(p, text, right.left() + 34, y + 7, 14.5, colour, "bold", "left", right.width() - 36, edge, 2.4)
+                write(p, text, left + 34, y + 7, 14.5, colour, "bold", "left", wide - 36, edge, 2.4)
                 y += cls.SMALL
-        return y
+        return box.bottom()
 
     @classmethod
     def _draw_right(cls, p: QPainter, row: Row, right: QRectF, over: str) -> None:
-        """The price, and below that the name with a dot behind it, and the rep."""
-        offer, y = row.offer, cls._draw_price(p, row, right) + 14
-        size = rep_wide(offer.rep, 15) + 14
-        label = QRectF(right.right() - size, y - 11, size, 22)
-        fill_box(p, label, QColor(0, 0, 0, 64), 6)
-        draw_rep(p, label.right() - 7, y + 0.5, offer.rep, 15, "#FFE280")
-        name, room = "You" if row.own else offer.name, label.left() - right.left() - 26
-        write(p, name, right.left() + 1, y, 17.5, "#FFF3B0" if over.startswith("profile") else "white", side="left", room=room, edge=theme.INK, thick=3)
-        draw_dot(p, QPointF(right.left() + min(room, wide_of(name, 17.5)) + 14, y + 0.5), offer.online, 6)
-        username = "" if row.own or offer.username.lower() == offer.name.lower() else f"@{offer.username}  \u00b7  "
+        """The price, and below that who it is of."""
+        offer, y = row.offer, cls._draw_price(p, row, right) + 17
+        colours = "#FFF3B0" if over.startswith("profile") else "white", "#FFE280"
+        draw_who(p, right.left() + 1, y, offer, 17.5, right.width() - 1, "You" * row.own, colours, edge=theme.INK, thick=3)
+        username = "" if row.own or offer.username.lower() == offer.name.lower() else f"@{offer.username} \u2022 "
         write(p, username + row.ago, right.left() + 1, y + 20, 13.5, "#E3E9ED", side="left", room=right.width())
 
 

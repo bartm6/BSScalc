@@ -12,7 +12,7 @@ from PySide6.QtGui import QCursor, QGuiApplication, QPainter
 
 from .cards import INK, LIGHT, Card, blend, fill_box, framed, written
 from .draw import draw_stars, lines_of, picture, put_picture, write
-from .market import Offer, draw_dot, draw_potential, draw_rep, draw_thing, potential_wide, rep_wide
+from .market import Offer, draw_potential, draw_thing, draw_who, potential_wide
 from .widgets import wide_of
 
 
@@ -139,10 +139,7 @@ class Popup(Card):
         if says.who:
             box = QRectF(20, y, 421, 44)
             fill_box(p, box, LIGHT, 14)
-            draw_rep(p, box.right() - 14, box.center().y() + 0.5, says.rep, 20)
-            room = 421 - 28 - rep_wide(says.rep, 20) - 36
-            write(p, says.who, box.left() + 14, box.center().y() + 0.5, 20, INK, side="left", room=room)
-            draw_dot(p, QPointF(box.left() + 14 + min(room, wide_of(says.who, 20)) + 16, box.center().y()), says.online, 7)
+            draw_who(p, box.left() + 14, box.center().y() + 0.5, says, 20, 421 - 28, says.who)
             y += 56
         busy, many = self.values.get("Busy"), len(says.buttons)
         each = (421 - 10 * (many - 1)) / max(1, many)

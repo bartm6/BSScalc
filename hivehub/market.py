@@ -11,11 +11,10 @@ import time
 from typing import TYPE_CHECKING, Callable, Iterable, NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QPainter
 
-from . import theme
 from .cards import INK, LIGHT, fill_box
-from .draw import draw_star, picture, put_picture, write
+from .draw import draw_star, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers_by_name
 from .widgets import wide_of
 
@@ -26,7 +25,7 @@ log = logging.getLogger(__name__)
 LOOKING = "Looking what is in the Market\u2026"
 CLOSED = "The Market can't be reached now."
 TESTING = True  # you can trade with yourself, to try how that works. TESTING in wrangler.jsonc has to be the same
-THERE, AWAY = "#3FA0FF", "#A9B4BB"  # the dot of somebody who has HiveHub open, and of who hasn't
+THERE, AWAY = "#3BD767", "#A9B4BB"  # the monitor of somebody who has HiveHub open, and of who hasn't
 
 
 About = tuple[tuple[str, object], ...]  # what is on a beequip, or what it needs to have when it's one that somebody wants
@@ -235,23 +234,47 @@ class Stall:
 # ---------------------------------------------------------- how a price looks
 
 
-def draw_dot(p: QPainter, middle: QPointF, online: bool, r: float) -> None:
-    """Blue when somebody has HiveHub open, and otherwise gray."""
-    p.setPen(QPen(QColor(theme.INK), r * 0.34))
+def draw_monitor(p: QPainter, middle: QPointF, online: bool, wide: float) -> None:
+    """Green when somebody has HiveHub open, and otherwise gray."""
+    k = wide / 20
+    p.setPen(round_pen(INK, 2.4 * k))
     p.setBrush(QColor(THERE if online else AWAY))
-    p.drawEllipse(middle, r, r)
+    for x, y, w, h, r in ((-1.7, 3, 3.4, 5, 0), (-5.5, 6.4, 11, 2.4, 1), (-10, -8.6, 20, 12.8, 2.6)):  # what it stands on, and the screen
+        p.drawRoundedRect(QRectF(middle.x() + x * k, middle.y() + y * k, w * k, h * k), r * k, r * k)
 
 
 def rep_wide(rep: int, size: float) -> float:
     return size * 1.4 + wide_of(str(rep), size)
 
 
-def draw_rep(p: QPainter, right: float, y: float, rep: int, size: float, colour: str = INK) -> None:
-    """A yellow star with the number of people that they sold something to. It ends at `right`."""
-    middle = QPointF(right - rep_wide(rep, size) + size * 0.55, y - size * 0.03)
+def draw_rep(p: QPainter, left: float, y: float, rep: int, size: float, colour: str = INK, **more) -> None:
+    """A yellow star with the number of people that they sold something to."""
+    middle = QPointF(left + size * 0.55, y - size * 0.03)
     draw_star(p, middle, size * 0.72, INK)
     draw_star(p, middle, size * 0.5, "#FFD83A")
-    write(p, str(rep), right, y, size, colour, side="right")
+    write(p, str(rep), left + rep_wide(rep, size), y, size, colour, side="right", **more)
+
+
+def _smaller(name: str, rep: int, size: float, room: float) -> float:
+    """How much smaller somebody has to be written, so that everything about them fits in this room."""
+    return min(1, room / (wide_of(name, size) + rep_wide(rep, size) + 2.4 * size))
+
+
+def name_wide(name: str, rep: int, size: float, room: float) -> float:
+    return wide_of(name, size) * _smaller(name, rep, size, room)
+
+
+def draw_who(p: QPainter, left: float, y: float, one, size: float, room: float, name: str = "", colours=(INK, INK), **more) -> None:
+    """Somebody's name with their rep behind it, and a monitor that says whether they have HiveHub open."""
+    name = name or one.name
+    wide, k = wide_of(name, size), _smaller(name, one.rep, size, room)
+    p.save()
+    p.translate(left, y)
+    p.scale(k, k)
+    write(p, name, 0, 0, size, colours[0], side="left", **more)
+    draw_rep(p, wide + size * 0.6, 0, one.rep, size, colours[1], **more)
+    draw_monitor(p, QPointF(wide + rep_wide(one.rep, size) + 1.8 * size, 0), one.online, size * 1.2)
+    p.restore()
 
 
 def draw_thing(p: QPainter, name: str, middle: QPointF, size: float) -> None:

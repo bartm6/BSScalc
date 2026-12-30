@@ -79,7 +79,7 @@ the trades where they were sold themselves. As long as something in a price was 
 
 To put something there, log in and click **New offer**. First you choose whether you want to sell or to buy, then what, and then
 the price. For your own things you can also click **Sell** on their card in the tab User. A price is a number of Star Signs, up to
-4 items, or both. Everybody can see your Roblox name and username with it, a star with your rep, and a dot that is blue as long as
+4 items, or both. Everybody can see your Roblox name and username with it, a star with your rep, and a monitor that is green as long as
 you have HiveHub open.
 
 - What you sell and what you give has to be yours, going by what Collect data found, and not more than you have. When it doesn't
