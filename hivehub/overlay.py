@@ -4,6 +4,8 @@ Clicks go through it, and screenshots leave it out. So the game and the macro do
 """
 from __future__ import annotations
 
+from typing import Callable
+
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
@@ -13,13 +15,15 @@ from .draw import lines_of, write
 
 EDGE, YELLOW, INK, RED, GREEN = "#4A3A12", "#FFE85D", "#1B2A35", "#C62F24", "#2E8B47"
 WARNING = "PLEASE DON'T TOUCH THE MOUSE OR KEYBOARD WHILE RUNNING"
+ASKING = "PRESS F11 TO MAKE ROBLOX FULL SCREEN"
 FIRST = 2.4  # seconds that the big warning stays
 
 
 class Overlay(QWidget):
     """Big in the middle at first, and then a smaller one at the right side of the game."""
 
-    moved = Signal()  # it just went from the middle to the side
+    leaves = Signal()  # it's still in the middle, and now goes to the side
+    moved = Signal()  # it just went there
 
     def __init__(self, game) -> None:
         super().__init__(
@@ -33,21 +37,27 @@ class Overlay(QWidget):
         self.seen_by_macro = False  # whether it shows up on the pictures that the macro takes
         self._look = self._title = self._detail = ""
         self._part, self._count = 0.0, ""  # how full the bar is, and the words in it
+        self._ready: Callable[[], bool] = lambda: True
         self._later = QTimer(self, singleShot=True)
         self._later.timeout.connect(self._next)
+        self._area = None  # where the game was when this got its place
+        self._follow = QTimer(self, interval=150)
+        self._follow.timeout.connect(self._stay_on_it)
 
     # ---------------------------------------------------------- where it is
 
     def _place(self, look: str) -> bool:
         """Put it on the game. Gives False when there is no room for it."""
-        _, _, width, height = self._game.area()
+        self._area = self._game.area()
+        _, _, width, height = self._area
         s = self._game.scale()
-        if look == "warning":
+        if look in ("warning", "asking"):
             wide, high = min(width * 0.62, 900 * s), min(height * 0.4, 330 * s)
             left, top = (width - wide) / 2, (height - high) / 2
         else:
-            # The macro looks at the hive and at the texts next to it. Right of those is room for the overlay.
-            free = width / 2 - 533 * height / 2160 - 440 * s
+            # The macro looks at the hive and at the texts next to it. Right of those is room for the overlay. A hive with only 25
+            # slots is a lot bigger on the screen.
+            free = width / 2 - (940 if self.seen_by_macro else 533) * height / 2160 - 440 * s
             wide = min(430 * s, (free if self.seen_by_macro else max(free, 330 * s)) - 24 * s)
             high = wide * 0.68
             if wide < 190 * s:
@@ -62,23 +72,36 @@ class Overlay(QWidget):
             self.show()
             self._place(look)  # Windows only accepts everything once it shows
             self.update()
+            self._follow.start()
         else:
             self.hide()
+            self._follow.stop()
+
+    def _stay_on_it(self) -> None:
+        """The game can get another size, for example when it becomes full screen."""
+        if self._game.find() and self._game.area() != self._area:
+            self._change(self._look)
 
     # ---------------------------------------------------------- what it says
 
-    def begin(self) -> None:
-        self.seen_by_macro = False
+    def begin(self, ready: Callable[[], bool]) -> None:
+        """`ready` says whether Roblox is full screen. Until then this stays in the middle, and asks you to do that."""
+        self.seen_by_macro, self._ready = False, ready
         self.step("Starting", "", None)
         self._change("warning")
         self._later.start(round(FIRST * 1000))
 
     def _next(self) -> None:
-        if self._look == "warning":
+        if self._look not in ("warning", "asking"):
+            self._change("")
+        elif self._ready():
+            self.leaves.emit()
             self._change("working")
             self.moved.emit()
         else:
-            self._change("")
+            if self._look == "warning":
+                self._change("asking")
+            self._later.start(250)
 
     def step(self, title: str, detail: str, part: float | None) -> None:
         """With a part (0 to 1) the detail is in the bar, such as 14 / 50."""
@@ -114,23 +137,24 @@ class Overlay(QWidget):
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
         p.fillRect(self.rect(), Qt.GlobalColor.transparent)
         p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
-        if self._look == "warning":
+        if self._look in ("warning", "asking"):
             p.scale(self.width() / 900, self.width() / 900)
-            self._draw_warning(p, self.height() * 900 / self.width())
+            self._draw_warning(p, self.height() * 900 / self.width(), self._look == "asking")
         elif self._look:
             p.scale(self.width() / 430, self.width() / 430)
             self._draw_working(p, self.height() * 430 / self.width())
 
-    def _draw_warning(self, p: QPainter, high: float) -> None:
+    def _draw_warning(self, p: QPainter, high: float, asking: bool) -> None:
         framed(p, QRectF(0, 0, 900, high), EDGE, YELLOW, 7)
-        self._draw_hands_off(p, QPointF(132, high / 2 - 16), 1.0)
-        lines = lines_of(WARNING, 58, 600, "title")
+        (self._draw_f11 if asking else self._draw_hands_off)(p, QPointF(132, high / 2 - 16))
+        lines = lines_of(ASKING if asking else WARNING, 58, 600, "title")
         y = high / 2 - 18 - (len(lines) - 1) * 31
         for line in lines:
             write(p, line, 252, y, 58, INK, side="left", room=625)
             y += 62
         fill_box(p, QRectF(7, high - 51, 886, 44), EDGE)
-        write(p, "Starting soon. Press F3 to stop", 450, high - 29, 25, "white", room=860)
+        words = "Then it goes on by itself. Press F3 to stop" if asking else "Starting soon. Press F3 to stop"
+        write(p, words, 450, high - 29, 25, "white", room=860)
 
     def _draw_working(self, p: QPainter, high: float) -> None:
         head = {"paused": "PAUSED", "done": "DONE"}.get(self._look, "DON'T TOUCH THE MOUSE OR KEYBOARD")
@@ -157,11 +181,17 @@ class Overlay(QWidget):
         write(p, "Press F3 to stop", 215, high - 33, 22, "#4C4320", room=392)
 
     @staticmethod
-    def _draw_hands_off(p: QPainter, middle: QPointF, k: float) -> None:
+    def _draw_f11(p: QPainter, middle: QPointF) -> None:
+        """That key of a keyboard."""
+        for down, size, colour in ((10, 156, INK), (0, 156, INK), (-2, 140, "white")):
+            fill_box(p, QRectF(middle.x() - size / 2, middle.y() - size / 2 + down, size, size), colour, 24 if size > 150 else 17)
+        write(p, "F11", middle.x(), middle.y() - 2, 62, INK, room=124)
+
+    @staticmethod
+    def _draw_hands_off(p: QPainter, middle: QPointF) -> None:
         """A mouse with a red line through it."""
         p.save()
         p.translate(middle)
-        p.scale(k, k)
         p.setPen(QPen(QColor(INK), 8))
         p.setBrush(QColor("white"))
         p.drawRoundedRect(QRectF(-34, -55, 68, 110), 34, 34)

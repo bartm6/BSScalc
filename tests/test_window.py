@@ -382,7 +382,7 @@ def test_the_bar_on_top_of_the_game(window):
     assert window.overlay._part == 0 and not window.overlay._count
     window._on_step("Collecting hive data", "14 / 50", 0.28)
     assert window.overlay._part == 0.28 and window.overlay._count == "14 / 50"
-    for look in ("warning", "working", "paused", "done"):
+    for look in ("warning", "asking", "working", "paused", "done"):
         window.overlay._change(look)
         window.overlay.grab()
     window._on_paused()
@@ -440,6 +440,51 @@ def test_stop_while_it_waits(window, monkeypatch, look, how):
     press(window.go)
     until(lambda: started)
     assert window._playing and window.go.text().startswith("Stop")
+
+
+def test_roblox_becomes_full_screen(window, monkeypatch):
+    """F11 does that. When it doesn't, you have to do it yourself, and then it goes on."""
+    game, started = window._game, []
+    monkeypatch.setattr(overlay, "FIRST", 0.05)
+    monkeypatch.setattr(window._runner, "start", started.append)
+    window._soon.setInterval(20)
+    press(window.go)
+    until(lambda: started)
+    assert game.pressed == []  # it already was, and F11 would undo that
+    window._on_finished("stopped", "Stopped.", "")
+
+    game.full = False
+    press(window.go)
+    until(lambda: window.overlay._look == "asking")
+    window.overlay.grab()
+    QTest.qWait(600)
+    assert game.pressed == ["f11"] and len(started) == 1 and window._playing
+    game.full = True
+    until(lambda: len(started) == 2)
+    assert window.overlay._look == "working" and game.pressed == ["f11"]
+    window._on_finished("done", "Done.", "")
+
+    game.full = game.front = False  # Windows doesn't always put it in front
+    press(window.go)
+    until(lambda: window.overlay._look == "asking")
+    assert game.pressed == ["f11"]
+    game.front = True
+    until(lambda: game.pressed == ["f11", "f11"])
+    window._stop()
+    assert not window._playing and not window.overlay.isVisible() and not window.overlay._later.isActive() and len(started) == 2
+
+
+def test_the_bar_stays_on_the_game(window, monkeypatch):
+    """Also when the game gets another size."""
+    places = []
+    monkeypatch.setattr(type(window._game), "cover", lambda self, widget, *place, hidden=True: places.append(place) or True)
+    press(window.go)
+    places.clear()
+    monkeypatch.setattr(type(window._game), "area", lambda self: (0, 0, 3840, 2160))
+    until(lambda: places)
+    left, top, wide, high = places[-1]
+    assert abs(left + wide / 2 - 1920) < 2 and abs(top + high / 2 - 1080) < 2
+    window._stop()
 
 
 def test_the_line_around_a_combo(window):

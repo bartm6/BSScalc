@@ -136,6 +136,7 @@ class Window(QWidget):
         self._watch = Watch(game, camera, self._runner.reader, self._diary, tell)
         self._playing = False
         self._free = False  # whether you can already use the mouse again
+        self._pressed_f11 = False
         self._new = False  # whether the next bee is the first one of a new hive
         self.mine = Mine()  # what you collected the last time, without what you changed in the hive after that
         self._before: tuple[Button, Contents] | None = None  # the button of the hive that you clicked just now, and what was in it
@@ -195,6 +196,7 @@ class Window(QWidget):
 
         self._soon = QTimer(self, interval=round(WAIT * 1000), singleShot=True, timerType=Qt.TimerType.PreciseTimer)
         self._soon.timeout.connect(self._start)
+        self.overlay.leaves.connect(self._look_for_overlay)
         self.overlay.moved.connect(self._soon.start)
         self._keys = QTimer(self, interval=50)  # looks at F3 until the macro does that itself
         self._keys.timeout.connect(lambda: self._game.stop_key_pressed() and self._stop())
@@ -316,9 +318,21 @@ class Window(QWidget):
         self._set_playing(True)
         self._runner.prepare()
         self._game.bring_to_front()  # before the overlay shows, so that nothing of this window stays in front
-        self.overlay.begin()  # and a second after that one went to the side, the macro starts
+        self._pressed_f11 = False
+        self._fills_screen()
+        self.overlay.begin(self._fills_screen)  # and a second after that one went to the side, the macro starts
         self._keys.start()
-        QTimer.singleShot(140, self._look_for_overlay)
+
+    def _fills_screen(self) -> bool:
+        """Whether Roblox is full screen. When it isn't, this presses F11 for that. But only once, because the next time it would
+        go back."""
+        if not self._game.find() or self._game.is_full_screen():
+            return True
+        if not self._pressed_f11 and self._game.in_front():
+            self._pressed_f11 = True
+            self._game.press("f11")
+            log.info("Pressed F11 to make Roblox full screen")
+        return False
 
     def _start(self) -> None:
         self._keys.stop()

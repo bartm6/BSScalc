@@ -33,8 +33,11 @@ OLD_FILES = "collected.json", "stickers.json"  # what you collected was in these
 class Game:
     """Roblox, but without a game in it."""
 
-    open = True
+    open = full = front = True
     stop_key = False
+
+    def __init__(self):
+        self.pressed = []
 
     def find(self):
         return self.open
@@ -46,7 +49,16 @@ class Game:
         return 1.0
 
     def bring_to_front(self):
-        return True
+        return self.front
+
+    def in_front(self):
+        return self.front
+
+    def is_full_screen(self):
+        return self.full
+
+    def press(self, key):
+        self.pressed.append(key)
 
     def let_go(self):
         pass

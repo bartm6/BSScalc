@@ -94,6 +94,36 @@ def place(width: int, scale: float) -> tuple[int, int, int, int]:
     return width // 2 + left, top, wide, high
 
 
+# The left and right side of the dark fields behind Honey and Pollen, counted from the middle of the game at 100%
+SIDES = np.array([-241, -20, 59, 280])
+
+
+def scale_of(top: np.ndarray, about: float) -> float:
+    """How big the game draws its texts and buttons: 1.5 is 150%. That should be the display scaling of Windows. When the fields
+    behind your honey and pollen say something else, that is right. `top` is a picture of the top of the game, over its whole width.
+    """
+    high, wide = top.shape[:2]
+
+    def fits(scale: float) -> float:
+        rows = np.linspace(29 * scale, 50 * scale, 8).astype(int)
+        across = wide / 2 + SIDES * scale
+        if rows[-1] >= high or across[-1] + 4 * scale >= wide:
+            return 0.0
+        beside, inside = (
+            np.median(top[rows][:, np.rint(across + away * 3 * scale).astype(int)].mean(axis=2), axis=0) for away in (np.array([-1, 1, -1, 1]), np.array([1, -1, 1, -1]))
+        )
+        return float((beside - inside).min())  # the box around a field is a lot lighter than the field
+
+    if fits(about) > 40:
+        return about
+    tries = [(fits(scale), scale) for scale in np.geomspace(0.5, 4, 600)]
+    most = max(tries)[0]
+    if most < 40:
+        return about
+    scale = float(np.median([scale for fit, scale in tries if fit > most * 0.8]))
+    return round(scale * 20) / 20 if abs(scale * 20 - round(scale * 20)) < 0.4 else scale  # Windows doesn't have 1.507
+
+
 # ---------------------------------------------------------- keeping them
 
 

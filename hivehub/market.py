@@ -14,7 +14,7 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QPainter
 
 from .cards import INK, LIGHT, fill_box
-from .draw import draw_star, picture, put_picture, round_pen, write
+from .draw import draw_star, grayed, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers_by_name
 from .widgets import wide_of
 
@@ -277,9 +277,9 @@ def draw_who(p: QPainter, left: float, y: float, one, size: float, room: float, 
     p.restore()
 
 
-def draw_thing(p: QPainter, name: str, middle: QPointF, size: float) -> None:
+def draw_thing(p: QPainter, name: str, middle: QPointF, size: float, gray: bool = False) -> None:
     """A sticker or a beequip in a price. Without a name it's any Star Sign, and that is a few of them together."""
-    found = picture("beequips" if name in BEEQUIPS else "stickers", name) if name else picture("rewards", "Star Signs")
+    found = (grayed if gray else picture)(*(("beequips" if name in BEEQUIPS else "stickers", name) if name else ("rewards", "Star Signs")))
     if found:
         put_picture(p, found, middle, size * (min(1, found.width() / found.height()) if name else 1.15))
 

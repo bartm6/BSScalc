@@ -17,6 +17,7 @@ import numpy as np
 from . import book, comb, facts
 from .honey import place as honey_place
 from .honey import read as read_honey
+from .honey import scale_of
 from .reader import Reader, has_words, to_number
 
 log = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ class Tools:
     def __init__(self, game, camera, reader: Reader, stop: threading.Event, tell: Callable[..., None], second: Reader | None = None) -> None:
         self._game, self._camera, self._reader, self._stop, self._tell = game, camera, reader, stop, tell
         self._second = second or reader
+        self._scale: float | None = None
         self._paused = 0.0  # seconds spent paused so far
         self._busy = True  # whether it needs the game, or only reads pictures that it already has
         self._helper: threading.Thread | None = None
@@ -212,8 +214,13 @@ class Tools:
         return self._game.area()[3]
 
     def scale(self) -> float:
-        """The display scaling of Windows: 1.5 means 150%."""
-        return self._game.scale()
+        """How big the game draws its texts and buttons: 1.5 means 150%. That is the display scaling of Windows, unless the honey
+        counter of the game shows that it's something else."""
+        if self._scale is None:
+            windows = self._game.scale()
+            self._scale = scale_of(self.look(0, 0, None, 60 * 4).pixels, windows)
+            log.info("The window is %s by %s, at %.0f%%. Windows says %.0f%%", self.width(), self.height(), self._scale * 100, windows * 100)
+        return self._scale
 
     def look(self, x: float = 0, y: float = 0, w: float | None = None, h: float | None = None) -> Picture:
         """Take a picture of a part of the game window, or of all of it."""
@@ -282,18 +289,27 @@ class Tools:
         """How many pixels a list was scrolled between two pictures of it. None when that was too far to tell."""
         return book.moved(before.pixels, after.pixels)
 
-    def find_hive(self, picture: Picture) -> list:
-        """Where your open hive is on a picture of the whole game: [size, right, down, slots]. The game doesn't always show
-        it at the same size. `slots` is how many slots are unlocked in each of the 5 columns, from the bottom to the top."""
-        place = comb.find(picture.pixels)
-        slots = comb.slots(picture.pixels, place)
-        log.info("Hive %.3f of its usual size, %.0f to the right, %.0f down, fits %.2f, slots %s", *place, slots)
-        if place[3] <= comb.POOR or max(slots) - min(slots) > 1:
-            slots = [10] * 5  # this can't be right, so rather look at too many slots than miss a bee
-        return [*place[:3], slots]
+    def find_hive(self, seconds: float = 3) -> list | None:
+        """Where your open hive is: [a picture of the whole game, size, right, down, slots], or None when it isn't there. The game
+        comes closer to a hive with fewer slots, so that is different for everybody. It can still be busy with that, so the hive
+        has to be at the same place on two pictures. `slots` is how many slots are unlocked in each of the 5 columns, from the
+        bottom to the top."""
+        end = self.clock() + seconds
+        while True:
+            picture = self.look()
+            place = comb.find(picture.pixels)
+            log.info("Hive %.3f of its usual size, %.0f to the right, %.0f down, about %.1f bees", *place)
+            again, late = self.look(), self.clock() > end
+            if place[3] >= comb.POOR and (late or comb.is_still_there(picture.pixels, again.pixels, place)):
+                slots = comb.slots(again.pixels, place)
+                log.info("These slots are unlocked: %s", slots)
+                return [again, *place[:3], slots]
+            if late:
+                return None
+            self.wait(0.1)
 
     def lit(self, picture: Picture, place: list, column: int, row: int) -> bool:
-        """Whether a bee is gifted, because then the edges of its cell light up. `place` is what find_hive() gave."""
+        """Whether a bee is gifted, because then the edges of its cell light up. `place` is the size, right and down of find_hive()."""
         return comb.lit(picture.pixels, column, row, place)
 
     # ---------------------------------------------------------- what is known about the game
@@ -329,16 +345,14 @@ class Tools:
 
     def honey(self) -> int | None:
         """The honey that you have now, from the top of the game."""
-        found = None
         for _ in range(3):
             self._need_game()
             found, sure = read_honey(self._camera.picture(*honey_place(self.width(), self.scale())), self._reader, self.scale())
+            log.info("Honey %s%s", found, "" if sure else ", but not sure")
             if sure:
-                break
-            found = None
+                return found
             self.wait(0.08)
-        log.info("Honey %s", found)
-        return found
+        return None
 
     # ---------------------------------------------------------- telling
 

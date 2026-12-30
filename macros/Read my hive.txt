@@ -306,7 +306,7 @@ def go_to_hive():
                 return
         if not speed:
             settings(False)
-            fail("Couldn't read your walking speed.", "Press Collect data to try again.")
+            give_up("Couldn't read your walking speed.", "Press Collect data to try again.")
         speeds.append(speed)
         step("Going to your hive", "Walking to a free hive")
         found = find_free_hive(patience == 1)
@@ -317,8 +317,8 @@ def go_to_hive():
         if found and open_hive(4):
             return
     if any("taken" in visit for visit in visits):
-        fail("Couldn't find a free hive.", "Press Collect data to try again.")
-    fail("Couldn't walk to the hives.", "Press Collect data to try again.")
+        give_up("Couldn't find a free hive.", "Press Collect data to try again.")
+    give_up("Couldn't walk to the hives.", "Press Collect data to try again.")
 
 
 # ---------- the text about a bee
@@ -410,7 +410,8 @@ def down(p, x, y, colour_there, reach=14):
         y += 1
     return y
 
-# The game doesn't always show the hive at the same size, so find_hive() measures it once it's open.
+# The game comes closer to a hive with fewer slots, so find_hive() measures it once it's open.
+hive = None  # a picture of the whole game, with only the open hive
 size = 1
 right_by = down_by = 0
 slots = [10, 10, 10, 10, 10]  # how many are unlocked in each column, from the bottom to the top
@@ -420,6 +421,7 @@ def hive_edge(side):
     return middle + (side * 533 * size + right_by) * z
 
 inward = 45  # how far it looks into the hive, because a text comes flying out of there
+off_by = [0, 0]  # how far from the edge and how high the texts are, when that isn't where they should be
 
 def measure_text(p, side, x, y, height_wanted=None):
     # Where everything of a text is, when its yellow title is at this place. Reading it comes later. A text grows while it
@@ -462,14 +464,14 @@ def measure_text(p, side, x, y, height_wanted=None):
             end += 1
     text = {"picture": p, "side": side, "left": left, "right": right, "top": top, "bottom": bottom, "mutation": mutation, "beequip": beequip, "combos": []}
     text["box"] = part(p, left, top, right - left, end - top)
-    from_edge = abs((right if side < 0 else left) - hive_edge(side))
-    too_high = 0 if height_wanted is None else height_wanted - (top - 2 * s + end) / 2
+    from_edge = (hive_edge(side) - right if side < 0 else left - hive_edge(side)) - off_by[0]
+    too_high = 0 if height_wanted is None else height_wanted - (top - 2 * s + end) / 2 - off_by[1]
     if too_high > 0 and end >= height() - 3:
         too_high = 0  # at the bottom of the screen it can be cut off
-    text["place"] = [round(from_edge), round(too_high), bottom - top]  # for the log
-    big_enough = bottom - top > 25 * s or top < 3
-    text["complete"] = big_enough and from_edge < 20 * s and abs(too_high) < 9 * s
-    # when it stays somewhere else, the hive was measured a bit wrong
+    text["place"] = [round(from_edge), round(too_high), bottom - top]
+    big_enough = bottom - top > 24.4 * s or top < 3
+    text["complete"] = big_enough and abs(from_edge) < 20 * s and abs(too_high) < 9 * s
+    # when it stays somewhere else, the game puts it somewhere else on this screen, or the hive was measured a bit wrong
     text["usable"] = big_enough and abs(too_high) < 24 * s and (right < p.x + p.w - 1 if side < 0 else left > p.x)
 
     # The hive combos are in light boxes below it, with the title in a dark bar. The light edge of the box is as wide as a
@@ -498,7 +500,7 @@ def find_text(side, top, bottom, height_wanted=None):
     # the same, so the yellow behind the name is enough to find it.
     edge = hive_edge(side)
     p = look(edge - (430 if side < 0 else inward) * s, top, (430 + inward) * s, bottom - top)
-    for inside in [10, 15, 6, 22]:  # beside the star
+    for inside in [10, 15, 6, 22, 1, 30, -5, 40]:  # beside the star
         x = round(edge + side * inside * s)
         y = p.y
         while y < p.y + p.h:
@@ -550,6 +552,8 @@ def read_text(text, column, row):
         return None
     bee = {"name": title[0], "level": title[1], "mutation": "", "beequip": "", "combos": []}
     bee["gifted"] = share(part(p, left, top, (right - left) * 0.4, bottom - top), [255, 172, 51], 15) > 0.01
+    if left < 2 and not bee["gifted"]:  # there is no room for the star on a screen that isn't wide enough
+        bee["gifted"] = lit(hive, [size, right_by, down_by], column, row)
     if text["mutation"]:
         start, end = text["mutation"]
         bee["mutation"] = tidy(line(part(p, left + 35 * s, start, right - left - 42 * s, end - start)))
@@ -754,6 +758,9 @@ def point_at(column, row, seconds):
                         rest = min(0.3, rest + 0.1)
                     last_text = text
                     places.append(text["place"])
+                    if not text["complete"] and exactly is not None:
+                        off_by[0] += text["place"][0]  # so the next ones will be there too
+                        off_by[1] += text["place"][1]
                     return text
         elif not sure and passed > 0.35:
             sure = True
@@ -1225,6 +1232,19 @@ def on_the_list():
 def book_is_open():
     return red_cross() and like(colour(look(6 * s, 176 * s, 3 * s, 3 * s), 7 * s, 177 * s), yellow_bar)
 
+def word_button(words, not_words, top, high):
+    # The same, for when that button isn't at its usual place. It looks at all words between these heights. The words of a
+    # button can be below each other. Those of the button beside it (not_words) may not be in there.
+    lines = [l for l in read(look(0, top * s, 306 * s, high * s)) if not any(has(word, l.text) for word in not_words)]
+    for first in lines:
+        for last in lines:
+            under = 0 <= last.y - first.y < 30 * s and abs(first.x + first.w / 2 - last.x - last.w / 2) < 25 * s
+            text = first.text if first.y == last.y else first.text + " " + last.text
+            if under and has(words, text) and len(text) < len(words) + 4:
+                click(last.x + last.w / 2, (first.y + last.y + last.h) / 2)
+                return True
+    return False
+
 def open_book():
     # the icon at the top left, and then the button Sticker Book above your items
     global list_bottom
@@ -1239,7 +1259,7 @@ def open_book():
         if tries:
             scroll(40)  # that button is all the way at the top
             wait(0.2)
-        if button(35, 215, 121, 40, "Sticker Book"):
+        if button(35, 215, 121, 40, "Sticker Book") or word_button("Sticker Book", ["Beequip", "Case"], 175, 180):
             on_the_list()
             start = clock()
             while clock() - start < 1.2:
@@ -1357,6 +1377,7 @@ def told_in(place):
     return sum(counts) if len(counts) == 4 else None
 
 told = {}
+book_opened = False
 
 def everything_read():
     while to_read():
@@ -1378,9 +1399,10 @@ def slots_filled():
 
 def collect_stickers():
     # Which stickers you have and how many, and which ones are in the Sticker Stack. Gives whether that worked.
-    global came_down
+    global came_down, book_opened
     start = clock()
-    if not open_book():
+    book_opened = open_book()
+    if not book_opened:
         note(f"the Sticker Book didn't open, tab: {open_tab()}, red X: {red_cross()}")
         close_side_panel()
         return False
@@ -1403,7 +1425,7 @@ def collect_stickers():
     index = []
     for tries in range(5):  # until the button works. That one is at the top, but maybe that part doesn't scroll away
         before = the_list()
-        if button(217, 251, 74, 25, "Index"):
+        if button(217, 251, 74, 25, "Index") or word_button("Index", ["Inbox"], 215, 90):
             on_the_list()
             new = settled(before)
             if alike(before, new, 16) < 0.8 or any(one.w < 57 * s for one in stickers(new)):  # five next to each other, instead of four
@@ -1435,6 +1457,14 @@ def collect_stickers():
     return len(index) > 200 and (filled is None or len(in_book) >= filled)
 
 
+def give_up(title, detail):
+    # The hive didn't work out. The stickers don't need that, so it does get those before it says so.
+    step("Collecting stickers", "Going through your Sticker Book")
+    collect_stickers()
+    close_side_panel()
+    fail(title, detail)
+
+
 # ---------- what it does
 
 step("Opening your hive")
@@ -1445,8 +1475,10 @@ close_panel(True)  # in case one was still open
 too_soon = 0
 off_the_hive()
 wait(0.2)
-hive = look()
-size, right_by, down_by, slots = find_hive(hive)
+found = find_hive()
+if not found:
+    give_up("Couldn't find the bees on your screen.", "Your hive is open, but something is in front of it.")
+hive, size, right_by, down_by, slots = found
 for column in range(5):
     while slots[column] < 10 and level_in(column, 9 - slots[column]) in range(12, 31):
         slots[column] += 1  # there is a bee above what it thought was the highest slot
@@ -1457,6 +1489,7 @@ seen = {}  # every bee, as [bee, whether its bond is there, whether its beequip 
 times = []  # for the log
 failed = 0  # the bees after each other that didn't open
 strange = 0  # goes up with every slot where a text should be, but isn't
+silent = 0  # the bees after each other that have a card but no text, for example because there is no room for it next to the hive
 blanks = []  # the slots that aren't plain, but where it couldn't read anything, as [column, row]
 
 def add_bee(bee):
@@ -1531,20 +1564,21 @@ def start_over(column, row):
 def do_bee(column, row):
     # Points at a bee for its name, star, mutation, beequip and combo, and clicks it for its bond.
     # Says whether there is a bee.
-    global failed, strange
+    global failed, strange, silent
     start = clock()
     x, y = place_of(column, row)
     close_panel(True)  # the mouse stays at the red X until the card of the last bee is gone
     wait(rest if clock() - shut_at < 0.6 else 0)
     plain = is_plain(column, row)
-    text = point_at(column, row, 0.5 if plain or seen_before(column, row) else 1.1)
+    text = point_at(column, row, 0.5 if plain or silent > 2 or seen_before(column, row) else 1.1)
     there = text is not None
     if not text and not plain:
         there = combos[column][row] is not None or has_level(column, row)
         note(f"no text for {column + 1}-{row + 1}, a bee for sure: {there}, next to the hive: {next_to_the_hive()}")
-        start_over(column, row)
-        text = point_at(column, row, 1.1 if there else 1.5)
-        there = there or text is not None  # with only its panel it knows everything too
+        if not there or silent < 3:
+            start_over(column, row)
+            text = point_at(column, row, 1.1 if there else 1.5)
+            there = there or text is not None  # with only its panel it knows everything too
         if not there and len(without_text) < 5:
             without_text.append(inside_of(column, row))
     if there:
@@ -1561,6 +1595,8 @@ def do_bee(column, row):
     opened, equipped = bond_and_beequip(bee, known_already) if there and failed < 4 else [False, False]
     if there:
         failed = 0 if opened else failed + 1
+    if opened:
+        silent = 0 if text else silent + 1
     if not bee["name"]:
         if not plain:
             blanks.append([column, row])
@@ -1593,7 +1629,8 @@ for column in range(5):
         do_bee(column, row)
         number_now += 1
         if strange >= 6 and not seen:
-            fail("Couldn't read your bees.", "Your hive is open, but no text showed up next to it.")
+            close_panel(True)
+            give_up("Couldn't read your bees.", "Your hive is open, but no text showed up next to it.")
     note(f"seconds per bee in column {column + 1}: {times}")
     times = []
 step("Collecting hive data", f"{total} / {total}", 1)
@@ -1637,7 +1674,7 @@ beequips = len([one for one in seen.values() if one[0]["beequip"]])
 note(f"looked at {len(seen)} bees and {beequips} beequips in {clock() - started:.1f} s, once more: {len(not_read)} and {len(again)}, missed clicks: {missed_clicks}, X too soon: {too_soon}, mouse not noticed: {pushes}, rest: {rest:.1f}, answer: {answer:.2f}")
 note(f"the first panel: {moves}")
 note(f"the first texts, as [seconds, from the edge, too high, height of the name]: {flight}")
-note(f"where the texts were: {places}")
+note(f"where the texts were: {places}, off by {off_by}")
 
 close_panel(True)
 step("Collecting stickers", "Going through your Sticker Book")
@@ -1657,6 +1694,6 @@ if unread:
 if missed:
     problems.append("1 isn't complete" if missed == 1 else f"{missed} aren't complete")
 if not stickers_read:
-    problems.append("not all stickers could be read")
+    problems.append("not all stickers could be read" if book_opened else "your Sticker Book couldn't be opened")
 note(f"{len(seen)} bees read, {beequips} of them have a beequip")
 done("Finished collecting data", ", ".join(problems))

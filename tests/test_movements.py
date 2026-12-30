@@ -26,8 +26,8 @@ def honey():
 def collect_stickers():
     return True
 
-def find_hive(p):
-    return [1, 0, 0, [2] * 5]
+def find_hive():
+    return [look(), 1, 0, 0, [2] * 5]
 
 def level_in(column, row, before=True):
     return 0

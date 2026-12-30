@@ -23,7 +23,8 @@ const [ASKER, ASKED] = [`CASE by_seller WHEN 1 THEN seller ELSE buyer END`, `CAS
 /** The open ones of somebody, and the ones that they still have to hear about. */
 export async function tradesOf(env, person) {
   const { results } = await env.MARKET.prepare(
-    `SELECT *, ?2 - changed AS age, (SELECT rep FROM sellers WHERE id = seller) AS seller_rep, (SELECT rep FROM sellers WHERE id = buyer) AS buyer_rep
+    `SELECT *, ?2 - changed AS age, (SELECT rep FROM sellers WHERE id = seller) AS seller_rep, (SELECT rep FROM sellers WHERE id = buyer) AS buyer_rep,
+            CASE offered WHEN 1 THEN (SELECT json_object('signs', offers.signs, 'wants', json(offers.wants)) FROM offers WHERE offers.id = trades.offer) END AS asks
        FROM trades WHERE (seller = ?1 OR buyer = ?1) AND (${OPEN} OR tell = ?1) ORDER BY id`,
   )
     .bind(person, now())
@@ -33,7 +34,8 @@ export async function tradesOf(env, person) {
     const [name, username, rep] = [one[`${other}_name`], one[`${other}_username`], one[`${other}_rep`] ?? 0];
     const asked = me === (one.by_seller ? 'seller' : 'buyer'); // whether it's me who answered the listing
     const goods = { offer, item, about: JSON.parse(one.about), amount, signs, wants: JSON.parse(one.wants), offered: Boolean(one.offered) };
-    return { id, me, asked, state, server, age, other: one[other], name, username, rep, ...goods };
+    const asks = JSON.parse(one.asks ?? 'null'); // the price in the Market, when they offer something else
+    return { id, me, asked, state, server, age, other: one[other], name, username, rep, asks, ...goods };
   };
   return results.flatMap((one) => [
     ...(one.seller === person ? [seenBy(one, 'seller', 'buyer')] : []),

@@ -36,12 +36,12 @@ def on(bee):
     return {name: bee[name] for name in ANTLERS}
 
 
-def trade(state, me="seller", server=None, number=7, online=True, name="Bob", age=1, goods=None, asked=None, offered=False):
+def trade(state, me="seller", server=None, number=7, online=True, name="Bob", age=1, goods=None, asked=None, offered=False, asks=None):
     """`asked` is whether you answered the listing. That is the buyer, but not when somebody wanted to buy it."""
     goods, asked = goods or (HERS if me == "seller" else HIS), me == "buyer" if asked is None else asked
     about = {name: goods[name] for name in ("item", "about", "amount", "signs", "wants")}
     who = dict(other=99, name=name, username="bob_the_bee", online=online, rep=5)
-    return dict(id=number, me=me, asked=asked, state=state, server=server, age=age, **who, offer=goods["id"], offered=offered, **about)
+    return dict(id=number, me=me, asked=asked, state=state, server=server, age=age, **who, offer=goods["id"], offered=offered, asks=asks, **about)
 
 
 class World:
@@ -591,20 +591,29 @@ def test_making_an_offer(world):
     assert {"2 of them", "Bob asks: 9 Star Signs, Lei"} < set(written_on(window.shop._selling[window.shop.pages[0]].card))
 
 
-def test_somebody_makes_you_an_offer(world):
-    """You see everything that is on what they give."""
+def test_somebody_makes_you_an_offer(world, monkeypatch):
+    """You see everything that is on what they give, and the price that you asked with a line through it."""
     kazoo = on(wear(1, "Kazoo", 3, "+27% Convert Amount", "-50% Energy"))
     offered = {**offer(2, "Reindeer Antlers", 4, [("Kazoo", 1, kazoo), ("Moai", 2)], 4815, "Zoë", about=ANTLERS)}
-    world.says(trade("asked", goods=offered, offered=True))
-    assert world.title == "Bob makes you an offer" and world.buttons == ["yes", "no", "later"]
+    asks = {"signs": 10, "wants": [["Moai", 3], ["Kazoo", 1, {"Potential": "4/5"}]]}
+    lines = []
+    monkeypatch.setattr(popup.Popup, "THROUGH", property(lambda self: lines.append("line") or "red"))
+    world.says(trade("asked", goods=offered, offered=True, asks=asks))
+    assert world.title == "Bob made you an offer" and world.buttons == ["yes", "no", "later"]
+    lines.clear()
     words = written_on(world.trades.popup)
-    order = ["You give:", "You get:", "Reindeer Antlers", "4 Star Signs", "Kazoo", "3", "2x Moai", "Reindeer Antlers", "+13% Convert Amount", "Kazoo", "+27% Convert Amount", "-50% Energy", "Yes"]
+    order = ["You give:", "You get:", "Reindeer Antlers", "10 Star Signs", "3x Moai", "4", "+", "Kazoo", "4 Star Signs", "3", "Kazoo", "2x Moai"]
+    order += ["Reindeer Antlers", "+13% Convert Amount", "Kazoo", "+27% Convert Amount", "-50% Energy", "Yes"]
     at = -1
     for one in order:
         at = words.index(one, at + 1)
+    assert len(lines) == 3
+    high = world.trades.popup.room()[1]
+    world.says(trade("asked", goods=offered, offered=True))  # it isn't in the Market anymore
+    assert "10 Star Signs" not in written_on(world.trades.popup) and world.trades.popup.room()[1] < high
     world.click("yes")
-    world.says(trade("yes", goods=offered, offered=True))
-    assert world.title == "Meet Bob"
+    world.says(trade("yes", goods=offered, offered=True, asks=asks))
+    assert world.title == "Meet Bob" and "10 Star Signs" not in written_on(world.trades.popup)
 
 
 def test_buying_without_logging_in(world):

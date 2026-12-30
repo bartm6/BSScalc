@@ -15,36 +15,74 @@ def test_words(app):
         assert reader.line(_drawn(text)).replace(" ", "") == text.replace(" ", "")
 
 
-def draw_hive(wide, high, place, slots):
-    """A hive like the game shows it: a golden honeycomb in front of a light blue board."""
-    pixels = np.full((high, wide, 3), (209, 205, 155), np.uint8)
+BOARDS = {"blue": (209, 205, 155), "yellow": (45, 200, 240), "dark": (62, 58, 60)}
+FACES = [(110, 225, 255), (235, 225, 230), (255, 180, 205), (235, 240, 120), (60, 130, 190)]
+
+
+def draw_hive(wide, high, place, slots, empty=(), board="blue", light=1.0):
+    """A hive like the game shows it: golden edges around the bees, and dark slots without a bee, in front of a board."""
+    pixels = np.full((high, wide, 3), BOARDS[board], np.uint8)
     zoom = high / 2160 * place[0]
-    comb_edge = [(-74.5, -93), (74.5, -93), (148, 0), (74.5, 93), (-74.5, 93), (-148, 0)]
-    cell = [(-40, -62), (40, -62), (78, 0), (40, 62), (-40, 62), (-78, 0)]
-    for corners, colour in ((comb_edge, (20, 165, 240)), (cell, (110, 225, 255))):
-        for column in range(5):
-            for row in range(10 - slots[column], 10):
-                middle = comb.middle_of(column, row, wide, high, place)
-                cv2.fillPoly(pixels, [np.rint(np.multiply(corners, zoom) + middle).astype(np.int32)], colour)
-    return pixels
-
-
-@pytest.mark.parametrize("slots", [[10] * 5, [5] * 5, [6, 5, 5, 5, 5], [8, 8, 8, 7, 7], [10, 10, 9, 9, 9]])
-@pytest.mark.parametrize("wide, high, place", [
-    (3840, 2160, (0.985, 0, -12)),
-    (1920, 1080, (1.01, 3, -10)),
-    (1920, 1009, (0.94, 10, 20)),
-    (1366, 705, (1.0, 0, 0)),
-])  # fmt: skip
-def test_the_hive_is_found(wide, high, place, slots):
-    pixels = draw_hive(wide, high, place, slots)
-    found = comb.find(pixels)
-    assert found[3] > comb.CLEAR
+    hexagon = np.array([(-74.5, -93), (74.5, -93), (148, 0), (74.5, 93), (-74.5, 93), (-148, 0)])
     for column in range(5):
-        for row in range(10):
-            there = comb.middle_of(column, row, wide, high, place)
-            assert np.hypot(*np.subtract(there, comb.middle_of(column, row, wide, high, found))) < 5 * high / 2160 + 0.5
+        for row in range(10 - slots[column], 10):
+            middle = np.array(comb.middle_of(column, row, wide, high, place))
+            shapes = [(1, (0, 160, 238)), (0.86, (0, 128, 195)), (0.7, FACES[(column * 3 + row) % 5])]
+            if (column, row) in empty:
+                shapes = [(0.82, np.array(BOARDS[board]) * 0.62)]
+                middle = (middle - (wide / 2, high / 2)) * 0.95 + (wide / 2, high / 2)  # those are a bit further away
+            for part, colour in shapes:
+                cv2.fillPoly(pixels, [np.rint(hexagon * part * zoom + middle).astype(np.int32)], [int(v) for v in colour])
+    return (pixels * light).astype(np.uint8)
+
+
+def seen_at(rows, zoom=1.0, right=0, down=0):
+    """Where the game shows a hive with so many rows, when it's a bit off."""
+    size, _, low = comb.usual_place(rows)
+    return size * zoom, right, low * zoom + down
+
+
+@pytest.mark.parametrize("slots, empty", [
+    ([5] * 5, []),
+    ([5] * 5, [(0, 5), (0, 6), (4, 5), (4, 6), (1, 5), (3, 5)]),  # like a real one
+    ([5] * 5, [(c, r) for c in range(5) for r in range(5, 9)]),  # only just started
+    ([6, 5, 5, 5, 5], []),
+    ([7, 7, 7, 7, 7], [(4, 3)]),
+    ([8, 8, 8, 7, 7], [(2, 2)]),
+    ([10, 10, 9, 9, 9], []),
+    ([10] * 5, []),
+])  # fmt: skip
+@pytest.mark.parametrize("wide, high, zoom, right, down, board, light", [
+    (3840, 2160, 1.0, 0, 0, "blue", 1.0),
+    (1920, 1080, 1.0, 2, 4, "yellow", 1.0),
+    (1920, 1009, 1.03, -2, 0, "dark", 1.0),
+    (1366, 705, 0.97, 0, -4, "yellow", 1.0),
+    (1080, 1920, 1.0, 0, 0, "blue", 0.4),
+])  # fmt: skip
+def test_the_hive_is_found(wide, high, zoom, right, down, board, light, slots, empty):
+    """With 25 slots the game shows a hive almost twice as big as with 50, and every window has another size."""
+    place = seen_at(max(slots), zoom, right, down)
+    pixels = draw_hive(wide, high, place, slots, empty, board, light)
+    found = comb.find(pixels)
+    bees = [(c, r) for c in range(5) for r in range(10 - slots[c], 10) if (c, r) not in empty]
+    assert found[3] > 0.6 * len(bees) and comb.rows_of(found) == max(slots)
+    for column, row in bees:
+        there = comb.middle_of(column, row, wide, high, place)
+        assert np.hypot(*np.subtract(there, comb.middle_of(column, row, wide, high, found))) < 20 * place[0] * high / 2160 + 0.5
     assert comb.slots(pixels, found) == slots
+
+
+def test_there_is_no_hive():
+    for board in BOARDS:
+        assert comb.find(np.full((1080, 1920, 3), BOARDS[board], np.uint8))[3] < comb.POOR
+
+
+def test_the_game_is_still_coming_closer():
+    before = draw_hive(1920, 1080, seen_at(5), [5] * 5)
+    found = comb.find(before)
+    assert comb.is_still_there(before, before, found)
+    for zoom in (0.9, 0.95, 1.05):
+        assert not comb.is_still_there(before, draw_hive(1920, 1080, seen_at(5, zoom), [5] * 5), found)
 
 
 @pytest.mark.parametrize("name", ["Soft Wax", "Hard Wax", "Swirled Wax", "Caustic Wax"])

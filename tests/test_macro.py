@@ -7,7 +7,9 @@ import numpy as np
 import pytest
 
 from hivehub import files
+from hivehub.check import _drawn
 from hivehub.macro import Macro, NotAMacro
+from hivehub.reader import Reader
 from hivehub.tools import Finished, Stopped, Tools
 
 
@@ -61,12 +63,12 @@ def text_about_a_bee(flown=1.0, with_mutation=True):
     return pixels
 
 
-def ask_the_macro(pixels, question, **different):
+def ask_the_macro(pixels, question, reader=None, **different):
     """What the parts of the macro make of a picture. The rest of the game can be different too."""
     seen = {}
     game = Picture(pixels)
     vars(game).update(different)
-    tools = Tools(game, game, None, threading.Event(), lambda name, **details: seen.update(details.get("values", {})))
+    tools = Tools(game, game, reader, threading.Event(), lambda name, **details: seen.update(details.get("values", {})))
     macro = files.built_in().split("# ---------- what it does")[0]
     Macro(macro + "hive, combos, seen = None, None, {}\n" + question, Tools.names()).play(tools.words(), lambda: None)
     return seen
@@ -216,3 +218,22 @@ remember()
 
     run()
     assert len(seen) == 3 and not [one for one in seen if one() is not None]
+
+
+@pytest.mark.parametrize("buttons, clicked", [
+    ({"Beequip": (75, 235), "Case": (75, 257), "Sticker": (225, 235), "Book": (225, 257)}, (225, 246)),  # on the other side
+    ({"Sticker Book": (150, 300)}, (150, 300)),  # the only one, and lower
+    ({"Beequip Case": (150, 235), "Sticker": (75, 300)}, None),
+    ({}, None),
+])  # fmt: skip
+def test_a_button_that_is_somewhere_else(app, buttons, clicked):
+    """Not everybody has the same buttons above their items. It only clicks where it can read the right words."""
+    pixels = np.full((1080, 1920, 3), (243, 230, 210), np.uint8)
+    for words, (x, y) in buttons.items():
+        drawn = cv2.resize(_drawn(words)[:, 210 - 9 * len(words) : 210 + 9 * len(words)], None, fx=0.6, fy=0.6, interpolation=cv2.INTER_AREA)
+        high, wide = drawn.shape[:2]
+        pixels[y - 11 : y + 11, x - wide // 2 : x - wide // 2 + wide] = drawn[high // 2 - 11 : high // 2 + 11]
+    question = 'def click(x, y):\n    add(At=[x, y])\nadd(Found=word_button("Sticker Book", ["Beequip", "Case"], 175, 180))\n'
+    seen = ask_the_macro(pixels, question, Reader())
+    assert seen["Found"] == (clicked is not None)
+    assert not clicked or np.hypot(*np.subtract(seen["At"], clicked)) < 6

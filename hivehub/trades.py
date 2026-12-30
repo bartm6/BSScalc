@@ -17,7 +17,7 @@ from PySide6.QtGui import QDesktopServices
 
 from . import cloud, servers
 from .account import Account
-from .market import Offer, read_offer
+from .market import Offer, Part, read_offer
 from .popup import Popup, Says
 
 log = logging.getLogger(__name__)
@@ -57,6 +57,7 @@ class Trade(NamedTuple):
     rep: int
     goods: Offer
     offered: bool = False  # the buyer offers something else than what the seller asked
+    asks: tuple[Part, ...] = ()  # and that is what the seller asked
 
     @property
     def key(self) -> tuple[int, bool]:
@@ -77,7 +78,8 @@ def read_trade(said: dict) -> Trade | None:
         selling, since = said["me"] == "seller", time.time() - float(said["age"])
         about = str(said["other"]), str(said["name"]), str(said["username"]), bool(said["online"]), int(said["rep"]), goods
         state = bool(said["asked"]), str(said["state"]), str(said["server"] or ""), since
-        return Trade(int(said["id"]), selling, *state, *about, offered=bool(said.get("offered")))
+        listing = said.get("asks") and read_offer({**said, **said["asks"], "id": said["offer"], "seller": 0})
+        return Trade(int(said["id"]), selling, *state, *about, offered=bool(said.get("offered")), asks=tuple(listing.price) if listing else ())
     except (LookupError, TypeError, ValueError):
         log.warning("There is a trade that can't be read: %.200s", said)
         return None
@@ -195,8 +197,8 @@ class Trades(QObject):
     def _about(self, one: Trade) -> Says | None:
         if one.state == "asked":
             buttons = ("yes", "Yes", "green"), ("no", "No", "red"), ("later", "Later", "light")
-            wish = "makes you an offer" if one.offered else "wants to buy this" if one.selling else "wants to sell you this"
-            return None if one.asked else self._with(one, f"{one.name} {wish}", "", *buttons)
+            wish = "made you an offer" if one.offered else "wants to buy this" if one.selling else "wants to sell you this"
+            return None if one.asked else self._with(one, f"{one.name} {wish}", "", *buttons)._replace(instead_of=one.asks)
         if one.state == "meeting":
             return self._with(one, f"{one.name} is waiting for you", "Go to the same server. You leave the one that you're in now.", GO, STOP)
         if not one.online:

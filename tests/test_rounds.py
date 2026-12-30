@@ -28,8 +28,8 @@ def collect_stickers():
     add(Did="stickers")
     return True
 
-def find_hive(p):
-    return [1, 0, 0, [2] * 5]
+def find_hive():
+    return [look(), 1, 0, 0, [2] * 5]
 
 def level_in(column, row, before=True):
     return 0
@@ -92,8 +92,9 @@ def add_beequip(column, row, p):
 '''
 
 
-def collect(bees):
-    """Everything that it did in the game, what the window knows about every slot, and how it ended."""
+def collect(bees, different=""):
+    """Everything that it did in the game, what the window knows about every slot, and how it ended. Something in the game can also
+    be different than in PRETEND."""
     did, cells = [], {}
 
     def tell(name, **details):
@@ -106,7 +107,7 @@ def collect(bees):
     game.let_go = lambda: None
     tools = Tools(game, game, None, threading.Event(), tell)
     first, last = files.built_in().split("# ---------- what it does")
-    macro = Macro(f"{first}{PRETEND}\nbees = {bees}\n{last}", Tools.names())
+    macro = Macro(f"{first}{PRETEND}\nbees = {bees}\n{different}\n{last}", Tools.names())
     with pytest.raises(Finished) as end:
         macro.play(tools.words(), lambda: tools.wait(0), tools.close)
     assert not tools.mishaps
@@ -153,3 +154,14 @@ def test_the_tags_of_the_last_bee_do_not_count():
         (0, 8): ("+1 Energy", "Beret"), (0, 9): ("+1 Energy", ""), (1, 9): ("", ""), (2, 9): ("+2 Attack", ""),
     }  # fmt: skip
     assert "Modifiers" not in cells[0, 9] and (end.ok, end.detail) == (True, "")
+
+
+@pytest.mark.parametrize("different, title", [
+    ("def find_hive():\n    return None", "Couldn't find the bees on your screen."),
+    ("", "Couldn't read your bees."),
+])  # fmt: skip
+def test_the_stickers_do_not_need_the_hive(different, title):
+    """When the hive doesn't work out, it goes through the Sticker Book anyway, and then it says what went wrong."""
+    did, cells, end = collect({}, different)
+    assert did[-1] == "stickers" and (end.ok, end.title) == (False, title)
+    assert not any(cell.get("Bee") for cell in cells.values())

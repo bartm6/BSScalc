@@ -1,9 +1,10 @@
 """Reading the honey counter, keeping the readings, and what is next to the graph and below it."""
 import time
 
+import numpy as np
 import pytest
 
-from hivehub.honey import Diary, number_in, without_misreads
+from hivehub.honey import SIDES, Diary, number_in, scale_of, without_misreads
 from hivehub.honey_tab import _steps, _thin, day, on_side, runs_of, spans
 
 
@@ -19,6 +20,19 @@ def test_numbers():
         "": None,
     }.items():
         assert number_in(text) == honey, text
+
+
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5, 1.75, 2])
+@pytest.mark.parametrize("wide", [1280, 1920, 3440, 3840])
+def test_how_big_the_game_draws_its_texts(scale, wide):
+    """Also when Windows says something else. The dark fields behind the honey and the pollen show it."""
+    top = np.full((240, wide, 3), (190, 150, 90), np.uint8)
+    for around, colour in ((9, (225, 225, 225)), (0, (60, 45, 40))):
+        for left, right in wide / 2 + SIDES.reshape(2, 2) * scale + np.array([-around, around]) * scale:
+            top[round(22 * scale - around) : round(56 * scale + around), max(0, round(left)) : round(right)] = colour
+    for windows in (1, 1.25, 1.5, 2, 3):
+        assert scale_of(top, windows) == scale
+        assert scale_of(np.full_like(top, 90), windows) == windows  # something else is in front of it
 
 
 def test_the_diary(tmp_path):

@@ -19,7 +19,7 @@ KEYS = {
     "t": 0x14, "y": 0x15, "u": 0x16, "i": 0x17, "o": 0x18, "p": 0x19, "enter": 0x1C, "a": 0x1E,
     "s": 0x1F, "d": 0x20, "f": 0x21, "g": 0x22, "h": 0x23, "j": 0x24, "k": 0x25, "l": 0x26,
     "shift": 0x2A, "z": 0x2C, "x": 0x2D, "c": 0x2E, "v": 0x2F, "b": 0x30, "n": 0x31, "m": 0x32,
-    ",": 0x33, ".": 0x34, "/": 0x35, "space": 0x39,
+    ",": 0x33, ".": 0x34, "/": 0x35, "space": 0x39, "f11": 0x57,
     # These four need the "extended" flag, added below.
     "up": 0x148, "left": 0x14B, "right": 0x14D, "down": 0x150, "pageup": 0x149, "pagedown": 0x151,
 }  # fmt: skip
@@ -76,6 +76,10 @@ class _BitmapInfo(ctypes.Structure):
     ]  # fmt: skip
 
 
+class _Monitor(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("whole", wintypes.RECT), ("free", wintypes.RECT), ("flags", ctypes.c_uint32)]
+
+
 def _load_windows():
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -96,6 +100,8 @@ def _load_windows():
         (user32.SetWindowPos, B, [H, H, I, I, I, I, U]),
         (user32.SetWindowDisplayAffinity, B, [H, wintypes.DWORD]),
         (user32.GetDpiForWindow, U, [H]),
+        (user32.MonitorFromWindow, D, [H, wintypes.DWORD]),
+        (user32.GetMonitorInfoW, B, [D, ctypes.POINTER(_Monitor)]),
         (user32.GetAsyncKeyState, ctypes.c_short, [I]),
         (user32.SetCursorPos, B, [I, I]),
         (user32.SendInput, U, [U, ctypes.POINTER(_Input), I]),
@@ -215,6 +221,19 @@ class Game:
             self._user32.BringWindowToTop(self._window)
             time.sleep(0.05)
         return self.in_front()
+
+    def is_full_screen(self) -> bool:
+        """Whether the game fills the whole screen, so without a title bar and a taskbar."""
+        monitor = _Monitor(size=ctypes.sizeof(_Monitor))
+        if not self._user32.GetMonitorInfoW(self._user32.MonitorFromWindow(self._window, 2), ctypes.byref(monitor)):
+            return True  # nobody can tell
+        _, _, width, height = self.area()
+        return width >= monitor.whole.right - monitor.whole.left - 2 and height >= monitor.whole.bottom - monitor.whole.top - 2
+
+    def press(self, key: str) -> None:
+        self.key_down(key)
+        time.sleep(0.05)
+        self.key_up(key)
 
     def put_on_top(self, window: int) -> None:
         """Show another window on top of the game. Windows doesn't let a program do that with its own window by itself."""

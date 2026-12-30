@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRawFont, QTextLayout, QTransform,
+    QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRawFont, QTextLayout, QTransform,
 )  # fmt: skip
 
 from .theme import INK, game_font
@@ -21,6 +21,18 @@ def picture(kind: str, name: str) -> QPixmap | None:
     """One of the pictures that come with the program. kind is the folder: bees, models, faces or beequips."""
     found = QPixmap(str(PICTURES / kind / f"{name}.png"))
     return None if found.isNull() else found
+
+
+@lru_cache(None)
+def grayed(kind: str, name: str) -> QPixmap | None:
+    """The same picture without its colours."""
+    found = picture(kind, name)
+    if found is None:
+        return None
+    image = found.toImage()
+    gray = image.convertToFormat(QImage.Format.Format_Grayscale8).convertToFormat(QImage.Format.Format_ARGB32)
+    gray.setAlphaChannel(image.convertToFormat(QImage.Format.Format_Alpha8))
+    return QPixmap.fromImage(gray)
 
 
 def as_list(value, between: str = ", ") -> list:

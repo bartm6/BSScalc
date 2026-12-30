@@ -11,8 +11,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication, QPainter
 
 from .cards import INK, LIGHT, Card, blend, fill_box, framed, written
-from .draw import draw_stars, lines_of, picture, put_picture, write
-from .market import Offer, draw_potential, draw_thing, draw_who, potential_wide
+from .draw import draw_stars, lines_of, picture, put_picture, round_pen, write
+from .market import Offer, Part, draw_potential, draw_thing, draw_who, potential_wide
 from .widgets import wide_of
 
 
@@ -27,12 +27,14 @@ class Says(NamedTuple):
     who: str = ""
     online: bool = False
     rep: int = 0
+    instead_of: tuple[Part, ...] = ()  # the price that it was, when they offer another one
 
 
 class Popup(Card):
     WIDE, SIDE = 461, 205  # of the message, and of what one of you gives
     ON_SCREEN, EDGE, HOW_HIGH = 340, 14, 0.3  # how wide it is at 100%, how far from the edge, and how far down
     WORDS, HEAD, LINE, BONUS = 24, 36, 34, 25  # from line to line, the top of a box, one thing of the price, and one bonus
+    OLD, GONE, THROUGH = "#8796A1", 0.55, "#E2382C"  # the words, the icons and the line through a price that isn't it anymore
 
     def __init__(self, game) -> None:
         super().__init__(None)
@@ -90,7 +92,8 @@ class Popup(Card):
         if not goods:
             return 0
         name = 24 * len(lines_of(goods.item, 20, self.SIDE - 20, "title"))
-        return max(self.HEAD + 96 + 10 + name + (26 if goods.beequip or goods.amount > 1 else 0), self.HEAD + self.LINE * len(goods.price)) + 10
+        price = self.LINE * (len(self.says.instead_of) + len(goods.price)) + 6 * bool(self.says.instead_of)
+        return max(self.HEAD + 96 + 10 + name + (26 if goods.beequip or goods.amount > 1 else 0), self.HEAD + price) + 10
 
     def _beequips(self) -> list[tuple[str, tuple[str, ...]]]:
         """What is on every beequip, so that you can compare it with the one in the trade. With only one of them it's clear which
@@ -125,7 +128,7 @@ class Popup(Card):
                 fill_box(p, box, LIGHT, 14)
                 write(p, name, box.left() + 13, box.top() + 20, 20, INK, side="left")
             self._draw_goods(p, boxes[not says.selling], says.goods)
-            self._draw_price(p, boxes[says.selling], says.goods)
+            self._draw_price(p, boxes[says.selling], says)
             y += deep + 12
         for name, bonuses in self._beequips():
             box = QRectF(20, y, 421, self._bonuses_high(name, bonuses))
@@ -160,12 +163,21 @@ class Popup(Card):
         elif goods.beequip:
             draw_stars(p, QPointF(box.center().x() - 2 * 24, y + 12), 24, 10, int(goods.potential or 0))
 
-    def _draw_price(self, p: QPainter, box: QRectF, goods: Offer) -> None:
-        for i, part in enumerate(goods.price):
-            y, label = box.top() + self.HEAD + self.LINE * (i + 0.5), potential_wide(part.potential, False)
-            draw_thing(p, part.name, QPointF(box.left() + 28, y), 32)
+    def _draw_price(self, p: QPainter, box: QRectF, says: Says) -> None:
+        """When it's another price than before, that one is above it, gray and with a red line through it."""
+        old = says.instead_of
+        for i, part in enumerate((*old, *says.goods.price)):
+            gone = i < len(old)
+            y, label = box.top() + self.HEAD + self.LINE * (i + 0.5) + 6 * (bool(old) and not gone), potential_wide(part.potential, gone)
+            p.setOpacity(self.GONE if gone else 1)
+            draw_thing(p, part.name, QPointF(box.left() + 28, y), 32, gray=gone)
             room = self.SIDE - 60 - (label + 6) * bool(label)
-            write(p, part.words, box.left() + 50, y, 18, INK, side="left", room=room)
+            wide = min(room, wide_of(part.words, 18))
             if label:
-                fill_box(p, QRectF(box.left() + 55 + min(room, wide_of(part.words, 18)), y - 10, label + 2, 20), "#B4C5D0", 6)
-            draw_potential(p, box.left() + 56 + min(room, wide_of(part.words, 18)), y, part.potential, False)
+                fill_box(p, QRectF(box.left() + 55 + wide, y - 10, label + 2, 20), "#B4C5D0", 6)
+            draw_potential(p, box.left() + 56 + wide, y, part.potential, gone)
+            p.setOpacity(1)
+            write(p, part.words, box.left() + 50, y, 18, self.OLD if gone else INK, side="left", room=room)
+            if gone:
+                p.setPen(round_pen(self.THROUGH, 3))
+                p.drawLine(QPointF(box.left() + 9, y), QPointF(box.left() + 55 + wide + (label + 6) * bool(label), y))

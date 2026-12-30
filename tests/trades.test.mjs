@@ -35,7 +35,7 @@ test('from Buy to a trade', async () => {
   assert.equal(status, 200);
   const on_scarf = { Potential: '1/5', Modifiers: ['+26% Energy'], Waxes: 0, WaxKinds: [] };
   const gives = [['Kazoo', 1, GOOD], ['Kazoo', 1, BAD]]; // exactly what he gives
-  const about = { id, server: null, offer: scarf, item: 'Warm Scarf', about: on_scarf, amount: 1, signs: 5, wants: gives, offered: false, online: true };
+  const about = { id, server: null, offer: scarf, item: 'Warm Scarf', about: on_scarf, amount: 1, signs: 5, wants: gives, offered: false, asks: null, online: true };
   const for_zoe = { ...about, me: 'seller', asked: false, other: 99, name: 'Bob', username: 'bob', rep: 0 };
   const for_bob = { ...about, me: 'buyer', asked: true, other: 4815, name: 'Zoë', username: 'zoe_bees', rep: 0 };
   const without_age = (trades) => trades.map(({ age, ...rest }) => (assert.ok(age >= 0 && age < 3), rest));
@@ -260,6 +260,8 @@ test('an offer to the seller', async () => {
   const only = ({ me, state, offered, signs, wants, offer: about }) => [me, state, offered, signs, wants, about];
   assert.deepEqual(only(last(hers)[0]), ['seller', 'asked', true, 3, [['Kazoo', 1, BAD]], scarf]);
   assert.deepEqual(only(last(his)[0]), ['buyer', 'asked', true, 3, [['Kazoo', 1, BAD]], scarf]);
+  const listing = (await ask(env, 'GET /market'))[1].offers.find((one) => one.id === scarf);
+  assert.deepEqual([last(hers)[0].asks, listing.wants.length], [{ signs: 5, wants: listing.wants }, 2]); // so that she sees what it was
   assert.equal((await offer(4))[1].id, id); // first she has to say something
   assert.deepEqual((await ask(env, 'GET /market'))[1].offers.find((one) => one.id === scarf).signs, 5); // that stays the price for everybody
 
@@ -275,6 +277,7 @@ test('an offer to the seller', async () => {
   await say(eve, { trade: hers_now, say: 'meet', server: ONE });
   await say(eve, { trade: hers_now, say: 'done' });
   assert.deepEqual([last(his).map((one) => one.state).at(-1), (await ask(env, 'GET /market'))[1].offers.map((one) => one.item)], ['gone', ['Moai']]);
+  assert.equal(last(his).at(-1).asks, null); // that isn't there anymore
 });
 
 test('another price just before you press Buy', async () => {

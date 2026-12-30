@@ -283,6 +283,11 @@ folder, the macro knows it too. These facts come from the
 `macros/Read my hive.txt` looks like Python, but only has the words from tools.py. It can press keys, move the
 mouse and look at the Roblox window, and nothing else. It can't save pictures.
 
+Before it starts, HiveHub makes Roblox full screen with F11. When that doesn't work, it asks you to do that and waits for it.
+The game comes closer to a hive with fewer slots, and every screen has another size. So the macro first looks where the hive is
+and how big, by the golden edges around the bees. It also measures how long the game takes to show something, and waits longer
+when that is slow.
+
 It goes over the hive once. Pointing at a bee shows its name, level, star, mutation, beequip and combo, and a click on it
 shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. The green
-checks in the Index say what is in your Sticker Stack.
+checks in the Index say what is in your Sticker Stack. It also does that when something went wrong with the hive.
