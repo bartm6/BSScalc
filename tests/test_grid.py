@@ -166,7 +166,8 @@ def test_the_line_around_the_chosen_card(grid):
 class Kinds(Cards):
     """Of two kinds. The ones with a letter don't need a whole column."""
 
-    narrow = staticmethod(lambda item, wide: wide * 0.4 if isinstance(item, str) else wide)
+    LEAST = 25
+    narrow = staticmethod(lambda item, wide: Kinds.LEAST if isinstance(item, str) else wide)
 
 
 def test_as_many_next_to_each_other_as_fit(app):
@@ -180,11 +181,12 @@ def test_as_many_next_to_each_other_as_fit(app):
         room = wide - grid.verticalScrollBar().sizeHint().width() - 2 * Grid.EDGE
         numbers, letters, bar = grid.places[:40], grid.places[40:], grid.bars[0][0]
         assert across(numbers) == min(40, max(1, (room + gap) // (Cards.WIDE + gap))) and grid.bars[1][0].width() == bar.width() <= room
-        assert numbers[0].left() == letters[0].left() == bar.left() == Grid.EDGE and abs(letters[0].width() - 0.4 * numbers[0].width()) <= 1.5
+        assert numbers[0].left() == letters[0].left() == bar.left() == Grid.EDGE and letters[0].width() >= Kinds.LEAST - 1
+        assert across(letters) == min(26, (bar.width() + gap) // (Kinds.LEAST + gap)) >= across(numbers)
         for boxes in (numbers, letters):
             row = boxes[: across(boxes)]
-            assert all(abs(after.left() - before.right() - gap) <= 1 for before, after in zip(row, row[1:])) and row[-1].right() <= bar.right() + 1
-            assert len(row) == len(boxes) or row[-1].right() + gap + row[0].width() > bar.right() - 1, "there is no room for another one"
+            assert all(abs(after.left() - before.right() - gap) <= 1 for before, after in zip(row, row[1:]))
+            assert len(row) == len(boxes) or abs(row[-1].right() - bar.right()) <= 1, "they fill the row"
 
 
 class Buttons(Cards):

@@ -384,6 +384,31 @@ def test_every_price_and_size(cloudflare, turn_on):
                 window.grab()
 
 
+def test_a_sticker_is_a_beequip_without_the_middle(cloudflare, turn_on):
+    """In your offers they are below each other. The picture, the price and the buttons are as big on both, and of the stickers there
+    are more next to each other. Those fill the whole row."""
+    cloudflare.offers = [offer(i, "Warm Scarf", 9, about=ON_SCARF, seller="4815") for i in (1, 2)] + [offer(i, "Moai", 9, seller="4815") for i in range(3, 14)]
+    window = turn_on()
+    log_in(window)
+    page, buttons = show(window, 3, 2), lambda grid, i: [where for name, where in grid.cards.parts(grid.items[i], grid.places[i].width(), grid.places[i].height()) if name in ("change", "out")]
+    window.resize(1360, 1040)
+    QApplication.processEvents()
+    grid = page.grid
+    assert [sum(box.top() == top for box in grid.places) for top in (grid.places[0].top(), grid.places[2].top())] == [2, 3]
+    assert all(abs(one.width() - other.width()) < 1 for one, other in zip(buttons(grid, 0), buttons(grid, 2), strict=True))
+    for page in (page, show(window, 3)):  # and also where there is nothing but stickers
+        page.search.entry.setText("moai")
+        for wide in range(837, 1900, 41):
+            window.resize(wide, 1040)
+            QApplication.processEvents()
+            grid = rows(page)
+            row = [box for box in grid.places if box.top() == grid.places[0].top()]
+            assert len(grid.items) == 11 > len(row) and abs(row[-1].right() - (grid.width() - grid.verticalScrollBar().sizeHint().width() - grid.EDGE)) <= 2
+            one, room = grid.cards._right(grid.items[0], row[0].width()), row[0].width() - 2 * grid.cards.ROOM - grid.cards.TILE - grid.cards.BETWEEN
+            assert grid.cards.LEAST - 1 <= one.width() <= room and room - one.width() <= grid.cards.SPACE + 0.01
+            assert len(row) > 1 or wide < 1212  # so there are at least two of them on a screen of 1920 x 1080
+
+
 def test_something_from_a_newer_version(cloudflare, turn_on):
     """Of a sticker that this version doesn't know, nobody can see what it is."""
     cloudflare.offers = [offer(1, "New Sticker"), offer(2, "Moai", 0, [("New Sticker", 1)]), {"id": 3}, {"id": 4, "item": "Moai", "wants": 5}, offer(5, "Moai")]

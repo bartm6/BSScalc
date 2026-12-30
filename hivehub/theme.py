@@ -10,12 +10,12 @@ from PySide6.QtWidgets import QApplication
 
 INK = "#1B2A35"  # text
 YELLOW, BODY = "#FFE85D", "#FFEA6D"  # the title of a bee panel, and the rest of it
-TABS = "#FFEA6D", "#FFD884", "#DDE79A", "#B9E2D2", "#FFCBA0"  # the tabs Hive, Collectables, Character, Market and User, and their pages
+TABS = "#FFEA6D", "#FFD884", "#DDE79A", "#B9E2D2", "#D8C8F6"  # the tabs Hive, Collectables, Character, Market and User, and their pages
 # The tabs inside of a tab fit with that one, but it's easy to tell them apart, also when they aren't open.
 IN_COLLECTABLES = "#FFE461", "#FFAF50", "#FF8C70"  # Hive combos, Stickers and Beequips
 IN_CHARACTER = "#B4DB7E", "#F4E156"  # Equipment and Honey
 IN_MARKET = "#A2E59B", "#7FD8D0", "#8FC0F0"  # Stickers, Beequips and Your offers
-IN_USER = "#FF8C70", "#FFBE57"  # Beequips and Stickers
+IN_USER = "#B9A0F2", "#F4A3D0"  # Beequips and Stickers. Those are in Collectables too, so they have nothing of the colours there
 INSIDE = "#D2E6F3"  # behind what is on all of those pages
 CARD, CARD_OVER = "#EEF5F9", "#FFFFFF"  # a card or a graph on such a page, and a card with the mouse on it
 CELL, CELL_OVER = "#AFC8D8", "#C2D8E5"  # the same for only an icon

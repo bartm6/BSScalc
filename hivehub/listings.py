@@ -4,7 +4,6 @@ them, in two tabs: what people want to sell, and what they want to buy.
 """
 from __future__ import annotations
 
-import math
 from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Signal
@@ -46,6 +45,8 @@ class Rows:
     ROOM, TILE, BETWEEN = 8, 100, 12  # around everything in a row, how big the picture with the name is, and what is next to that
     PRICE, SMALL, WHO, BONUS, BUTTON = 28, 19, 50, 27, 36  # how high is a part of the price, a bonus in it, who it is of, a bonus and a button
     TITLE, EDGE = 24, 6  # how high the word "Price:" is, and the room around the price in its dark box
+    LEAST, MOST = 186, 280  # how wide the part with the price is on a beequip
+    PART, SPACE = 221, 62  # on a sticker it's as wide as this. What is left is between the picture and the price, but not more than that
     WAXES, WAX, APART = 5, 34, 6  # so many waxes can be used on a beequip, how big the place for one is, and the room between those
 
     SELL = (("sell", "Sell yours", "green"),)
@@ -95,19 +96,15 @@ class Rows:
         return wide, cls.height(row, wide)
 
     @classmethod
-    def _part(cls, wide: float) -> float:
-        """How wide the part with the price is, in a row as wide as this."""
-        return max(186, min(280, (wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN) * 0.45))
-
-    @classmethod
     def narrow(cls, row: Row, wide: float) -> float:
         """A sticker has no bonuses and waxes, so that part is cut out."""
-        return wide if row.offer.beequip else 2 * cls.ROOM + cls.TILE + cls.BETWEEN + cls._part(wide)
+        return wide if row.offer.beequip else 2 * cls.ROOM + cls.TILE + cls.BETWEEN + cls.LEAST
 
     @classmethod
     def _right(cls, row: Row, wide: float) -> QRectF:
         """Where the price starts, and how wide that part is. A sticker has nothing else next to its picture."""
-        part = cls._part(wide) if row.offer.beequip else wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN
+        room = wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN
+        part = max(cls.LEAST, min(cls.MOST, room * 0.45)) if row.offer.beequip else min(room, max(cls.PART, room - cls.SPACE))
         return QRectF(wide - cls.ROOM - part, cls.ROOM, part, 0)
 
     @classmethod
@@ -227,13 +224,9 @@ class Rows:
 
 
 class StickerRows(Rows):
-    """Nothing but stickers. They fill the page, as long as the part with the price doesn't get wider than on a beequip."""
+    """Nothing but stickers. Next to the page with the beequips, where the price is wider than in your offers."""
 
-    WIDE = 340
-
-    @classmethod
-    def narrow(cls, row: Row, wide: float) -> float:
-        return min(wide, super().narrow(row, math.inf))
+    PART = Rows.MOST
 
 
 class Own(NamedTuple):

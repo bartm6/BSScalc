@@ -46,8 +46,8 @@ def _try_everything(window) -> None:
         assert QFontInfo(theme.game_font(kind, 20)).family().startswith(family), f"the font {family} is missing"
     ssl.create_default_context()
     window.show()
-    shown = window.grab().toImage()
-    assert shown.width() > 900 and shown.pixelColor(QPoint(200, 4)) == QColor(theme.YELLOW), "the window looks wrong"
+    shown = window.grab().toImage()  # that is small at GitHub, because the screen there is 1024 x 768
+    assert shown.width() > 600 and shown.pixelColor(QPoint(200, 4)) == QColor(theme.YELLOW), "the window looks wrong"
     window.hive.put({"Column": 1, "Row": 1, "Bee": "Spicy", "Level": 15})
     window.side.open((0, 0))
     for tab in range(len(window.tabs.names)):  # they all need files of their own

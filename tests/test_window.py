@@ -351,6 +351,8 @@ def test_the_tabs_inside_a_tab(window):
             tabs, row = section.tabs, section.tabs.grab().toImage()
             shown = [row.pixelColor(round((tabs.place(i).left() + 20) * ratio), round((tabs.height() - 6) * ratio)) for i in range(len(colours))]
             assert shown[part].name() == colour.name() and all(apart(one, other) > 45 for one, other in combinations(shown, 2))
+    assert all(apart(QColor(one), QColor(other)) > 40 for one, other in combinations(theme.TABS, 2))
+    assert all(apart(QColor(one), QColor(other)) > 90 for one in theme.IN_USER for other in theme.IN_COLLECTABLES)  # both have Beequips and Stickers
 
 
 def test_a_hive_with_locked_slots(window, make_window):
