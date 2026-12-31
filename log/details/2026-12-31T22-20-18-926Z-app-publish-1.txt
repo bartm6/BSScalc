@@ -1,0 +1,179 @@
+
+> hivehub@0.0.0 check
+> npm run version:check && npm run lint && npm test
+
+
+> hivehub@0.0.0 version:check
+> node scripts/release/app-version.mjs
+
+App version: v0.37 · 6134802e (846 files in this folder)
+
+> hivehub@0.0.0 lint
+> node scripts/release/python.mjs lint
+
+All checks passed!
+
+> hivehub@0.0.0 test
+> node --test "tests/*.test.mjs" && node scripts/release/python.mjs test
+
+✔ everybody sees what somebody sells (119.405464ms)
+✔ a beequip with what is on it (15.347661ms)
+✔ an app that has the newest offers does not get them again (10.897882ms)
+✔ you can only sell what you have (18.50559ms)
+✔ a price is Star Signs, items or both, and nothing else (29.801002ms)
+✔ another price (18.047398ms)
+✔ only you can take it out (16.473608ms)
+✔ what you do not have anymore goes out by itself (21.710708ms)
+✔ a beequip that no bee wears (30.060515ms)
+✔ something that you want to buy (31.060133ms)
+✔ what you give has to be yours (28.536093ms)
+✔ what a beequip needs to have (15.564998ms)
+✔ 60 offers is enough for one person (71.623867ms)
+✔ from an app of version 0.19 (15.492272ms)
+✔ nobody can put their own words in the Market (9.305819ms)
+✔ your new name, and two weeks away (17.632676ms)
+✔ when the Market has a problem, the rest still works (9.741039ms)
+✔ the version counts up and never becomes 1 by itself (2.068279ms)
+✔ app-version.json has a version and a date (237.746044ms)
+✔ only the own repository counts (1.034105ms)
+✔ private and generated files never go to GitHub (1.176149ms)
+✔ the tests that open HiveHub only run on GitHub (129.274001ms)
+✔ nothing happens when nothing changed (0.515118ms)
+✔ return finds the right version (1.482218ms)
+✔ return keeps every file that the tests of the part on Cloudflare need (6.977942ms)
+✔ deploy sees in the activity log that GitHub could not make it (1.18209ms)
+✔ deploy finds the address that Cloudflare gave (0.71482ms)
+✔ version.json tells what the program needs to update (0.323502ms)
+✔ GitHub tells Cloudflare that there is a new version (49.725546ms)
+✔ the files that belong together agree (2.307101ms)
+✔ from Buy to a trade (145.967046ms)
+✔ who goes to whom (295.118306ms)
+✔ there was no room in that server (34.827547ms)
+✔ two minutes to click Join (30.731173ms)
+✔ the two minutes only start when both are there (18.626475ms)
+✔ one trade at a time (37.425633ms)
+✔ an app that does not know Join (20.54738ms)
+✔ something new never comes before something old (46.916485ms)
+✔ selling what somebody wants (35.666498ms)
+✔ rep (29.061155ms)
+✔ what you sold and bought (23.493914ms)
+✔ what something sold for (28.396462ms)
+✔ what the items in a price are worth (70.23878ms)
+✔ who has HiveHub open (13.84702ms)
+✔ no, and not asking again right away (12.915737ms)
+✔ you can only buy it when you have what they ask (18.747811ms)
+✔ an offer to the seller (29.393925ms)
+✔ another price just before you press Buy (9.155497ms)
+✔ stopping (20.368629ms)
+✔ another server (9.768222ms)
+✔ only what is yours to say, at the right moment (21.968472ms)
+✔ the offer is gone (25.825681ms)
+✔ not everything at the same time, and not forever (26.980057ms)
+✔ buying something from yourself, to try it (14.086612ms)
+✔ when the switchboard has a problem, the rest still works (9.569326ms)
+Roblox didn't give its keys (no internet), so it's the one from before
+Somebody couldn't log in: signature
+Error: Roblox didn't give its keys (no internet)
+    at keyNamed (file:///home/runner/work/HiveHub/HiveHub/worker/roblox.js:32:13)
+    at async whoIs (file:///home/runner/work/HiveHub/HiveHub/worker/roblox.js:62:15)
+    at async login (file:///home/runner/work/HiveHub/HiveHub/worker/index.js:40:18)
+    at async Object.fetch (file:///home/runner/work/HiveHub/HiveHub/worker/index.js:155:14)
+    at async ask (file:///home/runner/work/HiveHub/HiveHub/tests/cloudflare.mjs:146:18)
+    at async TestContext.<anonymous> (file:///home/runner/work/HiveHub/HiveHub/tests/worker.test.mjs:20:22)
+    at async Test.run (node:internal/test_runner/test:1439:7)
+    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+Roblox didn't give its keys (503), so it's the one from before
+Somebody couldn't log in: signature
+Error: Roblox didn't give its keys (503)
+    at keyNamed (file:///home/runner/work/HiveHub/HiveHub/worker/roblox.js:32:13)
+    at async whoIs (file:///home/runner/work/HiveHub/HiveHub/worker/roblox.js:62:15)
+    at async login (file:///home/runner/work/HiveHub/HiveHub/worker/index.js:40:18)
+    at async Object.fetch (file:///home/runner/work/HiveHub/HiveHub/worker/index.js:155:14)
+    at async ask (file:///home/runner/work/HiveHub/HiveHub/tests/cloudflare.mjs:146:18)
+    at async TestContext.<anonymous> (file:///home/runner/work/HiveHub/HiveHub/tests/worker.test.mjs:20:22)
+    at async Test.run (node:internal/test_runner/test:1439:7)
+    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3)
+✔ without the keys of Roblox it still knows the one from before (31.828455ms)
+✔ logging in makes a person with a key of their own (12.167549ms)
+Somebody couldn't log in: signature
+Somebody couldn't log in: signature
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+Somebody couldn't log in: key
+Somebody couldn't log in: sender
+Somebody couldn't log in: not for HiveHub
+Somebody couldn't log in: too old
+Somebody couldn't log in: too old
+Somebody couldn't log in: number
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+Somebody couldn't log in: form
+✔ nobody can say that they are somebody else (23.284506ms)
+✔ the names come from your page when they are not in the letter (6.114149ms)
+✔ what you collected is there on your other computer (10.566811ms)
+✔ the newest counts, also when another computer sends something old later (12.07935ms)
+✔ the same again is not written again (17.066542ms)
+✔ the beequips that no bee wears (13.827684ms)
+✔ you only see and change your own things (10.359049ms)
+✔ only something that looks like a hive is kept (13.491177ms)
+✔ logging out, on this computer only (5.877989ms)
+✔ a key works until it was not used for 90 days (6.413816ms)
+✔ too often (7.09812ms)
+✔ everybody hears at once that there is a new version (17.328479ms)
+✔ everything else (3.978635ms)
+Roblox didn't give its keys (503), so it's the one from before
+Somebody couldn't log in: key
+Somebody couldn't log in: key
+Somebody couldn't log in: key
+Somebody couldn't log in: key
+Somebody couldn't log in: key
+✔ when Roblox or the database has a problem (10.281575ms)
+✔ the settings belong to the code (0.979142ms)
+ℹ tests 72
+ℹ suites 0
+ℹ pass 72
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1258.576949
+...s.................................................................... [ 11%]
+........................................................................ [ 23%]
+........................................................................ [ 34%]
+........................................................................ [ 46%]
+........................................................................ [ 57%]
+........................................................................ [ 69%]
+........................................................................ [ 80%]
+.............F.......................................................... [ 92%]
+.................................................                        [100%]
+=================================== FAILURES ===================================
+________________________ test_it_does_not_go_on_forever ________________________
+
+world = <test_trades.World object at 0x7fa9c4821d10>
+
+    def test_it_does_not_go_on_forever(world):
+        world.quiet = [ONE, TWO, HOME[::-1], ONE]
+        world.arrives = lambda server: ""
+        join(world, server=TWO)
+>       assert len(world.opened) == trades.MOVES and world.title == "You couldn't get in that server" and world.buttons == ["go", "stop"]
+E       AssertionError: assert (2 == 3)
+E        +  where 2 = len(['roblox://experiences/start?placeId=1537690962&gameInstanceId=22222222-7305-47c7-9d91-99c28a68b336', 'roblox://experiences/start?placeId=1537690962&gameInstanceId=11111111-7305-47c7-9d91-99c28a68b336'])
+E        +    where ['roblox://experiences/start?placeId=1537690962&gameInstanceId=22222222-7305-47c7-9d91-99c28a68b336', 'roblox://experiences/start?placeId=1537690962&gameInstanceId=11111111-7305-47c7-9d91-99c28a68b336'] = <test_trades.World object at 0x7fa9c4821d10>.opened
+E        +  and   3 = trades.MOVES
+
+tests/test_trades.py:466: AssertionError
+---------------------------- Captured stderr setup -----------------------------
+This plugin does not support raise()
+----------------------------- Captured stderr call -----------------------------
+This plugin does not support raise()
+=========================== short test summary info ============================
+FAILED tests/test_trades.py::test_it_does_not_go_on_forever - AssertionError: assert (2 == 3)
+ +  where 2 = len(['roblox://experiences/start?placeId=1537690962&gameInstanceId=22222222-7305-47c7-9d91-99c28a68b336', 'roblox://experiences/start?placeId=1537690962&gameInstanceId=11111111-7305-47c7-9d91-99c28a68b336'])
+ +    where ['roblox://experiences/start?placeId=1537690962&gameInstanceId=22222222-7305-47c7-9d91-99c28a68b336', 'roblox://experiences/start?placeId=1537690962&gameInstanceId=11111111-7305-47c7-9d91-99c28a68b336'] = <test_trades.World object at 0x7fa9c4821d10>.opened
+ +  and   3 = trades.MOVES
+1 failed, 623 passed, 1 skipped in 408.69s (0:06:48)
