@@ -238,8 +238,9 @@ def changed(text: str, known: Bonus | None, steps: int = 0, typed: str = "") -> 
 
 def without_amount(text: str) -> str:
     """The same for every amount, to compare two bonuses. With wax on it the game writes "+29% Convert Amount (28+1)", and
-    it writes "+5% Attack" for the attack of one bee."""
-    return _AMOUNT.sub("", re.sub(r"\([^a-z]*\)$", "", text)).replace(" ", "").lower().replace("beeattack", "attack")
+    for one bee it writes "+5% Attack" and "+13% Convert At Hive"."""
+    letters = _AMOUNT.sub("", re.sub(r"\([^a-z]*\)$", "", text)).replace(" ", "").lower()
+    return letters.replace("beeattack", "attack").replace("convertathive", "convertrateathive")
 
 
 # The level of a bee gets the colour of its mutation.

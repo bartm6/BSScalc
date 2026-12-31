@@ -7,6 +7,7 @@ from typing import Callable
 
 from .macro import Macro, line_of
 from .reader import Reader
+from .recording import OnlyRoblox
 from .tools import Finished, GameClosed, Stopped, Tools
 
 log = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ class Runner:
         try:
             if not self._game.bring_to_front() and not self._game.find():
                 raise GameClosed
-            camera = self._camera()
+            camera = OnlyRoblox(self._game, self._camera())
             tools = Tools(self._game, camera, self.reader(), self._stop, self._tell, self.second_reader())
             tools.wait(0.15)  # also waits for a click on Roblox if Windows didn't put it in front
             macro.play(tools.words(), lambda: tools.wait(0), tools.close)

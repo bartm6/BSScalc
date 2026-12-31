@@ -67,6 +67,13 @@ def test_how_a_bonus_is_written():
     assert BEEQUIPS["Festive Wreath"].bonuses[6].adds == "+1,000\u20135,000"
 
 
+def test_what_the_game_calls_it_for_one_bee():
+    """That can be shorter than in the list."""
+    for name, said, real in (("Toy Drum", "+4% Attack", "+4% Bee Attack"), ("Elf Cap", "+13% Convert At Hive", "+13% Convert Rate At Hive")):
+        assert BEEQUIPS[name].bonus(said) is BEEQUIPS[name].bonus(real) is not None
+    assert BEEQUIPS["Elf Cap"].bonus("+13% Convert At Hive") is not BEEQUIPS["Elf Cap"].bonus("[Hive Bonus] +1% Convert Rate At Hive")
+
+
 def test_what_only_comes_from_a_caustic_wax():
     lizard, lei, snap = BEEQUIPS["Bead Lizard"], BEEQUIPS["Lei"], BEEQUIPS["Bang Snap"]
     assert lizard.bonus("+Ability: Token Link").only_caustic and not lizard.bonus("+25% Convert Amount (21+4)").only_caustic

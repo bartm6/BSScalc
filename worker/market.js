@@ -24,9 +24,12 @@ const WAXES = new Set(['Soft Wax', 'Hard Wax', 'Swirled Wax', 'Caustic Wax'].fla
 const AMOUNT = /\d[\d,]*(?:\.\d+)?/;
 const STICKERS = new Set(stickers.map((one) => one.name));
 export const isSign = (name) => name.endsWith(' Star Sign');
-/** A bonus without its amount, to compare two of them. The game writes "(28+1)" behind one with wax on it. */
-const letters = (text) =>
-  text.replace(/\([^a-z]*\)$/, '').replaceAll(/[+-]?\d[\d,]*(?:\.\d+)?/g, '').replaceAll(' ', '').toLowerCase().replace('beeattack', 'attack');
+/** A bonus without its amount, to compare two of them. The game writes "(28+1)" behind one with wax on it, and for one bee it
+ * writes "Attack" and "Convert At Hive". The app does the same: without_amount() in facts.py. */
+const letters = (text) => {
+  const all = text.replace(/\([^a-z]*\)$/, '').replaceAll(/[+-]?\d[\d,]*(?:\.\d+)?/g, '').replaceAll(' ', '').toLowerCase();
+  return all.replace('beeattack', 'attack').replace('convertathive', 'convertrateathive');
+};
 const BONUSES = new Map(
   beequips.map((one) => {
     const texts = one.bonuses.flatMap((bonus) => bonus.one_of?.map((ability) => `+Ability: ${ability}`) ?? [bonus.text]);

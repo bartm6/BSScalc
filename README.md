@@ -194,6 +194,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/comb.py | Finds the hive on the screen, and which slots are unlocked |
 | hivehub/book.py | Recognises the stickers in the Sticker Book and in the Index |
 | hivehub/game.py | The Roblox window, keys and mouse |
+| hivehub/recording.py | Pictures of only the Roblox window, without what is on top of it |
 | hivehub/files.py | Where everything is that the program uses, and what it saves on your computer |
 | hivehub/check.py | Tries whether a HiveHub.exe that was just made works |
 | hivehub/update.py | Finds and installs a newer version |
@@ -294,6 +295,11 @@ Before it starts, HiveHub makes Roblox full screen with F11. When that doesn't w
 The game comes closer to a hive with fewer slots, and every screen has another size. So the macro first looks where the hive is
 and how big, by the golden edges around the bees. It also measures how long the game takes to show something, and waits longer
 when that is slow.
+
+It only looks at the Roblox window itself, so it doesn't see what is on top of the game, such as the overlay of Discord. Windows
+has that for programs that record a window. When it doesn't work on a computer, the macro looks at the screen, and then nothing can
+be on top of the game. log.txt says which of the two it was. Windows 10 shows a yellow line around the game as long as the macro
+looks at it. The macro does use your real mouse, so a window that catches the clicks can still get in the way.
 
 It goes over the hive once. Pointing at a bee shows its name, level, star, mutation, beequip and combo, and a click on it
 shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. The green

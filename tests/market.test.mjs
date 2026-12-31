@@ -289,6 +289,8 @@ test('nobody can put their own words in the Market', async () => {
 
   assert.equal(bonusOf('Warm Scarf', '+29% ConvertAmount (28+1)'), '+29% Convert Amount (28+1)');
   assert.equal(bonusOf('Toy Drum', '-14% Enengy'), '-14% Energy'); // a misread letter
+  assert.equal(bonusOf('Elf Cap', '+13% Convert At Hive'), '+13% Convert Rate At Hive'); // the game writes it like that for one bee
+  assert.equal(bonusOf('Elf Cap', '[Hive Bonus] +1.1% Convert Rate At Hive'), '[Hive Bonus] +1.1% Convert Rate At Hive');
   assert.equal(bonusOf('Festive Wreath', '[Hive Bonus] +14,000 Capacity'), '[Hive Bonus] +14,000 Capacity');
   assert.deepEqual(['+10% Energy', '-10% Energy', '10% Energy'].map((text) => bonusOf('Beesmas Top', text)), ['+10% Energy', '-10% Energy', '-10% Energy']); // wax can turn it around
   assert.equal(bonusOf('Toy Drum', '+26000000000000% Attack'), null);

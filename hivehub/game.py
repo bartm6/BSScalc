@@ -255,6 +255,14 @@ class Game:
         self._user32.ClientToScreen(self._window, ctypes.byref(corner))
         return corner.x, corner.y, rect.right, rect.bottom
 
+    def corner(self) -> tuple[int, int, int]:
+        """What Windows calls the Roblox window, and how far to the right and down the game starts in it. Full screen that is at 0, 0,
+        but a title bar and edges are also a part of the window."""
+        left, top, _, _ = self.area()
+        whole = wintypes.RECT()
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(self._window), 9, ctypes.byref(whole), ctypes.sizeof(whole))
+        return self._window, max(0, left - whole.left), max(0, top - whole.top)
+
     def scale(self) -> float:
         """The display scaling Windows uses for the game: 1.0 for 100%, 1.5 for 150%."""
         return (self._user32.GetDpiForWindow(self._window) or 96) / 96
