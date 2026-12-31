@@ -23,9 +23,12 @@ LIST = os.environ.get("HIVEHUB_SERVERS", f"https://games.roblox.com/v1/games/{GA
 LOGS = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Roblox" / "logs"
 ROOM = 3  # so many places have to be free, because somebody else can come in too
 AGAIN = 1, 3  # seconds before it asks that list again. Now and then Roblox is too busy, or gives an empty one
+FULL, STARTS = 25, 45  # so many seconds after it opened, Roblox is in a server. The second one is when it wasn't open yet
 
-JOINED, LEFT = b"! Joining game '", b"leaveUGCGameInternal"
+JOINED, LEFT = b"! Joining game '", re.compile(rb"leaveUGCGameInternal|Time to disconnect replication data")  # the last one also when it stops by itself
+PRIVATE = re.compile(rb"referral_page:[^,\s]*(?:RequestPrivateGame|GameDetailPageJSHybridEvent)")  # how you came in a private server
 _LINE = re.compile(rb"(\d[\d-]+T[\d:]+)\S*Z,.*! Joining game '([0-9a-f-]{36})' place (\d+)")
+_TIME = re.compile(rb"^(\d[\d-]+T[\d:]+)\S*Z,", re.MULTILINE)
 
 
 class NoServer(Exception):
@@ -53,7 +56,13 @@ def link(server: str) -> str:
 class Visit(NamedTuple):
     server: str
     since: float  # in seconds since 1970
-    over: bool  # you left it
+    over: bool = False  # you left it
+    private: bool = False  # nobody can come there with a link
+
+
+def _seconds(when: bytes) -> float:
+    """The logs have the time of Greenwich."""
+    return datetime.fromisoformat(when.decode()).replace(tzinfo=timezone.utc).timestamp()
 
 
 def _last_in(text: bytes) -> tuple[Visit, int] | None:
@@ -62,8 +71,12 @@ def _last_in(text: bytes) -> tuple[Visit, int] | None:
     found = _LINE.search(text, text.rfind(b"\n", 0, max(0, at)) + 1) if at >= 0 else None
     if not found:
         return None
-    when = datetime.fromisoformat(found[1].decode()).replace(tzinfo=timezone.utc).timestamp()
-    return Visit(found[2].decode(), when, text.find(LEFT, at) >= 0), int(found[3])
+    return Visit(found[2].decode(), _seconds(found[1]), bool(LEFT.search(text, at)), bool(PRIVATE.search(text, at))), int(found[3])
+
+
+def _logs() -> list[Path]:
+    """The newest ones. Roblox makes a new log every time that it starts, and the time of that is in the name."""
+    return sorted((one for one in LOGS.glob("*_Player_*.log") if "CrashHandler" not in one.name), key=lambda one: one.name.split("_")[1:2])[-10:]
 
 
 def last_visit() -> Visit | None:
@@ -71,8 +84,7 @@ def last_visit() -> Visit | None:
     another game after that."""
     found = []
     try:
-        # Roblox makes a new log every time that it starts. The time of that is in the name.
-        for file in sorted((one for one in LOGS.glob("*_Player_*.log") if "CrashHandler" not in one.name), key=lambda one: one.name.split("_")[1:2])[-10:]:
+        for file in _logs():
             last = _last_in(file.read_bytes())
             found += [last] if last else []
     except (OSError, ValueError) as problem:
@@ -82,20 +94,40 @@ def last_visit() -> Visit | None:
 
 
 def here() -> str:
-    """The server that you're in now, or nothing."""
+    """The server that you're in now, or nothing. A private one doesn't count, because there is no link that brings you there."""
     visit = last_visit()
-    return visit.server if visit and not visit.over else ""
+    return visit.server if visit and not visit.over and not visit.private else ""
 
 
-def arrival(after: float, seconds: float, wanted: Callable[[], bool]) -> str | None:
+def awake(after: float) -> bool:
+    """Whether Roblox wrote something in its logs after that time. When it updates itself first, that can take minutes."""
+    try:
+        for file in reversed(_logs()):
+            with file.open("rb") as text:
+                text.seek(max(0, text.seek(0, os.SEEK_END) - 20_000))
+                times = _TIME.findall(text.read())
+            if times and _seconds(times[-1]) >= after - 1:
+                return True
+    except (OSError, ValueError) as problem:
+        log.info("The logs of Roblox can't be read: %r", problem)
+    return False
+
+
+def arrival(after: float, seconds: float, wanted: Callable[[], bool], full: float = FULL) -> str | None:
     """Waits until Roblox joined a server after that time, and gives which one that is. Nothing when it takes longer than so
-    many seconds, and None when the logs can't say it."""
+    many seconds, and None when the logs can't say it.
+
+    When a server is full, Roblox only shows that you have to wait, and nobody else can see how many players are in it. So it's
+    full when Roblox is open for `full` seconds, and still isn't in there. Then this gives nothing too."""
     if not LOGS.is_dir():
         return None
-    end = time.monotonic() + seconds
+    end, opened = time.monotonic() + seconds, 0.0
     while time.monotonic() < end and wanted():
         visit = last_visit()
         if visit and visit.since >= after - 1:
             return visit.server
+        opened = opened or (time.monotonic() if awake(after) else 0.0)
+        if opened and time.monotonic() - opened > full:
+            break
         time.sleep(0.7)
     return ""

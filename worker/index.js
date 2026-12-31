@@ -10,7 +10,7 @@
  *   DELETE /market?id=12                        Unlist it
  *   GET    /prices?item=Moai                    What people really paid for something (worker/prices.js)
  *   POST   /trades   {offer, signs, wants ...}  You buy or sell that, for this price (worker/trades.js). Gives {id}
- *   POST   /trades   {trade, say, server}       Say yes, no, meet, done, stop or seen. Gives {server}
+ *   POST   /trades   {trade, say, server}       Say yes, no, join, meet, here, done, stop or seen. Gives {server}
  *   GET    /account                             Since when you are here, and everything that you sold and bought
  *   GET    /line?version=0.33                   A line over which the app hears about its trades (worker/switchboard.js)
  *   POST   /newest   {version}                  GitHub published this version of the app (worker/updates.js)

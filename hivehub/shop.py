@@ -208,7 +208,7 @@ class Shop(QObject):
             self._answer(page, offer)
         elif part == "offer" and self._ready():
             self._start(page, Sale(offer.item, about=offer.about, amount=offer.amount, offer=offer))
-        elif part in ("go", "stop") and trade:
+        elif part in ("join", "go", "stop") and trade:
             self.trades.say(trade, part)
         elif part == "profile":
             QDesktopServices.openUrl(QUrl(f"https://www.roblox.com/users/{offer.seller}/profile"))

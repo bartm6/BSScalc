@@ -7,7 +7,7 @@
  * The app says "ping" every minute, and gets "pong" without waking it up. So all of this costs almost nothing.
  */
 import { answer } from './talk.js';
-import { tradesOf } from './trades.js';
+import { startJoining, tradesOf } from './trades.js';
 import { isNewer } from './updates.js';
 
 const SILENT = 150 * 1000; // milliseconds without a ping. Then that computer went to sleep, or lost its internet
@@ -91,14 +91,28 @@ export class Switchboard {
     return [person, ...(await tradesOf(this.env, person)).map((trade) => trade.other)];
   }
 
-  /** Gives these people their trades, as far as they are there. */
+  /** Gives these people their trades. It does this one after the other, so that something old never comes after something new. */
   async tell(people) {
+    const before = this.telling;
+    this.telling = (async () => {
+      await before?.catch(() => {});
+      await this.giveTrades(people);
+    })();
+    await this.telling;
+  }
+
+  /** As far as they are there. When two people agreed and are both there now, they have to click Join. */
+  async giveTrades(people) {
     const there = this.there();
-    for (const person of new Set(people)) {
-      const lines = this.lines(person);
-      if (!lines.length) continue;
-      const trades = (await tradesOf(this.env, person)).map((trade) => ({ ...trade, online: there.has(trade.other) }));
-      for (const line of lines) say(line, { trades });
-    }
+    const found = new Map();
+    const look = async (who) => {
+      for (const person of new Set(who)) {
+        if (there.has(person)) found.set(person, (await tradesOf(this.env, person)).map((trade) => ({ ...trade, online: there.has(trade.other) })));
+      }
+    };
+    await look(people);
+    const together = [...found.values()].flat().filter(({ state, left, online }) => state === 'yes' && left === null && online);
+    if (together.length) await look(await startJoining(this.env, together.map(({ id }) => id)));
+    for (const [person, trades] of found) for (const line of this.lines(person)) say(line, { trades });
   }
 }

@@ -37,7 +37,7 @@ class Row(NamedTuple):
     offer: Offer
     ago: str = ""  # how long it's there
     own: bool = False
-    trade: str = ""  # the state of your trade when you answered it, see trades.py
+    trade: str = ""  # the stage of your trade when you answered it, see trades.py
     lacks: tuple[int, ...] = ()  # the parts of the price that you don't have. Or something, when you don't have what they want
 
 
@@ -57,6 +57,10 @@ class Rows:
     SELL = (("sell", "Sell yours", "green"),)
     NOTHING = (("", "You don't have it", "green"),)
     ASKED = (("", "Waiting for a yes", "light"), ("stop", "Stop", "red"))
+    AGREED = (("", "Said yes", "light"), ("stop", "Stop", "red"))
+    JOIN = (("join", "Join", "green"), ("stop", "Stop", "red"))
+    JOINED = (("", "Waiting to join", "light"), ("stop", "Stop", "red"))
+    HOLD = (("join", "Try again", "green"), ("stop", "Stop", "red"))
     MEET = (("go", "Go to the server", "green"), ("stop", "Stop", "red"))
     OWN = (("change", "Change", "light"), ("out", "Unlist", "red"))
     TRY = (("offer", "Test an offer", "light"), ("try", "Test Buy", "light"))  # with yourself
@@ -68,7 +72,7 @@ class Rows:
     def buttons(cls, row: Row) -> list[tuple]:
         """From top to bottom, and of every one what it does, what is on it and how it looks. One that doesn't do anything can't
         be clicked."""
-        trade = {"asked": cls.ASKED, "yes": cls.MEET, "meeting": cls.MEET}.get(row.trade)
+        trade = {"asked": cls.ASKED, "apart": cls.AGREED, "join": cls.JOIN, "joined": cls.JOINED, "hold": cls.HOLD, "meeting": cls.MEET}.get(row.trade)
         if row.own:
             return [cls.OWN, *([trade or (cls.TRY_SELLING if row.offer.buying else cls.TRY)] if TESTING else [])]
         if row.offer.buying:
@@ -530,7 +534,7 @@ class BeequipGoods(Goods):
 def rows_of(stall: Stall, offers: list[Offer]) -> list[Row]:
     yours = {one.number for one in stall.yours}
     lacks = lambda one: () if one.number in yours else stall.lacking(one)
-    return [Row(one, stall.ago(one), one.number in yours, getattr(stall.asking(one), "state", ""), lacks(one)) for one in offers]
+    return [Row(one, stall.ago(one), one.number in yours, getattr(stall.asking(one), "stage", ""), lacks(one)) for one in offers]
 
 
 class _Only(Inside):

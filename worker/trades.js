@@ -4,6 +4,10 @@
  *
  *   asked -> yes -> meeting -> done        or it ends with no, stopped or gone
  *
+ * After the yes both have to click Join, within two minutes from when they are both there. Then it's a meeting: the buyer goes to
+ * the seller, or the other way around, or both go to a server that is almost empty. When they don't both click it in time, the
+ * trade is on hold. That isn't a state of its own: it's a yes where that time is over. One of them can click it again then.
+ *
  * After every change the apps of both people get all of their open ones, over their line (worker/switchboard.js).
  */
 import { DAY, now } from './logins.js';
@@ -14,6 +18,7 @@ import { answer, no, sent, tell } from './talk.js';
 const MOST = 10; // listings that one person answers at the same time
 const NOS = 3; // so often somebody can say no to what you offer for the same thing, and then you have to wait for a day
 const FRESH = 15 * 60; // after this it can be another server, because the one of the meeting can be closed by then
+const TOGETHER = 2 * 60; // seconds in which both have to click Join
 const LASTS = 3 * DAY; // without an answer
 const PAST = 200; // so many trades that are done somebody can see, the newest ones
 const SERVER = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -21,22 +26,25 @@ const OPEN = `state IN ('asked', 'yes', 'meeting')`; // written like in the inde
 /** Who answered the listing, and who put it there. That one says yes or no. */
 const [ASKER, ASKED] = [`CASE by_seller WHEN 1 THEN seller ELSE buyer END`, `CASE by_seller WHEN 1 THEN buyer ELSE seller END`];
 
-/** The open ones of somebody, and the ones that they still have to hear about. */
+/** The open ones of somebody, and the ones that they still have to hear about. `left` is how many seconds there are to click Join,
+ * `joined` whether they did that, `ready` whether the other one did, and `here` whether that one is in the server where they meet. */
 export async function tradesOf(env, person) {
+  const time = now();
   const { results } = await env.MARKET.prepare(
     `SELECT *, ?2 - changed AS age, (SELECT rep FROM sellers WHERE id = seller) AS seller_rep, (SELECT rep FROM sellers WHERE id = buyer) AS buyer_rep,
             CASE offered WHEN 1 THEN (SELECT json_object('signs', offers.signs, 'wants', json(offers.wants)) FROM offers WHERE offers.id = trades.offer) END AS asks
        FROM trades WHERE (seller = ?1 OR buyer = ?1) AND (${OPEN} OR tell = ?1) ORDER BY id`,
   )
-    .bind(person, now())
+    .bind(person, time)
     .all();
   const seenBy = (one, me, other) => {
-    const { id, offer, item, amount, signs, state, server, age } = one;
+    const { id, offer, item, amount, signs, state, server, age, until, [`${me}_at`]: mine, [`${other}_at`]: theirs } = one;
     const [name, username, rep] = [one[`${other}_name`], one[`${other}_username`], one[`${other}_rep`] ?? 0];
     const asked = me === (one.by_seller ? 'seller' : 'buyer'); // whether it's me who answered the listing
     const goods = { offer, item, about: JSON.parse(one.about), amount, signs, wants: JSON.parse(one.wants), offered: Boolean(one.offered) };
     const asks = JSON.parse(one.asks ?? 'null'); // the price in the Market, when they offer something else
-    return { id, me, asked, state, server, age, other: one[other], name, username, rep, asks, ...goods };
+    const together = { left: until === null ? null : until - time, joined: mine !== null, ready: theirs !== null, here: Boolean(server) && theirs === server };
+    return { id, me, asked, state, server, age, ...together, other: one[other], name, username, rep, asks, ...goods };
   };
   return results.flatMap((one) => [
     ...(one.seller === person ? [seenBy(one, 'seller', 'buyer')] : []),
@@ -62,6 +70,7 @@ export async function history(env, person) {
 export async function trade(request, env, person) {
   const letter = await sent(request);
   if (Number.isSafeInteger(letter?.offer)) return askFor(env, person, letter);
+  if (Number.isSafeInteger(letter?.trade) && letter.say === 'join') return join(env, person, letter);
   if (Number.isSafeInteger(letter?.trade) && Object.hasOwn(SAYS, letter.say)) return say(env, person, letter);
   return no(400, 'this is not a trade');
 }
@@ -119,23 +128,80 @@ async function askFor(env, person, { offer: number, amount, signs, wants, bee, b
   return answer({ id: meta.last_row_id });
 }
 
+/** Two people agree and are both there now, so their two minutes start. When one of them is with somebody else at this moment, it
+ * waits until that is over. Gives who it is about. */
+export async function startJoining(env, trades) {
+  const busy = `SELECT 1 FROM trades AS now WHERE now.state = 'meeting' AND now.changed > ?1 - ${FRESH}
+                   AND (now.seller IN (trades.seller, trades.buyer) OR now.buyer IN (trades.seller, trades.buyer))`;
+  const { results } = await env.MARKET.prepare(
+    `UPDATE trades SET until = ?1 + ${TOGETHER} WHERE id IN (SELECT value FROM json_each(?2)) AND state = 'yes' AND until IS NULL AND NOT EXISTS (${busy})
+       RETURNING seller, buyer`,
+  )
+    .bind(now(), JSON.stringify(trades))
+    .all();
+  return results.flatMap(({ seller, buyer }) => [seller, buyer]);
+}
+
+/** Somebody clicks Join. `server` is where they are, when the other one can come there. Once both did this, the buyer goes to the
+ * seller, or else the seller to the buyer. When neither is possible there is no server yet, and their apps look for one (meet).
+ * After the two minutes it starts all over, with this one ready. */
+async function join(env, person, { trade: number, server }) {
+  const db = env.MARKET;
+  const at = (who) => `${who}_at = CASE WHEN ${who} = ?2 THEN ?4 WHEN until >= ?3 THEN ${who}_at END`;
+  const [{ meta }] = await db.batch([
+    db
+      .prepare(
+        `UPDATE trades SET changed = ?3, ${at('seller')}, ${at('buyer')}, until = CASE WHEN until >= ?3 THEN until ELSE ?3 + ${TOGETHER} END
+           WHERE id = ?1 AND ?2 IN (seller, buyer) AND state = 'yes'`,
+      )
+      .bind(number, person, now(), SERVER.test(server) ? server : ''),
+    db
+      .prepare(
+        `UPDATE trades SET state = 'meeting', server = COALESCE(NULLIF(seller_at, ''), NULLIF(buyer_at, ''))
+           WHERE id = ?1 AND state = 'yes' AND seller_at IS NOT NULL AND buyer_at IS NOT NULL`,
+      )
+      .bind(number),
+  ]);
+  const one = await db.prepare('SELECT * FROM trades WHERE id = ?1 AND ?2 IN (seller, buyer)').bind(number, person).first();
+  if (!one || (!meta.changes && one.state !== 'meeting')) return no(409, 'gone');
+  await tell(env, [one.seller, one.buyer, ...(one.state === 'meeting' ? await othersWait(env, one) : [])]);
+  return answer({ server: one.server });
+}
+
+/** Two people go to each other now. Who else was about to join one of them, gets two new minutes when that is over. */
+async function othersWait(env, { id, seller, buyer }) {
+  const { results } = await env.MARKET.prepare(
+    `UPDATE trades SET until = NULL, seller_at = NULL, buyer_at = NULL
+       WHERE (seller IN (?1, ?2) OR buyer IN (?1, ?2)) AND id <> ?3 AND state = 'yes' AND until >= ?4 RETURNING seller, buyer`,
+  )
+    .bind(seller, buyer, id, now())
+    .all();
+  return results.flatMap((other) => [other.seller, other.buyer]);
+}
+
 /** What the two people can say, and when. ?1 is the trade, ?2 who says it and ?3 the time. The other one is seller + buyer - ?2. */
 const SAYS = {
   yes: `changed = ?3, state = 'yes' WHERE ${ASKED} = ?2 AND state = 'asked'`,
   no: `changed = ?3, state = 'no', tell = ${ASKER} WHERE ${ASKED} = ?2 AND state = 'asked'`,
   meet: `changed = ?3, state = 'meeting', server = ?4
-          WHERE ?2 IN (seller, buyer) AND (state = 'yes' OR (state = 'meeting' AND (server = ?5 OR changed < ?3 - ${FRESH})))`,
-  done: `changed = ?3, state = 'done', tell = seller + buyer - ?2 WHERE ?2 IN (seller, buyer) AND state = 'meeting'`,
+          WHERE ?2 IN (seller, buyer) AND (state = 'yes' OR (state = 'meeting' AND (server IS ?5 OR changed < ?3 - ${FRESH})))`,
+  here: `seller_at = CASE seller WHEN ?2 THEN ?4 ELSE seller_at END, buyer_at = CASE buyer WHEN ?2 THEN ?4 ELSE buyer_at END
+          WHERE ?2 IN (seller, buyer) AND state = 'meeting'`,
+  done: `changed = ?3, state = 'done', tell = seller + buyer - ?2, server = NULL, until = NULL, seller_at = NULL, buyer_at = NULL
+          WHERE ?2 IN (seller, buyer) AND state = 'meeting'`, // where they were is nobody's business anymore
   stop: `changed = ?3, state = 'stopped', tell = CASE state WHEN 'asked' THEN NULL ELSE seller + buyer - ?2 END
           WHERE (?2 IN (seller, buyer) AND state IN ('yes', 'meeting')) OR (${ASKER} = ?2 AND state = 'asked')`,
   seen: `tell = NULL WHERE tell = ?2`, // that isn't when it was done
 };
 
+/** `server` is where they meet, or where this person is now. When it's another one than before, `was` is the one that it was. If
+ * that isn't right, the other one was faster, and then it stays what that one said. */
 async function say(env, person, { trade: number, say: what, server, was }) {
-  if (what === 'meet' && !SERVER.test(server)) return no(400, 'this is not a server');
+  const more = { meet: [server, was ?? null], here: [server] }[what] ?? [];
+  if (more.length && !SERVER.test(server)) return no(400, 'this is not a server');
   const db = env.MARKET;
   const [set, when] = SAYS[what].split(/\sWHERE\s/);
-  const values = [number, person, ...(what === 'seen' ? [] : [now()]), ...(what === 'meet' ? [server, was ?? null] : [])];
+  const values = [number, person, ...(what === 'seen' ? [] : [now()]), ...more];
   const { meta } = await db.prepare(`UPDATE trades SET ${set} WHERE id = ?1 AND (${when})`).bind(...values).run();
   const one = await db.prepare('SELECT * FROM trades WHERE id = ?1 AND ?2 IN (seller, buyer)').bind(number, person).first();
   // When the other one was faster with a server, you go there. And on two computers you can see a message twice.

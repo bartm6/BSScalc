@@ -104,12 +104,22 @@ the Market, and something new in those lists can be sold after `npm run deploy`.
 1. Somebody clicks **Buy** or makes an offer, or clicks **Sell yours** at something that somebody else wants. With more of the same
    beequip you choose one. The other one gets a message on top of the game with Yes and No, or the next time that HiveHub is open.
    In that is everything that both of you give, with what is on every beequip.
-2. After a yes, both get the button **Go to the server**. Who clicks it first, picks a public server that is almost empty from
-   Roblox's own list. The other one goes to the same server. That is an ordinary Roblox link, so you leave the server that you're in.
-3. They trade there. With **Done** the listing goes out of the Market, and with **Go back** you go to the server where you were.
+   When more people ask you something at the same time, there is a list of them above it. A click on somebody shows that one.
+2. After a yes, both have to click **Join** within two minutes. Those start when both have HiveHub open, and when neither of them is
+   in the middle of another trade. When they don't both click it in time, nobody goes anywhere and the trade is on hold. The price
+   stays the same, and with **Try again** the other one gets two new minutes.
+3. Once both clicked it, HiveHub brings them together. The buyer goes to the server of the seller. When nobody can come there, the
+   seller goes to the server of the buyer. Otherwise both go to a public server that is almost empty, from Roblox's own list. That
+   is an ordinary Roblox link, so you leave the server that you're in.
+4. They trade there. With **Done** the listing goes out of the Market, and with **Go back** you go to the server where you were.
+
+Nobody can come to you when you aren't playing, or when you're in a private server. How many players are in a server can't be asked:
+Roblox only shows 700 of all public servers. So HiveHub just tries it. When Roblox is open and you aren't in that server after 25
+seconds, it's full, and then both go to one that is almost empty. That happens three times at most, and then you have to click.
 
 Which server you are in comes from Roblox's own log in `%LOCALAPPDATA%\Roblox\logs`. HiveHub only looks for the lines about
-servers in that, and sends the number of the server where you meet to Cloudflare. It never sends anything else of that log.
+servers in that, and when it wrote something for the last time. When you click Join, the number of your server goes to Cloudflare.
+The other one only gets that to go there, and when the trade is done it's gone. It never sends anything else of that log.
 
 For testing you can trade with yourself. That is `TESTING` in wrangler.jsonc and in hivehub/market.py. Take both out before
 everybody can use HiveHub. Then the trades with yourself aren't in the graphs anymore either. They did count for what things are
@@ -174,10 +184,10 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/wish.py | What a beequip needs to have, for who wants one or searches for one |
 | hivehub/sheet.py | A card in the place of the small pictures: the one that you click grows into its card |
 | hivehub/shop.py | Brings all of that, your account and your own things together |
-| hivehub/trades.py | Buying and selling: what you see of that, and going to the same server |
-| hivehub/popup.py | The message about a trade, on top of the game |
+| hivehub/trades.py | Buying and selling: what you see of that, clicking Join and going to the same server |
+| hivehub/popup.py | The message about a trade on top of the game, and the list when there are more of them |
 | hivehub/line.py | The line to Cloudflare, over which you hear about your trades and about a new version |
-| hivehub/servers.py | The servers of the game: an almost empty one, and which one you're in |
+| hivehub/servers.py | The servers of the game: an almost empty one, which one you're in, and whether you got in |
 | hivehub/grid.py | Cards in straight rows with fast scrolling, and a page for them with a field to search in |
 | hivehub/draw.py | Draws text and pictures like the game does |
 | hivehub/fonts/ | The fonts, with their license |
