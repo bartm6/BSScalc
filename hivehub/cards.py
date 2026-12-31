@@ -19,6 +19,7 @@ from .theme import BOX, EDGE, INK, MENU, OLIVE, OLIVE_OVER, YELLOW, game_font
 from .widgets import Button, Glide, wide_of
 
 BEHIND = "#75808C", "#8B98A0"  # what is behind a picture, from the top to the bottom
+RED, RED_OVER, DARK_RED = Button.LOOKS["red"][:3]  # the X in the corner, and every other button that takes something away
 
 
 def part_of(text: str) -> float:
@@ -119,10 +120,10 @@ class Card(QWidget):
         raise NotImplementedError
 
     def spot(self, p: QPainter, name: str, box: QRectF) -> bool:
-        """Make a part clickable. Tells whether the mouse is on it."""
+        """Make a part clickable. Tells whether the mouse is on it. Without a name you can't click there."""
         shape = p.transform().map(QPolygonF(box))
         self._spots.append((name, shape))
-        return self._mouse is not None and self._part_at(self._mouse) == name
+        return bool(name) and self._mouse is not None and self._part_at(self._mouse) == name
 
     def stepper(self, p: QPainter, box: QRectF, name: str, text: str, typing: bool = True) -> None:
         """A value with a button on both sides to make it lower or higher. A click on the value itself also works."""
@@ -140,16 +141,16 @@ class Card(QWidget):
     def cross(self, p: QPainter, x: float, y: float = 10, size: float = 53) -> None:
         """The red X in the corner."""
         box, k = QRectF(x, y, size, size), size / 53
-        fill_box(p, box, "#810E0E", 9 * k)
-        fill_box(p, box.adjusted(k, 0, -k, -8 * k), "#FF6355" if self.spot(p, "close", box) else "#FC4B3C", 8 * k)
-        write(p, "X", box.center().x(), y + 23 * k, 42 * k, "#810E0E", "plain")
+        fill_box(p, box, DARK_RED, 9 * k)
+        fill_box(p, box.adjusted(k, 0, -k, -8 * k), RED_OVER if self.spot(p, "close", box) else RED, 8 * k)
+        write(p, "X", box.center().x(), y + 23 * k, 42 * k, DARK_RED, "plain")
 
     def small_button(self, p: QPainter, box: QRectF, name: str, sign: str, colours: tuple[str, str], works: bool = True) -> None:
         """One with only a sign on it. When it doesn't do anything now, it's hard to see."""
         on = self.spot(p, name if works else "", box)
         p.save()
         p.setOpacity(1 if works else 0.35)
-        fill_box(p, box, colours[1] if on and works else colours[0], 6)
+        fill_box(p, box, colours[on], 6)
         write(p, sign, box.center().x(), box.center().y(), 25, "white", "bold")
         p.restore()
 
@@ -509,7 +510,7 @@ class BeeCard(Card):
         self.stepper(p, level, "level", self.get("Level"))
         self.button(p, gifted, "gifted", "Yes" if is_gifted else "No", ("#C58A1D", "#D79B2C") if is_gifted else (OLIVE, OLIVE_OVER), 29)
         self.button(p, QRectF(9, 357, 216, 46), "other", "Another bee")
-        self.button(p, QRectF(236, 357, 216, 46), "remove", "Remove bee", ("#A8473C", "#BE564A"))
+        self.button(p, QRectF(236, 357, 216, 46), "remove", "Remove bee", (RED, RED_OVER))
 
     def _draw_open_tag(self, p: QPainter, place: QTransform, box: QRectF, name: str, text: str) -> None:
         """Where a tag can come."""
@@ -708,7 +709,7 @@ class BeequipCard(Card):
             self.deep_button(p, QRectF(20, tops["sell"], 421, 60), "sell", get("Sell"), 28)
         if "buttons" in tops:
             self.button(p, QRectF(20, tops["buttons"], 206, 46), "beequip", "Another beequip", ("#6F7F8A", "#80919C"))
-            self.button(p, QRectF(235, tops["buttons"], 206, 46), "off", "Take it off", ("#A8473C", "#BE564A"))
+            self.button(p, QRectF(235, tops["buttons"], 206, 46), "off", "Take it off", (RED, RED_OVER))
 
     def _draw_about(self, p: QPainter, y: float) -> None:
         get = self.get
@@ -769,7 +770,7 @@ class BeequipCard(Card):
             for button, x in zip(reversed(row.buttons), (390, 356, 322)):
                 box = QRectF(x, stripe.center().y() - 15, 31, 30)
                 if button == "x":
-                    self.small_button(p, box, f"drop:{i}", "\u00d7", ("#A8473C", "#BE564A"))
+                    self.small_button(p, box, f"drop:{i}", "\u00d7", (RED, RED_OVER))
                 else:
                     works = changed(row.text, row.known, 1 if button == "+" else -1) != row.text
                     self.small_button(p, box, f"{button}bonus:{i}", button.replace("-", "\u2212"), ("#6F7F8A", "#80919C"), works)

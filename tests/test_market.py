@@ -722,25 +722,65 @@ def test_back_and_forth(cloudflare, turn_on):
     assert page.grid.isVisible() and not card.isVisible() and [one.name for one in page.grid.items] == ["Kazoo"]
 
 
-def test_how_it_changes(cloudflare, turn_on):
+def test_only_what_you_can_click_lights_up(cloudflare, turn_on):
+    """Reset looked like the mouse was on it, every time that the mouse was on nothing. And everything that takes something away is as
+    red as the X."""
+    window = turn_on()
+    page = show(window, 3, 1)
+    pick(page.grid, "Rose Headband")
+    still(page)
+    card = page.card
+    where = lambda part: next(shape for name, shape in reversed(card._spots) if name == part).boundingRect()
+    colour = lambda image, place: image.pixelColor(*(round(at * image.devicePixelRatio()) for at in (place.x(), place.y()))).name().upper()
+    left = lambda part: QPointF(where(part).left() + 4, where(part).center().y())
+
+    def over(place):
+        """How it looks with the mouse there. Not with QTest.mouseMove(), because then the real mouse can get in between."""
+        no = Qt.MouseButton.NoButton
+        QApplication.sendEvent(card, QMouseEvent(QEvent.Type.MouseMove, place, card.mapToGlobal(place), no, no, Qt.KeyboardModifier.NoModifier))
+        return card.grab().toImage()
+
+    without = card.grab().toImage()
+    first, second = where("type:bonus:0"), where("type:bonus:1")
+    between = QPointF(first.center().x(), (first.bottom() + second.top()) / 2)
+    bottom = QPointF(card.width() / 2, card.height() - 40 * card._k)  # there is Reset, but it doesn't do anything now
+    assert all(card._part_at(place) == "" for place in (between, bottom, QPointF(9, 100)))
+    assert over(between) == without and over(bottom) == without and over(first.center()) != without
+
+    click(card, "add:4")
+    seen = over(between)
+    assert {colour(seen, left(part)) for part in ("close", "drop:4", "reset")} == {cards.RED}
+    for part in ("close", "drop:4", "reset"):
+        assert colour(over(where(part).center()), left(part)) == cards.RED_OVER
+    assert over(between) == seen
+
+
+def test_how_it_changes(cloudflare, turn_on, monkeypatch):
     """The small picture grows into the card, and goes back to its place. Nothing has to wait for that."""
     cloudflare.offers = KAZOOS
     window = turn_on()
     page = show(window, 3, 1)
     turn, seen = page.stand._turn, []
-    turn._way.valueChanged.connect(seen.append)
+    go, steps = turn._go, lambda: [abs(b - a) for a, b in zip(seen, seen[1:])]
+    monkeypatch.setattr(turn, "_go", lambda part: (seen.append(part), go(part)))
     places = lambda: (turn._from.center(), page.grid.places[[one.name for one in page.grid.items].index("Kazoo")].translated(0, -page.grid._shift).center())
     pick(page.grid, "Kazoo")
     assert turn.isVisible() and page.card.isVisible() and numbers(page) and not turn.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     assert places()[0] == places()[1] and turn._to == QRectF(page.card.geometry()) and turn.width() == page.grid.viewport().width()
     for part in (0.0, 0.2, 0.5, 1.0):
-        turn._go(part)
+        go(part)
         window.grab()
+    assert 0 < seen[0] < 0.1  # it starts right away
+    time.sleep(0.3)  # the computer is busy with something else. Also then you see all of it
     still(page)
-    assert seen == sorted(seen) and seen[-1] == 1.0 and turn._card.isNull()
+    assert seen == sorted(seen) and seen[-1] == 1.0 and turn._card.isNull() and max(steps()) < 0.13
     seen.clear()
     page.close_one()
     assert turn.isVisible() and page.grid.isVisible() and turn.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) and places()[0] == places()[1]
+    still(page)
+    assert seen == sorted(seen, reverse=True) and seen[-1] == 0.0 and max(steps()) < 0.13
+    pick(page.grid, "Kazoo")
+    page.close_one()
     pick(page.grid, "Warm Scarf")  # that works right away
     assert page.card.get("Beequip") == "Warm Scarf" and turn.isVisible()
     window.resize(window.width() + 40, window.height())

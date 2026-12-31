@@ -359,6 +359,8 @@ class _Stand(Inside):
                 place, pictures = goods.seen(number), goods.viewport().grab()
             self._turn.setGeometry(goods.viewport().geometry())
             self._turn.start(pictures, place, card, QRectF(sheet.card.geometry()), opened)
+            for grid in (goods, self._listings.grid):
+                grid.rest(2 * Turn.OPENS)
 
     def arrange(self) -> None:
         """Something on the card changed."""

@@ -96,6 +96,22 @@ def test_scrolling_draws_no_card_again(grid):
     assert len(cards.drawn) == 300
 
 
+def test_it_can_wait_with_that(grid):
+    """Because something else has to go smoothly for a moment. What you see is there right away."""
+    wait(lambda: not grid._idle.isActive())
+    cards = grid.cards
+    cards.drawn.clear()
+    grid.rest(1)
+    grid.put([Group(list(range(300, 600)))], "")
+    grid.grab()
+    seen = len(cards.drawn)
+    for _ in range(5):
+        QApplication.processEvents()
+    assert 0 < seen == len(cards.drawn) < 100
+    wait(lambda: not grid._idle.isActive())
+    assert len(cards.drawn) == 300
+
+
 def test_everything_is_in_its_place(grid):
     bar, behind = grid.verticalScrollBar(), QColor(INSIDE).getRgb()[:3]
     for place in (0, 1, 37, 1234, bar.maximum()):

@@ -119,7 +119,7 @@ class FindCard(WishCard):
             tops["bonuses"], y = y + 24, y + 24 + 21 + sum(row.high + 6.4 for row in self._bonuses()) + self.GAP
         if rows := self._to_add():
             tops["add"], y = y, y + 58 + sum(row.high + 4 for _, row in rows) + self.GAP
-        return tops | {"buttons": y, "end": y + 46 + 20}
+        return tops | {"reset": y, "end": y + 52 + 20}
 
     def room(self, most: float = math.inf) -> tuple[float, float]:
         return self.WIDTH, self._tops()["end"]
@@ -134,9 +134,7 @@ class FindCard(WishCard):
             self._draw_bonuses(p, tops["bonuses"])
         if "add" in tops:
             self._draw_to_add(p, tops["add"])
-        self.button(p, QRectF(20, tops["buttons"], 206, 46), "close", "Another beequip", ("#6F7F8A", "#80919C"))
-        p.setOpacity(1 if self.searches else 0.45)
-        self.button(p, QRectF(235, tops["buttons"], 206, 46), "reset" * self.searches, "Reset", ("#A8473C", "#BE564A"))
+        self.deep_button(p, QRectF(20, tops["reset"], 421, 52), "reset", "Reset", 26, "red", self.searches)
 
     def _on_part(self, part: str) -> None:
         if part == "close":

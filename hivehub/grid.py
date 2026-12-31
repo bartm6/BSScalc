@@ -241,7 +241,13 @@ class Grid(QAbstractScrollArea):
         item, place = self.items[number], self.places[number]
         return self._picture((item, over), place, lambda p: self.cards.draw(p, item, place.width(), place.height(), over))
 
+    def rest(self, seconds: float) -> None:
+        """Don't draw ahead for so long, because something else has to go smoothly now."""
+        self._idle.setInterval(round(1000 * seconds))
+
     def _draw_ahead(self) -> None:
+        if self._idle.interval():
+            self._idle.setInterval(0)
         until = time.perf_counter() + 0.004
         far = math.inf if self.isVisible() else self.viewport().height()
         while self._todo and self.places[self._todo[-1]].top() < far:

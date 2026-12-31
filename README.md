@@ -77,7 +77,7 @@ The secret of that app isn't needed. Never put it in this repository.
 
 Everybody can look in the Market. At the left is every sticker or beequip, and a click on it shows its listings. A beequip becomes
 a card then, where you choose how many stars it needs to have, which bonuses, and how much of those at least. It starts with the
-lowest that every one has, and you only see the listings that are at least that good. With **Another beequip** you go back. You can also
+lowest that every one has, and you only see the listings that are at least that good. With the red X you go back. You can also
 search for a player, and then you see everything of that one. There are two kinds: **Want to sell** and **Want to buy**. Above the
 listings of one item is a graph of its completed trades, in Star Signs. When somebody paid with other items, those count for what
 they are worth: that comes from the trades where they were sold themselves. As long as something in a price was never sold, that
