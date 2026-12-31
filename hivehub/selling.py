@@ -15,7 +15,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
 from . import theme
-from .cards import INK, LIGHT, Card, blend, fill_box, framed, written
+from .cards import BEHIND, Card, blend, draw_menu, fill_box, framed, written
 from .draw import draw_stars, lines_of, picture, put_picture, write
 from .facts import BEEQUIPS, stars_in, stickers
 from .grid import Grid, Group
@@ -23,7 +23,8 @@ from .listings import OwnRows
 from .market import About, Offer, Part, draw_potential, draw_thing, potential_wide
 from .mine import Having, Yours
 from .shelf import show
-from .stickers import GROUPS, put_icon
+from .stickers import GROUPS, Pictures, put_icon
+from .theme import BOX, INK
 from .widgets import Button
 from .wish import WishCard, stars_or_more
 
@@ -98,18 +99,8 @@ class Thing(NamedTuple):
     have: int = 0  # so many you have, when it has to be yours
 
 
-class _Things:
-    """All of them as small icons."""
-
-    WIDE, GAP = 64, 5
-
-    @staticmethod
-    def height(_, wide: float) -> float:
-        return wide
-
-    @staticmethod
-    def size(_, wide: float) -> tuple[float, float]:
-        return wide, wide
+class _Things(Pictures):
+    """All of them as small icons, as big as the stickers."""
 
     @staticmethod
     def draw(p: QPainter, one: Thing, wide: float, high: float, over: str) -> None:
@@ -173,9 +164,7 @@ class PriceCard(Card):
 
     def draw(self, p: QPainter) -> None:
         sale, tops, busy = self._sale, self._tops(), self.values.get("Busy")
-        framed(p, QRectF(0, 0, self.WIDE, tops["end"]), "#86939C", "#A8B8C3")
-        fill_box(p, QRectF(3, 3, self.WIDE - 6, 65), LIGHT)
-        write(p, "Make an offer" if sale.offer else "Change your offer" if sale.number else "New offer", 199, 36, 38.6, INK, room=370)
+        draw_menu(p, self.WIDE, tops["end"], "Make an offer" if sale.offer else "Change your offer" if sale.number else "New offer")
         self.cross(p, 400)
         if "kinds" in tops:
             self._draw_kinds(p, tops["kinds"], sale.buying)
@@ -193,13 +182,13 @@ class PriceCard(Card):
         for i, words in enumerate(("I want to sell", "I want to buy")):
             box, on = QRectF(20 + 210.5 * i, y, 210.5, 46), i == buying
             over = self.spot(p, f"kind:{i}", box)
-            framed(p, box.adjusted(-1.5 * i, 0, 1.5 * (1 - i), 0), theme.EDGE, theme.YELLOW if on else "#A3964F" if over else theme.OLIVE)
+            framed(p, box.adjusted(-1.5 * i, 0, 1.5 * (1 - i), 0), theme.EDGE, theme.YELLOW if on else theme.OLIVE_OVER if over else theme.OLIVE)
             write(p, words, box.center().x(), box.center().y() + 1, 23, INK if on else "white", edge="" if on else theme.OLIVE_EDGE, thick=3)
 
     def _draw_what(self, p: QPainter, top: float, high: float, sale: Sale) -> None:
-        fill_box(p, QRectF(20, top, 421, high), LIGHT, 18)
+        fill_box(p, QRectF(20, top, 421, high), BOX, 18)
         view, x, room = QRectF(33, top + 12, 150, 126), 198, 232
-        fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 10)
+        fill_box(p, view, blend(view, *BEHIND, down=True), 10)
         if not sale.item:
             write(p, "?", view.center().x(), view.center().y(), 70, "#C9D6DF")
             for i, text in enumerate(("Click at the left", f"what you want to {'buy' if sale.buying else 'sell'}")):
@@ -250,7 +239,7 @@ class PriceCard(Card):
         write(p, "\u2212", corner.center().x(), corner.center().y() - 0.5, 23, "white", "bold")
 
     def _draw_price(self, p: QPainter, top: float, high: float, sale: Sale) -> None:
-        fill_box(p, QRectF(20, top, 421, high), LIGHT, 18)
+        fill_box(p, QRectF(20, top, 421, high), BOX, 18)
         does, middle = "offer" if sale.offer else "give" if sale.buying else "want", self.WIDE / 2
         write(p, f"What do you {does} for {f'these {sale.amount}' if sale.amount > 1 else 'it'}?", middle, top + 27, 24, INK, room=400)
         y = top + 75

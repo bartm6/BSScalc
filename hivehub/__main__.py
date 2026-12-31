@@ -9,7 +9,7 @@ from logging.handlers import RotatingFileHandler
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import NAME
-from .files import FOLDER, bring_along, forget_pictures
+from .files import FOLDER
 
 
 def _write_a_log() -> None:
@@ -31,8 +31,6 @@ def main() -> int:
         print(f"{NAME} only works on Windows.")
         return 1
     sys.setswitchinterval(0.0005)  # so the window never has to wait for what goes on in the background
-    bring_along()
-    forget_pictures()
     _write_a_log()
     # Gives the program its own icon in the taskbar instead of Python's.
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(NAME)
@@ -51,10 +49,7 @@ def main() -> int:
         return run(app, window)
     update.clean_up()
     window.show()
-    result = app.exec()
-    if not window.updates.done:  # otherwise that file is the newer version, and it's starting now
-        update.take_new_name()
-    return result
+    return app.exec()
 
 
 if __name__ == "__main__":

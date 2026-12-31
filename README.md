@@ -47,7 +47,7 @@ repository is public.
 The version and its date are in app-version.json. Only `npm run deploy` changes that file.
 
 Before version 0.10 the program was called BBScalc. Those versions can't update themselves anymore, because they look for a
-program with that name. HiveHub does take the hive, stickers and honey of BBScalc along.
+program with that name.
 
 
 ## Logging in
@@ -147,6 +147,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/window.py | The window: the tabs, the messages and Inspect hive |
 | hivehub/theme.py | The colours and fonts, measured on the menus of the game |
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
+| hivehub/icons.py | The small pictures on the buttons |
 | hivehub/account.py | Log in, and the head of your character, at the top right |
 | hivehub/roblox.py | Asks Roblox who you are |
 | hivehub/mine.py | What is really yours: the hive, beequips and stickers that Inspect hive found the last time |
@@ -174,6 +175,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/servers.py | The servers of the game: an almost empty one, and which one you're in |
 | hivehub/grid.py | Cards in straight rows with fast scrolling, and a page for them with a field to search in |
 | hivehub/draw.py | Draws text and pictures like the game does |
+| hivehub/fonts/ | The fonts, with their license |
 | hivehub/bees.json | All bees: the hive bonus of a gifted one, and their abilities |
 | hivehub/combos.json | All hive combos: name, bees and where those are, mutation, what they do and the reward |
 | hivehub/beequips.json | All beequips: level, color, limit, who can wear it, and everything that it can roll |
@@ -192,6 +194,8 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/comb.py | Finds the hive on the screen, and which slots are unlocked |
 | hivehub/book.py | Recognises the stickers in the Sticker Book and in the Index |
 | hivehub/game.py | The Roblox window, keys and mouse |
+| hivehub/files.py | Where everything is that the program uses, and what it saves on your computer |
+| hivehub/check.py | Tries whether a HiveHub.exe that was just made works |
 | hivehub/update.py | Finds and installs a newer version |
 | hivehub/web.py | Asks something on the internet. Only update.py, roblox.py, cloud.py and servers.py do that, and line.py has a line of its own |
 | worker/ | The code that runs on Cloudflare: who you are, what is in your account, the Market, and what items are worth |

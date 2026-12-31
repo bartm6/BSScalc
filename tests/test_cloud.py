@@ -6,7 +6,6 @@ import time
 import urllib.parse
 
 import pytest
-from conftest import OLD_FILES
 from PySide6.QtWidgets import QApplication
 
 from hivehub import cloud, files, roblox
@@ -93,7 +92,7 @@ def computer(there, make_window, monkeypatch):
 
     def turn_on(again=False):
         if not again:
-            for name in ("hive.json", "mine.json", "user.json", *OLD_FILES):
+            for name in ("hive.json", "mine.json", "user.json"):
                 (files.FOLDER / name).unlink(missing_ok=True)
         return make_window()
 
@@ -402,24 +401,3 @@ def test_logging_in(there):
         there.odd = odd
         with pytest.raises(cloud.NoAnswer):
             cloud.log_in("from Roblox")
-
-
-@pytest.mark.parametrize("version", ["0.14", "0.12", "nothing"])
-def test_from_an_older_version(there, computer, version):
-    """That had it in other files."""
-    window = computer()
-    window.close()
-    (files.FOLDER / "mine.json").unlink()
-    if version != "nothing":
-        files.save("hive", json.dumps([RAGE] if version == "0.14" else [SPICY]))
-        files.save("stickers", json.dumps(BOOK))
-    if version == "0.14":
-        files.save("collected", json.dumps([SPICY]))
-    window = computer(again=True)
-    assert [bee["Bee"] for bee in window.mine.hive.cells.values()] == ([] if version == "nothing" else ["Spicy"])
-    assert files.saved("mine") is not None and bool(window.mine.when) == (version != "nothing")
-    log_in(window)
-    assert ("4815" in there.accounts) == (version != "nothing")
-    if version != "nothing":
-        when, things = there.accounts["4815"]
-        assert things["hive"][0]["Bee"] == "Spicy" and things["book"] == BOOK["Book"] and time.time() - when < 60

@@ -13,9 +13,10 @@ from typing import TYPE_CHECKING, Callable, Iterable, NamedTuple
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QPainter
 
-from .cards import INK, LIGHT, fill_box
+from .cards import fill_box
 from .draw import draw_star, grayed, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers_by_name
+from .theme import BOX, INK
 from .widgets import wide_of
 
 if TYPE_CHECKING:
@@ -293,7 +294,7 @@ def draw_potential(p: QPainter, left: float, y: float, potential: str, least: bo
     if not potential:
         return
     box = QRectF(left, y - 9, potential_wide(potential, least), 18)
-    fill_box(p, box, LIGHT, 5)
+    fill_box(p, box, BOX, 5)
     write(p, potential, left + 10, y + 0.5, 15.5, INK)
     draw_star(p, QPointF(left + 21.5, y + 0.3), 7, INK)
     if box.width() > 32:

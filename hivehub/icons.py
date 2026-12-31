@@ -1,34 +1,8 @@
-"""The small pictures on the tabs and the buttons, drawn on a square of 24 by 24."""
+"""The small pictures on the buttons and in the field to search in, drawn on a square of 24 by 24."""
 from __future__ import annotations
 
-import math
-
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
-
-
-def _cell(p: QPainter, x: float, y: float, r: float) -> None:
-    p.drawPolygon(QPolygonF([QPointF(x + r * math.cos(math.radians(a)), y + r * math.sin(math.radians(a))) for a in range(0, 360, 60)]))
-
-
-def _combos(p: QPainter) -> None:
-    for x, y in ((8, 8), (16, 12.6), (8, 17.2)):
-        _cell(p, x, y, 5)
-
-
-def _hive(p: QPainter) -> None:
-    _cell(p, 12, 12, 9.5)
-    _cell(p, 12, 12, 4)
-
-
-def _honey(p: QPainter) -> None:
-    """A drop."""
-    path = QPainterPath(QPointF(12, 2.8))
-    path.cubicTo(QPointF(13.2, 6.4), QPointF(18.8, 10.6), QPointF(18.8, 15))
-    path.arcTo(QRectF(5.2, 8.2, 13.6, 13.6), 0, -180)
-    path.cubicTo(QPointF(5.2, 10.6), QPointF(10.8, 6.4), QPointF(12, 2.8))
-    p.drawPath(path)
-    p.drawArc(QRectF(8.4, 11.2, 7.2, 7.2), 185 * 16, 80 * 16)
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 
 
 def _search(p: QPainter) -> None:
@@ -64,17 +38,6 @@ def _trash(p: QPainter) -> None:
         p.drawLine(QPointF(x, 10.5), QPointF(x, 16.8))
 
 
-def _again(p: QPainter) -> None:
-    """Two arrows in a circle."""
-    for turn in (0, 180):
-        p.save()
-        p.translate(12, 12)
-        p.rotate(turn)
-        p.drawArc(QRectF(-8, -8, 16, 16), 14 * 16, 142 * 16)
-        p.drawPolyline([QPointF(8.6, -7.6), QPointF(8.6, -2.2), QPointF(3.2, -2.2)])
-        p.restore()
-
-
 def _undo(p: QPainter) -> None:
     p.drawPolyline([QPointF(8, 4.5), QPointF(3.8, 8.8), QPointF(8, 13)])
     path = QPainterPath(QPointF(4.2, 8.8))
@@ -105,8 +68,8 @@ def _leave(p: QPainter) -> None:
 
 
 _DRAW = {
-    "combos": _combos, "hive": _hive, "honey": _honey, "trash": _trash, "undo": _undo, "again": _again, "search": _search, "cross": _cross,
-    "play": _play, "stop": _stop, "down": _down, "person": _person, "leave": _leave, "plus": _plus,
+    "trash": _trash, "undo": _undo, "search": _search, "cross": _cross, "play": _play, "stop": _stop, "down": _down, "person": _person,
+    "leave": _leave, "plus": _plus,
 }  # fmt: skip
 
 

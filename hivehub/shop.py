@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Callable
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
-from . import cloud, prices, theme
+from . import cloud, market, prices, theme
 from .account import Account
 from .facts import Beequip, Sticker
 from .line import Line
@@ -20,17 +20,18 @@ from .selling import MANY, Sale, Selling
 from .shelf import Covered
 from .stickers import Icon
 from .trades import CLOSED, Trades
+from .trades import NO as NO_TRADE
 from .widgets import Section
 
 if TYPE_CHECKING:
     from .user import YourBeequips, YourStickers
 
 NO = {  # what Cloudflare says, and what that means
-    "gone": ("You don't have that anymore", "Press Inspect hive, so that HiveHub knows what you have now."),
+    "gone": NO_TRADE["not yours"],
     "already": ("You want exactly that already", "It's in Your offers."),
     "too many": ("You have 60 offers already", "Unlist something first."),
-    "unknown": ("This beequip can't be sold yet", "HiveHub doesn't know one of its bonuses."),
-    "too often": ("That goes too fast", "Try it again in a minute."),
+    "unknown": NO_TRADE["unknown"],
+    "too often": NO_TRADE["too often"],
     "key": ("You're not logged in anymore", "Log in and try it again."),
 }
 INSPECT = "Press Inspect hive when you do, so that HiveHub knows it."
@@ -156,7 +157,7 @@ class Shop(QObject):
         """Without `sold` it couldn't be reached. Then what was there stays."""
         until, before, _ = self._sold.get(item, (0, [], ""))
         if sold is None:
-            self._sold[item] = time.monotonic() + self.AGAIN, before, prices.CLOSED
+            self._sold[item] = time.monotonic() + self.AGAIN, before, market.CLOSED
         else:
             self._sold[item] = until, prices.read_sold(sold), prices.nobody(unknown)
         self._show_all_prices()

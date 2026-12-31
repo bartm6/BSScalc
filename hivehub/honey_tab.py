@@ -139,8 +139,11 @@ def draw_dot(p: QPainter, where: QPointF, r: float = 6) -> None:
     p.setBrush(Qt.BrushStyle.NoBrush)
 
 
-def draw_about(p: QPainter, whole: QRectF, spot: QPointF, title: str, words: str) -> None:
-    """What it says about this spot, in a box next to it."""
+def draw_about(p: QPainter, whole: QRectF, plot: QRectF, spot: QPointF, title: str, words: str) -> None:
+    """An upright line at this spot, and what it says about that in a box next to it."""
+    p.setPen(QPen(QColor(theme.SOFT), 1))
+    p.drawLine(QPointF(spot.x(), plot.top()), QPointF(spot.x(), plot.bottom()))
+    draw_dot(p, spot)
     wide = max(wide_of(title, 18), wide_of(words, 15)) + 28
     left = spot.x() + 14 if spot.x() + 14 + wide < whole.width() else spot.x() - 14 - wide
     top = min(max(4, spot.y() - 36), whole.height() - 70)
@@ -278,7 +281,8 @@ class Graph(QWidget):
             p.drawPolyline(QPolygonF(line))
         draw_dot(p, lines[-1][-1])
         if self._at is not None:
-            self._draw_reading(p, plot, self.place(*self.points[self._at]), self.points[self._at])
+            at, honey = self.points[self._at]
+            draw_about(p, QRectF(self.rect()), plot, self.place(at, honey), full(honey), moment(at))
 
     def _draw_times(self, p: QPainter, plot: QRectF) -> None:
         """Hours below the place where they are, or a column for every day."""
@@ -287,13 +291,6 @@ class Graph(QWidget):
             return
         for at, words in _moments(self.start, self.end, max(2, int(plot.width() // 110))):
             write(p, words, self._x(at), plot.bottom() + 20, 15, theme.SOFT)
-
-    def _draw_reading(self, p: QPainter, plot: QRectF, spot: QPointF, point: tuple[float, int]) -> None:
-        """An upright line with how much honey you had then."""
-        p.setPen(QPen(QColor(theme.SOFT), 1))
-        p.drawLine(QPointF(spot.x(), plot.top()), QPointF(spot.x(), plot.bottom()))
-        draw_dot(p, spot)
-        draw_about(p, QRectF(self.rect()), spot, full(point[1]), moment(point[0]))
 
 
 # ---------------------------------------------------------- the page

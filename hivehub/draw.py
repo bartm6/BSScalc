@@ -11,7 +11,7 @@ from PySide6.QtGui import (
     QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap, QPolygonF, QRawFont, QTextLayout, QTransform,
 )  # fmt: skip
 
-from .theme import INK, game_font
+from .theme import BOX, INK, game_font
 
 PICTURES = Path(__file__).parent / "pictures"
 
@@ -201,7 +201,7 @@ def combo_box(p: QPainter | None, x: float, y: float, title: str, texts: tuple[s
     if p is None:
         return wide, high
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#D2E6F3"))
+    p.setBrush(QColor(BOX))
     p.drawRoundedRect(QRectF(x, y, wide, high), 9, 9)
     p.setBrush(QColor("#343E48"))
     p.drawRoundedRect(QRectF(x + 11, y + 11, wide - 22, 39), 6, 6)

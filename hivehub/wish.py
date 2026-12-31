@@ -8,10 +8,11 @@ from PySide6.QtCore import QPointF, QRectF, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
-from .cards import INK, LIGHT, BeequipCard, blend, fill_box, framed
+from .cards import BEHIND, BeequipCard, blend, draw_menu, fill_box
 from .draw import draw_stars, picture, put_picture, write
 from .facts import BEEQUIPS, stars_in
 from .market import About, wish
+from .theme import BOX, INK
 
 
 def stars_or_more(stars: int) -> str:
@@ -54,9 +55,7 @@ class WishCard(BeequipCard):
 
     def draw(self, p: QPainter) -> None:
         tops, (wide, high) = self._tops(), self.room()
-        framed(p, QRectF(0, 0, wide, high), "#86939C", "#A8B8C3")
-        fill_box(p, QRectF(3, 3, wide - 6, 65), LIGHT)
-        write(p, self.get("Beequip"), wide / 2, 36, 38.6, INK, room=800)
+        draw_menu(p, wide, high, self.get("Beequip"), wide / 2, 800)
         self._draw_stars(p)
         if "bonuses" in tops:
             self._draw_bonuses(p, tops["bonuses"])
@@ -67,9 +66,9 @@ class WishCard(BeequipCard):
 
     def _draw_stars(self, p: QPainter) -> None:
         box, stars = self.ABOUT, stars_in(self.values)
-        fill_box(p, box, LIGHT, 18)
+        fill_box(p, box, BOX, 18)
         view = QRectF(33, box.top() + 12, 150, 126)
-        fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 10)
+        fill_box(p, view, blend(view, *BEHIND, down=True), 10)
         found = picture("beequips", self.get("Beequip"))
         put_picture(p, found, view.center(), min(136, 112 * found.width() / found.height()))
         write(p, "Potential:", 198, box.top() + 32, 23, INK, side="left")

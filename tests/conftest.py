@@ -27,9 +27,6 @@ def app():
     return app
 
 
-OLD_FILES = "collected.json", "stickers.json"  # what you collected was in these until version 0.14
-
-
 class Game:
     """Roblox, but without a game in it."""
 
@@ -95,7 +92,7 @@ def make_window(app, monkeypatch):
     for name in ("sync", "log_out", "look", "sell", "take_out", "prices"):
         monkeypatch.setattr(window_file.cloud, name, lambda *_: None)
     monkeypatch.setattr(line.Line, "follow", lambda *_: None)
-    for name in ("hive.json", "mine.json", "honey.txt", "user.json", *OLD_FILES):
+    for name in ("hive.json", "mine.json", "honey.txt", "user.json"):
         (files.FOLDER / name).unlink(missing_ok=True)
     opened = []
 

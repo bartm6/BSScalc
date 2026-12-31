@@ -12,7 +12,7 @@
 import beequips from '../hivehub/beequips.json' with { type: 'json' };
 import stickers from '../hivehub/stickers.json' with { type: 'json' };
 import { DAY, now } from './logins.js';
-import { answer, isObject, lasts, no, sent, switchboard, tooOften } from './talk.js';
+import { answer, isObject, lasts, no, sent, switchboard } from './talk.js';
 
 const MOST = 60; // listings of one person
 const ITEMS = 4; // different ones in a price
@@ -226,7 +226,6 @@ async function whoIsThere(env, people) {
 /** GET /market?version=12. Everybody can look, also without logging in. What people want to buy is apart from the rest, because
  * apps before 0.19 don't know that. */
 export async function look(request, env) {
-  if (await tooOften(env.MARKET_RATE_LIMIT, request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
   const db = env.MARKET;
   const { version } = await db.prepare('SELECT version FROM changes').first();
   const known = version === Number(new URL(request.url).searchParams.get('version'));

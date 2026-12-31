@@ -16,8 +16,6 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VERSION_FILE = join(ROOT, VERSION_NAME);
 const ADDRESS = 'https://github.com/bartm6/HiveHub';
 const OLD_ADDRESS = 'https://github.com/bartm6/BSScalc'; // GitHub sends everything from here on to the new one
-// These have another name since 0.10, or aren't there anymore since 0.26. Unzipping a new version doesn't take them away.
-const OLD_FILES = ['bbscalc', 'build/BBScalc.spec', 'hivehub/shape.py', 'tests/test_shape.py'];
 const WRANGLER = 'wrangler@4.150.0'; // the program of Cloudflare itself. npm gets it the first time
 const CLOUD_FILE = join(ROOT, 'hivehub/cloud.json'); // where the app finds that part
 const MAX_NORMAL_GIT_FILE = 95 * 1024 * 1024;
@@ -167,16 +165,6 @@ async function validateStaged() {
   console.log(`Git: ${staged.length} added/modified file(s) staged for this version.`);
 }
 
-/** Without the new name on GitHub, the new version couldn't find any version after it. */
-async function ensureRenamed() {
-  const page = await fetch(ADDRESS, { method: 'HEAD' }).catch(() => null);
-  if (page?.status === 404) {
-    throw new Error(
-      `Give the repository its new name first. Open ${OLD_ADDRESS}/settings, change the name to HiveHub and click Rename. Then run npm run deploy again.`,
-    );
-  }
-}
-
 /** The first time: turn this folder into your copy of the repository. Nothing that is on GitHub gets lost. */
 function connectToGithub() {
   if (!existsSync(join(ROOT, '.git'))) {
@@ -275,9 +263,7 @@ async function waitForGithub(tag, commit, since = Date.now()) {
 }
 
 async function main() {
-  await ensureRenamed();
   ensureGitReady();
-  gitMaybe('rm', '-r', '--quiet', '--ignore-unmatch', '--', ...OLD_FILES);
   const version = await readVersion();
   const currentTag = `v${version}`;
   if (pendingDeployVersion(commitTitle(), version) && !tagExists(currentTag) && isOnGithub()) {
@@ -367,7 +353,7 @@ async function main() {
   git('fetch', '--quiet', '--force', '--tags', 'origin');
   activity.note(`GitHub published ${tag}`);
   console.log(`\n[6/6] Published: ${ADDRESS}/releases/tag/${tag}`);
-  console.log(`Done. Every HiveHub finds ${tag} by itself within half an hour, or when it starts.`);
+  console.log(`Done. Every HiveHub finds ${tag} by itself within 5 minutes, or when it starts.`);
 }
 
 /** Add this deploy to the activity log; a logging problem never fails the deploy. */

@@ -3,10 +3,10 @@ import pytest
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
+from hivehub.comb import next_to
 from hivehub.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, file_name, in_order
 from hivehub.draw import PICTURES
 from hivehub.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos
-from hivehub.hive import Hive
 
 KNOWN = in_order()
 RED_FACTION = [
@@ -61,7 +61,7 @@ def test_every_combo_has_its_own_shape():
         while check:
             cell = check.pop()
             group.add(cell)
-            check += [other for other in Hive._neighbours(*cell) if other in places and other not in group]
+            check += [other for other in next_to(*cell) if other in places and other not in group]
         assert group == set(places), combo.name
         assert combos_in({cell: bee.split()[-1] for cell, bee in places.items()}) == [(combo, places)], combo.name
 

@@ -10,7 +10,7 @@ import time
 from typing import TYPE_CHECKING, Iterable, NamedTuple
 
 from . import files
-from .facts import BEEQUIPS, stars_in
+from .facts import BEEQUIPS
 from .hive import NOTHING, Contents
 from .stickers import Album
 
@@ -38,10 +38,6 @@ class Yours(NamedTuple):
     @property
     def sold(self) -> About:
         return tuple((name, value) for name, value in self.about if name in self.SOLD)
-
-    @property
-    def stars(self) -> int:
-        return stars_in(dict(self.about))
 
 
 def beequips_of(bees: dict[tuple[int, int], dict], kept: dict[str, list[dict]]) -> list[Yours]:
@@ -183,21 +179,11 @@ class Mine:
 
     def load(self) -> None:
         text = files.saved("mine")
+        if text is None:  # nothing was collected yet
+            return
         try:
-            if text is None:
-                return self._load_from_before()
             found = json.loads(text)
             self._put(found)
             self.owner, self.when, self.saved = str(found["owner"]), float(found["when"]), int(found["saved"])
         except (ValueError, LookupError, TypeError, AttributeError):
             log.exception("What you collected couldn't be read")
-
-    def _load_from_before(self) -> None:
-        """Until version 0.14 it was in two files. And until version 0.12 the hive that you collected was the only one."""
-        name = "hive" if files.saved("collected") is None else "collected"
-        hive = Contents.read(files.saved(name))
-        if name == "collected" or any("Bond" in bee for bee in hive.cells.values()):  # only the macro reads that
-            self.hive = hive
-        self.album.load(files.saved("stickers"))
-        if self.hive.cells or self.album.book or self.album.stack:
-            self.when = max(files.saved_at(name), files.saved_at("stickers"))

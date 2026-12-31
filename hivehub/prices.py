@@ -23,8 +23,6 @@ from .widgets import wide_of
 
 log = logging.getLogger(__name__)
 
-CLOSED = "The Market can't be reached now."
-
 
 def nobody(unknown: list) -> str:
     """Why there is nothing to see. Those are the things in a price that were never sold themselves."""
@@ -182,8 +180,4 @@ class PriceGraph(QWidget):
         for one in line:
             draw_dot(p, one, 5)
         if self._at:
-            spot = self.place(self._at)
-            p.setPen(QPen(QColor(theme.SOFT), 1))
-            p.drawLine(QPointF(spot.x(), plot.top()), QPointF(spot.x(), plot.bottom()))
-            draw_dot(p, spot)
-            draw_about(p, QRectF(self.rect()), spot, self._at.title, self._at.words)
+            draw_about(p, QRectF(self.rect()), plot, self.place(self._at), self._at.title, self._at.words)

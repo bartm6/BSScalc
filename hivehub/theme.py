@@ -20,9 +20,9 @@ INSIDE = "#D2E6F3"  # behind what is on all of those pages
 CARD, CARD_OVER = "#EEF5F9", "#FFFFFF"  # a card or a graph on such a page, and a card with the mouse on it
 CELL, CELL_OVER = "#AFC8D8", "#C2D8E5"  # the same for only an icon
 EDGE = "#615833"  # the lines around everything
-OLIVE = "#8F8343"  # a tab that isn't open, and behind what you can change of a bee
+OLIVE, OLIVE_OVER = "#8F8343", "#A3964F"  # a tab that isn't open, or behind what you can change of a bee, and that with the mouse on it
 OLIVE_EDGE = "#3A3620"  # around white letters on it
-MENU, MENU_EDGE = "#A8B8C3", "#7E8D98"  # the menus at the left side of the game
+MENU = "#A8B8C3"  # the menus at the left side of the game
 BOX, STRIPE = "#D2E6F3", "#B2C5D0"  # the light boxes in a menu, and the darker stripes in those
 SOFT = "#44545F"  # quieter text in a box
 BOARD = "#9BCDD1"  # behind the hive
@@ -106,8 +106,6 @@ def dress(app: QApplication) -> None:
 
 _SHEET = f"""
 QWidget {{ color: {INK}; }}
-#quiet {{ color: {SOFT}; }}
-QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: 0; }}
 QScrollBar:vertical {{ background: {STRIPE}; border: 2px solid {EDGE}; width: 26px; margin: 0 0 0 10px; }}
 QScrollBar::handle:vertical {{ background: #EEF2F5; border-radius: 3px; min-height: 40px; margin: 1px; }}
 QScrollBar::handle:vertical:hover {{ background: white; }}

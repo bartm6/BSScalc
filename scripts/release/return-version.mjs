@@ -44,7 +44,7 @@ function run(args, { allowFailure = false } = {}) {
 }
 
 /** "0.05" or "v0.05" becomes "v0.05"; anything else is null. */
-export function tagForVersion(value) {
+function tagForVersion(value) {
   const match = /^v?(\d+\.\d+)$/i.exec(String(value ?? '').trim());
   return match ? `v${match[1]}` : null;
 }

@@ -1,5 +1,4 @@
 """The tab User: your own beequips and stickers."""
-import json
 
 import pytest
 from PySide6.QtCore import QPointF, Qt
@@ -120,16 +119,6 @@ def test_only_what_was_collected(window, user, make_window):
     assert names(again.your_beequips) == ["Candy Ring"]
 
 
-def test_from_before_that_was_kept_apart(make_window):
-    """Older versions saved only one hive. When the macro read it, that is the one that you collected."""
-    for bee, yours in ((SCARF | {"Bond": "1M / 5M"}, ["Warm Scarf"]), (SCARF, [])):
-        files.save("hive", json.dumps([bee]))
-        window = make_window()
-        window.tabs.go(4)
-        assert names(window.your_beequips) == yours and len(window.hive.cells) == 1 and bool(window.mine.hive.cells) == bool(yours)
-        (files.FOLDER / "mine.json").unlink()
-
-
 def test_every_beequip_has_a_card(window, user):
     page = window.your_beequips
     bees = [{"Column": i % 5 + 1, "Row": i // 5 + 1, "Bee": bee, "Level": 15, "Beequip": name, "Potential": "5/5", "Waxes": 0, "Modifiers": [bonus.texts[-1] for bonus in one.bonuses]}
@@ -205,9 +194,8 @@ def test_the_card_of_your_sticker(window, user):
     assert shown(page) == [("Moai", 2)]
 
 
-@pytest.mark.parametrize("name", ["mine", "stickers"])
 @pytest.mark.parametrize("text", ["{oops", "[]", "5", '{"hive": 5, "book": 3}', '{"hive": [5, {}], "book": {"Moai": "x"}, "stack": [], "owner": "", "when": "a", "saved": 0}'])
-def test_a_file_that_is_broken(make_window, name, text):
-    files.save(name, text)
+def test_a_file_that_is_broken(make_window, text):
+    files.save("mine", text)
     window = make_window()
     assert not window.mine.hive.cells and not window.mine.album.book and not window.mine.album.stack

@@ -6,7 +6,7 @@
  */
 import { now } from './logins.js';
 import { isItem, isSign, starsIn } from './market.js';
-import { answer, lasts, no, tooOften } from './talk.js';
+import { answer, lasts, no } from './talk.js';
 
 const SOLD = 500; // trades in a graph, the newest ones
 const SAME = 60; // so many seconds everybody gets the same answer
@@ -52,7 +52,6 @@ export async function counted(env, trade) {
  * price was worth, the Star Signs in it, and the other items]. When nobody knows yet what those are worth it's not there, and then
  * they are in `unknown`. */
 export async function prices(request, env) {
-  if (await tooOften(env.MARKET_RATE_LIMIT, request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
   const item = new URL(request.url).searchParams.get('item');
   if (!isItem(item)) return no(400, 'this is not an item');
   const { results } = await env.MARKET.prepare(

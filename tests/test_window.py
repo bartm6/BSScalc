@@ -10,6 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from hivehub import files, hive, honey_tab, overlay, theme, update
+from hivehub.comb import next_to
 from hivehub.facts import BEEQUIPS, BEES
 from hivehub.roblox import Person
 
@@ -668,7 +669,7 @@ def test_the_line_around_a_combo(window):
     """The corners of one cell, of a chain, and of a ring that also has an inner side."""
     hive = window.hive
     chain = frozenset({(3, 6), (2, 6), (2, 7)})
-    ring = frozenset(hive._neighbours(2, 4))
+    ring = frozenset(next_to(2, 4))
     for wide in (300, 431, 642):
         hive.resize(wide, round(wide * 1.7))
         assert [len(loop) for loop in hive._around(frozenset({(1, 1)}))] == [6]
@@ -874,12 +875,6 @@ def test_no_pictures_are_kept(window, make_window):
     again.grab()
     again._save_hive()
     assert "png" not in files.saved("hive")
-    folder = files.FOLDER / "photos"
-    folder.mkdir(exist_ok=True)
-    (folder / "nothing at 3-8.png").write_bytes(b"picture")
-    files.forget_pictures()
-    assert not folder.exists()
-    files.forget_pictures()
 
 
 def test_only_beequips_that_exist(window, make_window):

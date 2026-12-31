@@ -137,11 +137,6 @@ class Bonus:
         return self.caustic and not self.chance[1]
 
     @property
-    def costs(self) -> bool:
-        """Whether it makes something lower."""
-        return self.sign == "-" or self.sign == "x" and 0 < self.high < 1
-
-    @property
     def better(self) -> int:
         """1 when more of it is better, and -1 when less of it is. Wax never makes it worse."""
         return -1 if self.wax[0] < 0 else 1

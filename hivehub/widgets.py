@@ -239,7 +239,7 @@ class Choices(QWidget):
     def __init__(self, names: list[str], size: float, high: int, wide: int = 0) -> None:
         """Without `wide` they share the whole width."""
         super().__init__()
-        self.names, self._size, self._wide = names, size, wide
+        self.names, self._size = names, size
         self.now = 0
         self._over = -1
         self._ring = False  # shows which tab the arrow keys start from
@@ -271,15 +271,19 @@ class Choices(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         for i, name in enumerate(self.names):
             box, on = self.place(i), i == self.now
-            frame(p, box, theme.YELLOW if on else "#A3964F" if i == self._over else theme.OLIVE)
+            frame(p, box, theme.YELLOW if on else theme.OLIVE_OVER if i == self._over else theme.OLIVE)
             write(
                 p, name, box.center().x(), box.center().y() + 1, self._size, theme.INK if on else "white", room=box.width() - 20,
                 edge="" if on else theme.OLIVE_EDGE, thick=3,
             )  # fmt: skip
             if on and self._ring:
-                p.setPen(QPen(QColor(theme.INK), 2, Qt.PenStyle.DotLine))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRect(box.adjusted(6, 6, -6, -6))
+                self._draw_ring(p, box)
+
+    @staticmethod
+    def _draw_ring(p: QPainter, box: QRectF) -> None:
+        p.setPen(QPen(QColor(theme.INK), 2, Qt.PenStyle.DotLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(box.adjusted(6, 6, -6, -6))
 
     def mouseMoveEvent(self, event) -> None:
         over = self._at(event.position().x())
@@ -364,9 +368,7 @@ class Tabs(Choices):
             p.strokePath(edge, QPen(QColor(theme.EDGE), LINE, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
             write(p, self.names[i], box.center().x(), box.center().y() + 1, self._size, theme.INK, room=box.width() - 36)
             if on and self._ring:
-                p.setPen(QPen(QColor(theme.INK), 2, Qt.PenStyle.DotLine))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRect(box.adjusted(self.SLANT + 6, 6, -self.SLANT - 6, -6))
+                self._draw_ring(p, box.adjusted(self.SLANT, 0, -self.SLANT, 0))
 
 
 class Prompt(QWidget):

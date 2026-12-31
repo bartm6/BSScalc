@@ -6,9 +6,10 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
-from .cards import INK, LIGHT, Card, blend, fill_box, framed
+from .cards import Card, blend, draw_menu, fill_box, framed
 from .draw import lines_of, picture, put_picture, write
 from .facts import BEEQUIPS, MUTATIONS, RARITIES, by_rarity, mutation_colour, rarity
+from .theme import GOLD, INK
 
 
 class Picker(Card):
@@ -26,9 +27,7 @@ class Picker(Card):
 
     def draw(self, p: QPainter) -> None:
         width, height = self.room()
-        framed(p, QRectF(0, 0, width, height), "#86939C", "#A8B8C3")
-        fill_box(p, QRectF(3, 3, width - 6, 65), LIGHT)
-        write(p, self.TITLE, width / 2 - 20, 36, 38.6, INK, room=width - 160)
+        draw_menu(p, width, height, self.TITLE, width / 2 - 20, width - 160)
         self.cross(p, width - 61)
 
 
@@ -47,7 +46,7 @@ class BeePicker(Picker):
             box = QRectF(14 + self.WIDE * (i % self.ACROSS), self.TOP + self.HIGH * (i // self.ACROSS), self.WIDE, self.HIGH)
             on = self.spot(p, bee, box) or bee == self.get("Bee")
             c, h = QPointF(box.center().x(), box.y() + 41), 76
-            for size, colour in ((1.0, "white" if on else "#C9800A"), (0.94, "#F2A50F"), (0.86, RARITIES[rarity(bee)])):
+            for size, colour in ((1.0, "white" if on else "#C9800A"), (0.94, GOLD), (0.86, RARITIES[rarity(bee)])):
                 points = ((-0.33, -0.5), (0.33, -0.5), (0.61, 0), (0.33, 0.5), (-0.33, 0.5), (-0.61, 0))
                 p.setPen(QPen(QColor("white"), 3) if on and size == 1.0 else Qt.PenStyle.NoPen)
                 p.setBrush(QColor(colour))

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, there, until  # noqa: F401
 
 from hivehub import beequips, cards, cloud, draw, honey_tab, listings, market, prices, selling, shop, stickers, theme, wish
-from hivehub.facts import BEEQUIPS
+from hivehub.facts import BEEQUIPS, stars_in
 from hivehub.market import Offer, Part
 from hivehub.mine import Having, beequips_of
 
@@ -582,7 +582,7 @@ def test_the_graph_can_not_be_reached(cloudflare, turn_on, monkeypatch):
         cloudflare.odd = odd
         pick(page.grid, "Moai")
         settle()
-        assert graph.dots == [] and prices.CLOSED in words_of(graph.grab)
+        assert graph.dots == [] and market.CLOSED in words_of(graph.grab)
         page.close_one()
         now += shop.Shop.AGAIN + 1
         monkeypatch.setattr(shop.time, "monotonic", lambda now=now: now)
@@ -1239,7 +1239,8 @@ def test_what_you_have():
         ([Part("Kazoo", 1, melody), Part("Kazoo", 1, melody)], (1,)), ([Part("Kazoo", 99)], (0,)),
     ):  # fmt: skip
         assert have.lacks(price) == lacks, price
-    stars = lambda needs, *chosen: [one.stars for one in have.choices(needs, chosen)]
+    of_all = lambda beequips: [stars_in(dict(one.about)) for one in beequips]
+    stars = lambda needs, *chosen: of_all(have.choices(needs, chosen))
     needs = [Part("Kazoo"), Part("Kazoo", 1, good), Part("Kazoo", 1, melody)]
     assert stars(needs) == [1] and stars(needs[:2]) == [1, 4, 5]  # the others have to be left
     assert stars(needs[1:]) == [5] and stars([needs[1], needs[0]], have.beequips[2]) == [1, 4]
@@ -1249,7 +1250,7 @@ def test_what_you_have():
     stall.me = "4815"
     stall.put(1, [offer(1, "Moai", 1, amount=2, seller="4815"), offer(2, "Kazoo", 1, about=on(hive[2, 0]), seller="4815"), offer(3, "Kazoo", 1, about=on(hive[0, 0]))])
     left = stall.unsold(have)
-    assert left.book == {"Moai": 1, "Leo Star Sign": 2, "Aries Star Sign": 3} and [one.stars for one in left.beequips] == [1, 4, 1]
+    assert left.book == {"Moai": 1, "Leo Star Sign": 2, "Aries Star Sign": 3} and of_all(left.beequips) == [1, 4, 1]
 
 
 def test_the_letters_about_a_price(cloudflare, turn_on):

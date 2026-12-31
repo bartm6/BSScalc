@@ -66,6 +66,6 @@ jobs:
           MODE: ${{ steps.run.outputs.mode }}
           URL: ${{ steps.run.outputs.url }}
         run: |
-          node scripts/release/activity-log.mjs note "Logged later by "Tool: Repair a missing log entry" (the run's own log job had failed)"
+          node scripts/release/activity-log.mjs note "Logged later with app/tool/repair_log_entry, because the run's own log job had failed"
           node scripts/release/activity-log.mjs publish \
             --source "$SOURCE" --result "$RESULT" --mode "$MODE" --url "$URL"

@@ -141,14 +141,6 @@ def test_only_you_can_read_the_key():
             safe.unlock(wrong)
 
 
-def test_from_before_there_was_a_key(make_window, app):
-    """Then you have to log in once more."""
-    without = {name: value for name, value in json.loads(account_text()).items() if name != "key"}
-    files.save("user", json.dumps(without))
-    window = make_window()
-    assert window.account.person is None and window.account.button.isVisible()
-
-
 def account_text() -> str:
     return json.dumps({"number": "4815", "name": "Zoë", "username": "zoe_bees", "picture": "", "key": safe.lock(ME.key)})
 

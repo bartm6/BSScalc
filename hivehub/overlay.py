@@ -12,8 +12,9 @@ from PySide6.QtWidgets import QWidget
 
 from .cards import fill_box, framed
 from .draw import lines_of, write
+from .theme import INK, YELLOW
 
-EDGE, YELLOW, INK, RED, GREEN = "#4A3A12", "#FFE85D", "#1B2A35", "#C62F24", "#2E8B47"
+EDGE, RED, GREEN = "#4A3A12", "#C62F24", "#2E8B47"
 WARNING = "PLEASE DON'T TOUCH THE MOUSE OR KEYBOARD WHILE RUNNING"
 ASKING = "PRESS F11 TO MAKE ROBLOX FULL SCREEN"
 FIRST = 2.4  # seconds that the big warning stays

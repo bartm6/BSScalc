@@ -3,11 +3,12 @@
    activity-log branch of the GitHub repository (never on main):
 
      log/<year>-<month>.md     one entry per workflow run or deploy
-     log/details/<entry>.txt   long lists, such as every file a cleanup deleted
+     log/details/<entry>.txt   long texts, such as everything that a failed check said
 
    A run starts its clock, then steps note what they did (each with its time):
      node scripts/release/activity-log.mjs start
-     node scripts/release/activity-log.mjs note "Published patch 3.30.0" [--details file]
+     node scripts/release/activity-log.mjs note "Published v0.05" [--details file]
+     node scripts/release/activity-log.mjs finish
    At the end (also after a failure) the run's notes become one entry:
      node scripts/release/activity-log.mjs publish --source "app/publish" --result success
 
@@ -71,11 +72,11 @@ function duration(ms) {
 const BRANCH = 'activity-log';
 
 /** Remember one thing this run did. `detailsFile`: a text file kept with the entry. */
-export function note(text, { detailsFile, detailsName } = {}) {
+export function note(text, { detailsFile } = {}) {
   fs.mkdirSync(NOTES_DIR, { recursive: true });
   let details = null;
   if (detailsFile) {
-    const name = `${Date.now()}-${path.basename(detailsName ?? detailsFile)}`;
+    const name = `${Date.now()}-${path.basename(detailsFile)}`;
     fs.copyFileSync(detailsFile, path.join(NOTES_DIR, name));
     details = name;
   }
@@ -159,24 +160,16 @@ function buildEntry({ source, result, url, mode, notes, stamp, started }) {
   return { text: lines.join('\n'), files };
 }
 
-const ORDER_NOTE = 'Newest entries are at the top.';
-const OLD_ORDER_NOTE = 'Newest entries are at the bottom.';
-
-/**
- * The month file with `entry` added at the top of its entries. A file written
- * oldest-first (before the order changed) is turned around once; no entry is
- * changed or dropped.
- */
+/** The month file with `entry` added at the top of its entries. No entry is changed or dropped. */
 export function withNewEntry(existing, entry, title) {
-  const header = `# Activity log, ${title}\n\nTimes are Amsterdam time unless marked UTC. ${ORDER_NOTE}\n\n`;
+  const header = `# Activity log, ${title}\n\nTimes are Amsterdam time unless marked UTC. Newest entries are at the top.\n\n`;
   if (existing === null) return header + entry;
   const first = existing.search(/^### /m);
   const entries = first < 0 ? [] : existing.slice(first).split(/^(?=### )/m);
   const before = first < 0 ? existing : existing.slice(0, first);
-  if (before.includes(OLD_ORDER_NOTE)) entries.reverse();
   // Every entry ends with a blank line, also the one that was last in the file.
   const tidy = entries.map((text) => text.replace(/\n*$/, '\n\n'));
-  return before.replace(OLD_ORDER_NOTE, ORDER_NOTE) + entry + tidy.join('');
+  return before + entry + tidy.join('');
 }
 
 function sleep(ms) {
@@ -186,12 +179,6 @@ function sleep(ms) {
 /** Add the entry on top of the newest activity-log branch, retrying when another run pushed first. */
 function appendToBranch(entry, stamp, source, result) {
   const month = stamp.toISOString().slice(0, 7);
-  // The first version of this script left this temporary branch behind.
-  try {
-    git(['branch', '-D', `${BRANCH}-new`]);
-  } catch {
-    // Not there.
-  }
   for (let attempt = 1; attempt <= 8; attempt++) {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'activity-log-'));
     let orphan = null;
@@ -330,7 +317,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     publish(options);
   } else {
     throw new Error(
-      'Usage: activity-log.mjs start | note "<text>" [--details file] | publish --source <name> --result <result>',
+      'Usage: activity-log.mjs start | finish | note "<text>" [--details file] | publish --source <name> --result <result>',
     );
   }
 }

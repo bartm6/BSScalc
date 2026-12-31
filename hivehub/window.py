@@ -480,8 +480,6 @@ class Window(QWidget):
     def _load_hive(self) -> None:
         self.mine.load()
         self._show_mine()
-        if files.saved("mine") is None:  # it comes from an older version
-            self._save("mine", self.mine.text())
         self._replace(Contents.read(files.saved("hive")))
         self._saver.stop()  # when it couldn't be read, it shouldn't be saved as an empty one
 

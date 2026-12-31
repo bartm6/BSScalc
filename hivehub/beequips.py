@@ -14,11 +14,12 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QPainter
 
 from . import theme
-from .cards import INK, LIGHT, Card, blend, draw_caustic, fill_box, framed, row_about, written
+from .cards import BEHIND, Card, blend, draw_caustic, draw_menu, fill_box, row_about, written
 from .draw import draw_tag, lines_of, picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Bonus
 from .grid import Group
 from .shelf import Icons
+from .theme import BOX, INK
 from .widgets import wide_of
 
 WIDTH = 461  # of the screen in the game
@@ -51,7 +52,7 @@ class Pictures:
         """The card with only the name on it. Gives where the picture has to be."""
         fill_box(p, QRectF(0, 0, wide, high), theme.CARD_OVER if over else theme.CARD, 7)
         view = QRectF(4, 4, wide - 8, high - cls.NAME - 4)
-        fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 5)
+        fill_box(p, view, blend(view, *BEHIND, down=True), 5)
         lines = lines_of(name, 14.5, wide - 8, "title")
         for i, text in enumerate(lines):
             write(p, text, wide / 2, high - cls.NAME / 2 + 15 * (i - (len(lines) - 1) / 2), 14.5, INK, room=wide - 6)
@@ -107,12 +108,10 @@ class Everything(Card):
     def draw(self, p: QPainter) -> None:
         one: Beequip = self.values["Beequip"]
         (needs, top), high = self._tops(one), self._high(one)
-        framed(p, QRectF(0, 0, WIDTH, high), "#86939C", "#A8B8C3")
-        fill_box(p, QRectF(3, 3, WIDTH - 6, 65), LIGHT)
-        write(p, one.name, 199, 36, 38.6, INK, room=370)
+        draw_menu(p, WIDTH, high, one.name)
         self.cross(p, 400)
-        fill_box(p, QRectF(20, 86, 421, needs - 18 - 86), LIGHT, 18)
-        fill_box(p, VIEW, blend(VIEW, "#75808C", "#8B98A0", down=True), 10)
+        fill_box(p, QRectF(20, 86, 421, needs - 18 - 86), BOX, 18)
+        fill_box(p, VIEW, blend(VIEW, *BEHIND, down=True), 10)
         put_picture(p, picture("beequips", one.name), VIEW.center(), 116)
         for i, (name, value) in enumerate((("Level", one.level), ("Color", one.color), ("Limit", one.limit))):
             row_about(p, QRectF(260, VIEW.top() + 43.4 * i, 166, 34), name, str(value))
@@ -120,7 +119,7 @@ class Everything(Card):
             draw_tag(p, QPointF(32, VIEW.bottom() + 10), "Beesmas")
         fill_box(p, QRectF(20, needs, 421, NEEDS), "#8F9DA5", 18)
         self._draw_needs(p, one, needs + NEEDS / 2)
-        fill_box(p, QRectF(20, top, 421, high - 21 - top), LIGHT, 18)
+        fill_box(p, QRectF(20, top, 421, high - 21 - top), BOX, 18)
         rows = self._rows(one)
         for i, row in enumerate(rows):
             if i:

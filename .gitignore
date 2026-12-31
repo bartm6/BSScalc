@@ -34,14 +34,12 @@ desktop.ini
 *.p12
 *.pfx
 
-# Your own hive, honey and settings are in %LOCALAPPDATA%\HiveHub, never in here.
+# Your own hive and honey are in %LOCALAPPDATA%\HiveHub, never in here.
 hive.json
 mine.json
 user.json
 honey.txt
-settings.json
 log.txt
-photos/
 
 # Programs and archives are on the releases page, not between the source files.
 *.exe

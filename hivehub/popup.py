@@ -10,9 +10,11 @@ from typing import NamedTuple
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication, QPainter
 
-from .cards import INK, LIGHT, Card, blend, fill_box, framed, written
+from . import theme
+from .cards import BEHIND, Card, blend, fill_box, framed, written
 from .draw import draw_stars, lines_of, picture, put_picture, round_pen, write
 from .market import Offer, Part, draw_potential, draw_thing, draw_who, potential_wide
+from .theme import BOX, INK
 from .widgets import wide_of
 
 
@@ -113,8 +115,8 @@ class Popup(Card):
 
     def draw(self, p: QPainter) -> None:
         says, (wide, high) = self.says, self.room()
-        framed(p, QRectF(0, 0, wide, high), "#615833", "#A8B8C3")
-        fill_box(p, QRectF(3, 3, wide - 6, 59), "#FFE85D")
+        framed(p, QRectF(0, 0, wide, high), theme.EDGE, theme.MENU)
+        fill_box(p, QRectF(3, 3, wide - 6, 59), theme.YELLOW)
         write(p, says.title, wide / 2, 33, 29, INK, room=421)
         y = 76.0
         for line in self._lines():
@@ -125,7 +127,7 @@ class Popup(Card):
             deep = self._goods_high()
             boxes = QRectF(20, y, self.SIDE, deep), QRectF(20 + self.SIDE + 11, y, self.SIDE, deep)
             for box, name in zip(boxes, ("You give:", "You get:")):
-                fill_box(p, box, LIGHT, 14)
+                fill_box(p, box, BOX, 14)
                 write(p, name, box.left() + 13, box.top() + 20, 20, INK, side="left")
             self._draw_goods(p, boxes[not says.selling], says.goods)
             self._draw_price(p, boxes[says.selling], says)
@@ -141,7 +143,7 @@ class Popup(Card):
             y += box.height() + 12
         if says.who:
             box = QRectF(20, y, 421, 44)
-            fill_box(p, box, LIGHT, 14)
+            fill_box(p, box, BOX, 14)
             draw_who(p, box.left() + 14, box.center().y() + 0.5, says, 20, 421 - 28, says.who)
             y += 56
         busy, many = self.values.get("Busy"), len(says.buttons)
@@ -151,7 +153,7 @@ class Popup(Card):
 
     def _draw_goods(self, p: QPainter, box: QRectF, goods: Offer) -> None:
         view = QRectF(box.left() + 13, box.top() + self.HEAD, self.SIDE - 26, 96)
-        fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 10)
+        fill_box(p, view, blend(view, *BEHIND, down=True), 10)
         found = picture("beequips" if goods.beequip else "stickers", goods.item)
         put_picture(p, found, view.center(), min(150, 88 * found.width() / found.height()))
         y = view.bottom() + 10

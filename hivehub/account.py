@@ -176,7 +176,7 @@ class Account(QWidget):
     def load(self, text: str | None) -> None:
         try:
             found = json.loads(text or "{}")
-            if found and "key" in found:  # versions before 0.15 didn't have one, so then you have to log in once more
+            if found:
                 names = (str(found[name]) for name in ("number", "name", "username"))
                 self.put(Person(*names, base64.b64decode(found["picture"]), safe.unlock(found["key"])))
         except (ValueError, LookupError, TypeError, OSError):

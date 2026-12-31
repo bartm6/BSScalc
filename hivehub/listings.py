@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .beequips import Pictures, by_event
-from .cards import blend, draw_button, draw_mark, fill_box, written
+from .cards import BEHIND, blend, draw_button, draw_mark, fill_box, written
 from .draw import picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers
 from .grid import Grid, Group
@@ -186,7 +186,7 @@ class Rows:
         """In the same way as on the card of a beequip. The places that aren't used are empty."""
         for i in range(cls.WAXES):
             place = QRectF(left + (size + cls.APART) * i, top, size, size)
-            fill_box(p, place, blend(place, "#75808C", "#8B98A0", down=True), size * 0.17)
+            fill_box(p, place, blend(place, *BEHIND, down=True), size * 0.17)
             if i < len(waxes):
                 kind, _, failed = waxes[i].partition(", ")
                 put_picture(p, picture("rewards", kind), place.center() - QPointF(size * 0.03, 0), size * 0.86)

@@ -1,4 +1,4 @@
-"""Finding a newer version, putting it in the place of the old one, and the step from the old name of the program."""
+"""Finding a newer version, and putting it in the place of the old one."""
 import functools
 import hashlib
 import http.server
@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from hivehub import files, update
+from hivehub import update
 
 NEW = b"the new program" * 1000
 
@@ -131,76 +131,10 @@ def test_it_looks_when_you_come_back(releases, program, monkeypatch):
     assert got == ["0.03"] and len(looks) == 2
 
 
-# ---------------------------------------------------------- it had another name until version 0.09
-
-
-def test_the_file_gets_the_new_name(tmp_path, monkeypatch):
-    """The last update of the old program puts this one in BBScalc.exe."""
-    old, new = tmp_path / "BBScalc.exe", tmp_path / "HiveHub.exe"
-    old.write_bytes(b"this program")
-    monkeypatch.setattr(update, "program", lambda: old)
-    update.take_new_name()
-    assert not old.exists() and new.read_bytes() == b"this program"
-    old.write_bytes(b"another one")
-    update.take_new_name()
-    assert old.exists() and new.read_bytes() == b"this program", "it never replaces a file"
-    for name in ("HiveHub.exe", "BBScalc (1).exe"):  # you can give it any name
-        other = tmp_path / name
-        other.write_bytes(b"this program")
-        monkeypatch.setattr(update, "program", lambda other=other: other)
-        update.take_new_name()
-        assert other.exists()
-    monkeypatch.setattr(update, "program", lambda: None)
-    update.take_new_name()
-
-
 def test_nothing_of_an_update_stays_behind(tmp_path, monkeypatch):
-    keep = ["HiveHub.exe", "BBScalc.exe", "Something.old", "HiveHub.older", "notes.new"]
-    for name in (*keep, "BBScalc.old", "BBScalc.old3", "HiveHub.new", "HiveHub.old"):
+    keep = ["HiveHub.exe", "Something.old", "HiveHub.older", "notes.new"]
+    for name in (*keep, "HiveHub.old", "HiveHub.old3", "HiveHub.new"):
         (tmp_path / name).write_bytes(b"x")
     monkeypatch.setattr(update, "program", lambda: tmp_path / "HiveHub.exe")
     update.clean_up()
     until(lambda: {file.name for file in tmp_path.iterdir()} == set(keep))
-
-
-def test_your_data_comes_along(tmp_path, monkeypatch):
-    new, before, first = (tmp_path / name for name in ("HiveHub", "BBScalc", "Bee Macro data"))
-    monkeypatch.setattr(files, "FOLDER", new)
-    monkeypatch.setattr(files, "OLD_FOLDERS", [before, first])
-    files.bring_along()
-    assert not new.exists(), "there is nothing the first time"
-    for folder, hive in ((before, "the last hive"), (first, "an older hive")):
-        folder.mkdir()
-        for name in ("hive.json", "stickers.json", "settings.json", "honey.txt", "log.txt"):
-            (folder / name).write_text(hive if name == "hive.json" else name, encoding="utf-8")
-    files.bring_along()
-    assert files.saved("hive") == "the last hive" and files.saved("stickers") == "stickers.json" and (new / "honey.txt").exists()
-    assert not before.exists() and first.exists()
-    files.save("hive", "a newer hive")
-    files.bring_along()
-    assert files.saved("hive") == "a newer hive"
-
-
-def test_your_data_comes_along_when_something_is_open(tmp_path, monkeypatch):
-    """Right after an update the old program can still be closing. When that takes too long, it copies everything."""
-    new, before = tmp_path / "HiveHub", tmp_path / "BBScalc"
-    monkeypatch.setattr(files, "FOLDER", new)
-    monkeypatch.setattr(files, "OLD_FOLDERS", [before])
-    before.mkdir()
-    for name in ("hive.json", "stickers.json", "honey.txt"):
-        (before / name).write_text(name, encoding="utf-8")
-    rename, tries = type(new).rename, []
-
-    def busy(self, to, times):
-        tries.append(1)
-        if len(tries) <= times:
-            raise PermissionError
-        return rename(self, to)
-
-    monkeypatch.setattr(type(new), "rename", lambda self, to: busy(self, to, 3))
-    files.bring_along()
-    assert len(tries) == 4 and files.saved("stickers") == "stickers.json" and not before.exists()
-    new.replace(before)
-    monkeypatch.setattr(type(new), "rename", lambda self, to: busy(self, to, 1000))
-    files.bring_along(patience=0.3)
-    assert {file.name for file in new.iterdir()} == {"hive.json", "stickers.json", "honey.txt"} and before.exists()

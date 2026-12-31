@@ -15,11 +15,10 @@ from PySide6.QtWidgets import QLineEdit, QScrollBar, QWidget
 
 from .draw import as_list, combo_box, draw_star, draw_tag, lines_of, paper, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, Bonus, changed, kinds_of_bees, known_mutation
-from .theme import game_font
+from .theme import BOX, EDGE, INK, MENU, OLIVE, OLIVE_OVER, YELLOW, game_font
 from .widgets import Button, Glide, wide_of
 
-INK = "#1B2A35"
-LIGHT = "#D2E6F3"  # the boxes of the beequip card
+BEHIND = "#75808C", "#8B98A0"  # what is behind a picture, from the top to the bottom
 
 
 def part_of(text: str) -> float:
@@ -47,6 +46,13 @@ def fill_box(p: QPainter, box: QRectF, fill, round_by: float = 0) -> None:
 def framed(p: QPainter, box: QRectF, edge: str, fill, width: float = 3) -> None:
     fill_box(p, box, edge)
     fill_box(p, box.adjusted(width, width, -width, -width), fill)
+
+
+def draw_menu(p: QPainter, wide: float, high: float, title: str, middle: float = 199, room: float = 370) -> None:
+    """A gray card that looks like the menus of the game, with its title in a light bar at the top."""
+    framed(p, QRectF(0, 0, wide, high), "#86939C", MENU)
+    fill_box(p, QRectF(3, 3, wide - 6, 65), BOX)
+    write(p, title, middle, 36, 38.6, INK, room=room)
 
 
 def _hanging(box: QRectF, round_by: float) -> QPainterPath:
@@ -124,11 +130,11 @@ class Card(QWidget):
         for sign, x in (("-", box.left()), ("+", box.right() - wide)):
             button = QRectF(x, box.y(), wide, box.height())
             on = self.spot(p, f"{sign}{name}", button)
-            framed(p, button, "#615833", "#FFF3A8" if on else "#FFE85D")
+            framed(p, button, EDGE, "#FFF3A8" if on else YELLOW)
             write(p, "\u2212" if sign == "-" else "+", button.center().x(), button.center().y(), 32, INK, "bold")
         middle = box.adjusted(wide - 3, 0, 3 - wide, 0)
         on = self.spot(p, f"{'type:' if typing else ''}{name}", middle)
-        framed(p, middle, "#706847", "#A3964F" if on else "#8F8343")
+        framed(p, middle, "#706847", OLIVE_OVER if on else OLIVE)
         write(p, text, box.center().x(), box.center().y(), 29, "white", room=middle.width() - 10, edge="#E03A3620", thick=3.4)
 
     def cross(self, p: QPainter, x: float, y: float = 10, size: float = 53) -> None:
@@ -147,7 +153,7 @@ class Card(QWidget):
         write(p, sign, box.center().x(), box.center().y(), 25, "white", "bold")
         p.restore()
 
-    def button(self, p: QPainter, box: QRectF, name: str, text: str, colours=("#8F8343", "#A3964F"), size: float = 27) -> None:
+    def button(self, p: QPainter, box: QRectF, name: str, text: str, colours=(OLIVE, OLIVE_OVER), size: float = 27) -> None:
         on = self.spot(p, name, box)
         framed(p, box, "#706847", colours[1] if on else colours[0])
         write(p, text, box.center().x(), box.center().y(), size, "white", room=box.width() - 16, edge="#D03A3620", thick=3.2)
@@ -459,7 +465,7 @@ class BeeCard(Card):
         for name, words, left, wide, on in (("stats", "Stats", 0, 228, not self.changing), ("change", "Edit", 231, 228, self.changing)):
             box = QRectF(left, y + 3, wide, self.TABS - 3)
             over = self.spot(p, name, box)
-            fill_box(p, box, TITLE if on else "#A3964F" if over else "#8F8343")
+            fill_box(p, box, TITLE if on else OLIVE_OVER if over else OLIVE)
             write(p, words, box.center().x(), box.center().y(), 27, INK if on else "white", edge="" if on else "#D03A3620", thick=3)
 
     def _draw_hive_bonus(self, p: QPainter) -> None:
@@ -501,7 +507,7 @@ class BeeCard(Card):
         for name, row in (("Level", level), ("Gifted", gifted)):
             write(p, f"{name}:", row.x() - 9, row.center().y(), 26, INK, side="right", room=108)
         self.stepper(p, level, "level", self.get("Level"))
-        self.button(p, gifted, "gifted", "Yes" if is_gifted else "No", ("#C58A1D", "#D79B2C") if is_gifted else ("#8F8343", "#A3964F"), 29)
+        self.button(p, gifted, "gifted", "Yes" if is_gifted else "No", ("#C58A1D", "#D79B2C") if is_gifted else (OLIVE, OLIVE_OVER), 29)
         self.button(p, QRectF(9, 357, 216, 46), "other", "Another bee")
         self.button(p, QRectF(236, 357, 216, 46), "remove", "Remove bee", ("#A8473C", "#BE564A"))
 
@@ -681,9 +687,7 @@ class BeequipCard(Card):
 
     def draw(self, p: QPainter) -> None:
         get, tops = self.get, self._tops()
-        framed(p, QRectF(0, 0, self.WIDTH, tops["end"]), "#86939C", "#A8B8C3")
-        fill_box(p, QRectF(3, 3, self.WIDTH - 6, 65), LIGHT)
-        write(p, get("Beequip"), 199, 36, 38.6, INK, room=370)
+        draw_menu(p, self.WIDTH, tops["end"], get("Beequip"))
         self.cross(p, 400)
         self._draw_about(p, tops["about"])
         if "where" in tops:
@@ -707,9 +711,9 @@ class BeequipCard(Card):
 
     def _draw_about(self, p: QPainter, y: float) -> None:
         get = self.get
-        fill_box(p, QRectF(20, y, 421, 240 if get("BeequipTag") else 192), LIGHT, 18)
+        fill_box(p, QRectF(20, y, 421, 240 if get("BeequipTag") else 192), BOX, 18)
         view = QRectF(33, y + 13, 210, 167)
-        fill_box(p, view, blend(view, "#75808C", "#8B98A0", down=True), 10)
+        fill_box(p, view, blend(view, *BEHIND, down=True), 10)
         put_picture(p, picture("beequips", get("Beequip")), view.center(), 146)
         for i, (name, value) in enumerate((("Level", get("BeequipLevel")), ("Color", get("BeequipColor")), ("Limit", get("BeequipLimit")))):
             row_about(p, QRectF(260, y + 15 + 43.4 * i, 166, 34), name, value)
@@ -746,7 +750,7 @@ class BeequipCard(Card):
 
     def _draw_bonuses(self, p: QPainter, y: float) -> None:
         rows = self._bonuses()
-        fill_box(p, QRectF(20, y, 421, 21 + sum(row.high + 6.4 for row in rows)), LIGHT, 18)
+        fill_box(p, QRectF(20, y, 421, 21 + sum(row.high + 6.4 for row in rows)), BOX, 18)
         top = y + 14
         for i, row in enumerate(rows):
             stripe = QRectF(35, top, 391, row.high)
@@ -772,7 +776,7 @@ class BeequipCard(Card):
     def _draw_to_add(self, p: QPainter, y: float) -> None:
         """In the same way as in Collectables > Beequips."""
         rows = self._to_add()
-        fill_box(p, QRectF(20, y, 421, 58 + sum(row.high + 4 for _, row in rows)), LIGHT, 18)
+        fill_box(p, QRectF(20, y, 421, 58 + sum(row.high + 4 for _, row in rows)), BOX, 18)
         write(p, "Click a bonus to add it:", 42, y + 26, 21, INK, side="left")
         top = y + 48
         for i, row in rows:
@@ -787,12 +791,12 @@ class BeequipCard(Card):
             top += row.high + 4
 
     def _draw_waxes(self, p: QPainter, y: float) -> None:
-        fill_box(p, QRectF(20, y, 421, 145), LIGHT, 18)
+        fill_box(p, QRectF(20, y, 421, 145), BOX, 18)
         write(p, f"Waxes Used: {self.get('Waxes')}", 42, y + 26, 22.2, INK, side="left", room=380)
         waxes = [str(wax).split(", ") for wax in as_list(self.values.get("WaxKinds"), "\n")]
         for i, x in enumerate((36, 117, 198, 276, 354)):
             slot = QRectF(x, y + 57, 69, 73)
-            fill_box(p, slot, blend(slot, "#75808C", "#8B98A0", down=True), 12)
+            fill_box(p, slot, blend(slot, *BEHIND, down=True), 12)
             if i < len(waxes):
                 put_picture(p, picture("rewards", waxes[i][0]), QPointF(x + 32, y + 57 + 35.5), 60)
                 draw_mark(p, slot.topLeft() + QPointF(55, 51), 24, len(waxes[i]) == 1)

@@ -34,7 +34,6 @@ const PLACES = ['case', 'storage']; // where the beequips are that no bee wears.
 const extra = (what) => what.catch((problem) => console.error(problem));
 
 async function login(request, env) {
-  if (await tooOften(env.LOGIN_RATE_LIMIT, request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
   const person = await whoIs((await sent(request))?.token, env);
   if (person.wrong) {
     console.warn(`Somebody couldn't log in: ${person.wrong}`);
@@ -107,6 +106,12 @@ async function logout(request, env) {
   return answer({});
 }
 
+/** Also for who has no key, so this counts by where they are on the internet. */
+const forEverybody = (limit, what) => async (request, env) => {
+  if (await tooOften(env[limit], request.headers.get('CF-Connecting-IP'))) return no(429, 'too often');
+  return what(request, env);
+};
+
 /** Only for who shows a key that works. */
 const withKey = (what) => async (request, env) => {
   const person = await personOf(request, env, (somebody) => extra(stillHere(env, somebody)));
@@ -117,14 +122,14 @@ const withKey = (what) => async (request, env) => {
 
 const WAYS = {
   'GET /': async () => answer({ hello: 'This is HiveHub.' }),
-  'POST /login': login,
+  'POST /login': forEverybody('LOGIN_RATE_LIMIT', login),
   'POST /logout': logout,
   'GET /mine': withKey(give),
   'PUT /mine': withKey(take),
-  'GET /market': look,
+  'GET /market': forEverybody('MARKET_RATE_LIMIT', look),
   'POST /market': withKey(offer),
   'DELETE /market': withKey(without),
-  'GET /prices': prices,
+  'GET /prices': forEverybody('MARKET_RATE_LIMIT', prices),
   'POST /trades': withKey(trade),
   'GET /line': withKey(line),
 };

@@ -34,7 +34,7 @@ function versionOf(program, args = []) {
 }
 
 /** The first Python on this computer that can be used, as [program, arguments]. */
-export function findPython() {
+function findPython() {
   const options = [
     ...(WINDOWS ? VERSIONS.map((version) => ['py', [`-${version}`]]) : []),
     ...VERSIONS.map((version) => [`python${version}`, []]),

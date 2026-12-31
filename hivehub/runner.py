@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 class Runner:
     """`tell` is called from the background thread with the name of an event and its details:
-    say(text), row(values), free, paused, resumed and finished(how, title, detail)."""
+    step(title, detail, part), row(values), free, paused, resumed and finished(how, title, detail)."""
 
     def __init__(self, game, camera: Callable, tell: Callable[..., None]) -> None:
         self._game, self._camera, self._tell = game, camera, tell
@@ -23,10 +23,6 @@ class Runner:
         self._loading = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-
-    @property
-    def running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
 
     def reader(self) -> Reader:
         with self._loading:

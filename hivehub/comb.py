@@ -137,7 +137,7 @@ def _outside(bees: np.ndarray, place) -> tuple[np.ndarray, np.ndarray]:
     points, out = [], []
     for column, row in np.argwhere(bees):
         middle = np.array([CELL_X[column], CELL_Y[column] + ROW * row - 1080])
-        for (across, up), a, b in zip(_next_to(column, row), _RIM, np.roll(_RIM, -1, axis=0)):
+        for (across, up), a, b in zip(next_to(column, row), _RIM, np.roll(_RIM, -1, axis=0)):
             if 0 <= across < 5 and 0 <= up < 10 and bees[across, up]:
                 continue
             away = np.array([(b - a)[1], -(b - a)[0]]) / np.hypot(*(b - a))
@@ -147,7 +147,7 @@ def _outside(bees: np.ndarray, place) -> tuple[np.ndarray, np.ndarray]:
     return (np.concatenate(points), np.concatenate(out)) if points else (np.zeros((0, 2)), np.zeros((0, 2)))
 
 
-def _next_to(column: int, row: int) -> list[tuple[int, int]]:
+def next_to(column: int, row: int) -> list[tuple[int, int]]:
     """The cells at the six sides, in the order of the corners."""
     up = row - 1 if column % 2 else row
     return [(column, row - 1), (column + 1, up), (column + 1, up + 1), (column, row + 1), (column - 1, up + 1), (column - 1, up)]

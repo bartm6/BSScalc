@@ -4,8 +4,6 @@ from. Your Sticker Book is in the tab User.
 """
 from __future__ import annotations
 
-import json
-import logging
 import math
 from functools import lru_cache
 from typing import NamedTuple
@@ -19,8 +17,6 @@ from .draw import PICTURES, lines_of, picture, put_picture, put_sharp, round_pen
 from .facts import Sticker, stickers
 from .grid import Group
 from .shelf import Icons
-
-log = logging.getLogger(__name__)
 
 CHECK = "#77B255"  # behind the check
 BAR, BODY, BOX, INK = "#FFF940", "#EBD844", "#D8C441", "#26272B"  # the parts of a card
@@ -44,15 +40,6 @@ class Album:
         if isinstance(values.get("Stack"), dict):  # it can have missed some, and those stay as they were
             self.stack = (self.stack or {}) | {name: bool(there) for name, there in values["Stack"].items() if name in known}
         return before != (self.book, self.stack)
-
-    def saved(self) -> str:
-        return json.dumps({"Book": self.book, "Stack": self.stack}, ensure_ascii=False)
-
-    def load(self, text: str | None) -> None:
-        try:
-            self.put(json.loads(text or "{}"))
-        except (ValueError, AttributeError):
-            log.exception("The saved stickers couldn't be read")
 
 
 class Icon(NamedTuple):

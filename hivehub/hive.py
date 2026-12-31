@@ -11,8 +11,10 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from .comb import next_to
 from .draw import as_list, combo_box, label, picture, put_picture, round_pen, write
 from .facts import RARITIES, as_possible, mutation_colour, only_real, rarity, without_gaps
+from .theme import GOLD
 
 log = logging.getLogger(__name__)
 COLUMNS, ROWS = 5, 10
@@ -145,7 +147,7 @@ class Hive(QWidget):
             locked = self.locked if different is not None else set()
         locked = locked - cells.keys()
         for cell in locked ^ self.locked:  # their edges are also the edges of the cells next to them
-            self._old |= {(c, r) for c, r in (cell, *self._neighbours(*cell)) if 0 <= c < COLUMNS and 0 <= r < ROWS}
+            self._old |= {(c, r) for c, r in (cell, *next_to(*cell)) if 0 <= c < COLUMNS and 0 <= r < ROWS}
         self.cells, self.locked = cells, locked
         self._old |= {(c, r) for c in range(COLUMNS) for r in range(ROWS)} if different is None else different
         self.combos = self._find_combos()
@@ -173,7 +175,7 @@ class Hive(QWidget):
             start, title = min(with_combo)
             group, check = {start}, [start]
             while check:
-                for cell in self._neighbours(*check.pop()):
+                for cell in next_to(*check.pop()):
                     if (cell, title) in with_combo and cell not in group:
                         group.add(cell)
                         check.append(cell)
@@ -205,12 +207,6 @@ class Hive(QWidget):
         wide, tall = (PITCH + POINT) / 2, 0.5
         a, b, t = (wide - inset * 1.25) * h, (wide - POINT - inset * 0.63) * h, (tall - inset) * h
         return [c + QPointF(x, y) for x, y in ((-b, -t), (b, -t), (a, 0), (b, t), (-b, t), (-a, 0))]
-
-    @staticmethod
-    def _neighbours(column: int, row: int) -> list[tuple[int, int]]:
-        """The cell on the other side of each edge, in the order of the corners."""
-        up = row - 1 if column % 2 else row
-        return [(column, row - 1), (column + 1, up), (column + 1, up + 1), (column, row + 1), (column - 1, up + 1), (column - 1, up)]
 
     def cell_at(self, place: QPointF) -> tuple[int, int] | None:
         for column in range(COLUMNS):
@@ -276,7 +272,7 @@ class Hive(QWidget):
             p.drawPolygon(self._corners(column, row, 0.05))
             return
         p.setPen(QPen(QColor("#C9800A"), max(1, h * 0.012)))
-        p.setBrush(QColor("#F2A50F"))
+        p.setBrush(QColor(GOLD))
         p.drawPolygon(self._corners(column, row))
 
         opening = self._corners(column, row, EDGE)
@@ -331,11 +327,11 @@ class Hive(QWidget):
 
         def passage(cell: tuple[int, int], edge: int, side: int) -> tuple[QPointF, QPointF]:
             """The left (-1) or right (1) side of the passage to the next bee: a point on it, and where it goes."""
-            a, b = self._centre(*cell), self._centre(*self._neighbours(*cell)[edge])
+            a, b = self._centre(*cell), self._centre(*next_to(*cell)[edge])
             along = (b - a) / math.hypot(b.x() - a.x(), b.y() - a.y())
             return a + QPointF(-along.y(), along.x()) * side * self._height() * (0.3375 if edge in (0, 3) else 0.325), along
 
-        joined = {(cell, edge) for cell in cells for edge, other in enumerate(self._neighbours(*cell)) if other in cells}
+        joined = {(cell, edge) for cell in cells for edge, other in enumerate(next_to(*cell)) if other in cells}
         left, loops = {(cell, edge) for cell in cells for edge in range(6)} - joined, []
         while left:
             (cell, edge), points = min(left), []
@@ -347,7 +343,7 @@ class Hive(QWidget):
                 points.append(_crossing(start, end - start, *passage(cell, (edge - 1) % 6, 1)) if before else start)
                 if (cell, after) in joined:
                     points.append(_crossing(start, end - start, *passage(cell, after, -1)))
-                    cell, edge = self._neighbours(*cell)[after], (edge + 5) % 6
+                    cell, edge = next_to(*cell)[after], (edge + 5) % 6
                 else:
                     edge = after
             loops.append(points)
