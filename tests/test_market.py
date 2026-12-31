@@ -1,6 +1,7 @@
 """The Market: what everybody wants to sell and to buy, and your own listings. With a pretend Cloudflare that does the same as
 worker/market.js."""
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -9,7 +10,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, there, until  # noqa: F401
 
 from hivehub import beequips, cards, cloud, draw, honey_tab, listings, market, prices, selling, shop, stickers, theme, wish
@@ -172,6 +173,7 @@ def name_of(one):
 
 def pick(grid, name):
     """Click a small picture."""
+    assert grid.isVisible(), "something else is in front of it"
     number = next(i for i, one in enumerate(grid.items) if name_of(one) == name)
     grid.verticalScrollBar().setValue(round(grid.places[number].top()) - 50)
     place = grid.places[number].translated(0, -grid.verticalScrollBar().value())
@@ -550,12 +552,19 @@ def test_the_graph_of_an_item(cloudflare, turn_on):
     assert cloudflare.graphs == ["Moai"] and graph.isVisible()  # it doesn't ask that all the time
     pick(page.grid, "Red X")
     settle()
-    assert graph.dots == [] and "No completed trades yet." in words_of(graph.grab)
+    words = words_of(graph.grab)
+    assert graph.dots == [] and "No sales of this item yet" in words and {"0", "5"} < set(words)  # with the lines and the days below it
+    assert len([text for text in words if re.fullmatch(r"\d+ [A-Z][a-z]+", text)]) > 3
+    image, plot = graph.grab().toImage(), graph._plot()
+    colour = lambda x, y: image.pixelColor(round(x), round(y)).name().upper()
+    assert colour(plot.center().x() - 60, plot.center().y() - 15) == theme.RED and colour(plot.left() + 3, plot.center().y() + 5) == theme.CARD
     cloudflare.unknown = ["Kazoo", "Lei"]  # somebody paid with those, and nobody ever sold them
     window.shop._sold.clear()
     window.shop._renew()
     settle()
-    assert "Paid with Kazoo, Lei. What that is worth isn't known yet." in words_of(graph.grab)
+    assert {"Paid with Kazoo, Lei", "What that is worth isn't known yet"} < set(words_of(graph.grab))
+    graph.put([], "")  # as long as it's looking, there are only the lines
+    assert "5" in words_of(graph.grab) and theme.RED not in {graph.grab().toImage().pixelColor(x, round(plot.center().y() - 15)).name().upper() for x in range(0, graph.width(), 5)}
     page.close_one()
     assert not graph.isVisible() and below.y() == top
     page = show(window, 3, 1)
@@ -582,7 +591,7 @@ def test_the_graph_can_not_be_reached(cloudflare, turn_on, monkeypatch):
         cloudflare.odd = odd
         pick(page.grid, "Moai")
         settle()
-        assert graph.dots == [] and market.CLOSED in words_of(graph.grab)
+        assert graph.dots == [] and market.CLOSED.rstrip(".") in words_of(graph.grab)
         page.close_one()
         now += shop.Shop.AGAIN + 1
         monkeypatch.setattr(shop.time, "monotonic", lambda now=now: now)
@@ -614,6 +623,172 @@ def test_a_graph_of_many_trades():
         assert one.dot.title == title
     for high, steps in ((1, [0, 1, 2]), (0.3, [0, 1]), (4, [0, 1, 2, 3, 4, 5]), (5, [0, 2, 4, 6]), (19, [0, 5, 10, 15, 20]), (20, [0, 5, 10, 15, 20, 25]), (120, [0, 50, 100, 150]), (9999, [0, 5000, 10000, 15000])):
         assert prices.steps_to(high) == steps, high
+
+
+# ---------------------------------------------------------- a beequip with what you want on it
+
+
+def melody(number, stars, convert, critical, energy, *more, signs=1, name="Bob", **about):
+    """A Kazoo in the Market with this on it."""
+    has = [f"+{convert}% Convert Amount", f"+{critical}% Critical Power", f"-{energy}% Energy", "+Ability: Melody", *more]
+    return offer(number, "Kazoo", signs, about={"Potential": f"{stars}/5", "Modifiers": has, "Waxes": 0, "WaxKinds": []}, name=name, **about)
+
+
+KAZOOS = [
+    melody(1, 1, 20, 20, 55, signs=1), melody(2, 3, 25, 21, 50, signs=2), melody(3, 4, 25, 30, 46, "[Hive Bonus] +4% Critical Power", signs=3, name="Eve"),
+    melody(4, 5, 29, 22, 48, "[Hive Bonus] +2% Critical Power", signs=4), offer(5, "Warm Scarf", 9, about=ON_SCARF),
+    offer(6, "Kazoo", 7, buying=True), offer(7, "Kazoo", 8, buying=True, about={"Potential": "4/5", "Modifiers": ["+27% Convert Amount"]}),
+]  # fmt: skip
+
+
+def still(page):
+    """Until nothing moves anymore."""
+    until(lambda: not page.stand._turn.isVisible())
+
+
+def test_only_beequips_with_what_you_want(cloudflare, turn_on):
+    """What you click becomes a card in the place of all of them. It starts with the lowest that every one has, and the rest is below that."""
+    cloudflare.offers = KAZOOS
+    window = turn_on()
+    page = show(window, 3, 1)
+    card, grid = page.card, page.listings.grid
+    assert page.grid.isVisible() and not card.isVisible()
+    pick(page.grid, "Kazoo")
+    still(page)
+    assert card.isVisible() and not page.grid.isVisible() and numbers(page) == [1, 2, 3, 4]
+    lowest = ["+20% Convert Amount", "+20% Critical Power", "-55% Energy", "+Ability: Melody"]
+    assert card.values["Modifiers"] == lowest and {"Kazoo", "Any one is fine", "With at least:", "Click a bonus to add it:", *lowest} < set(written_on(card))
+    parts = lambda: {name for name, _ in card._spots}
+    assert {"add:4", "add:5", "+bonus:0", "stars:5", "close"} < parts() and not {"-bonus:0", "+bonus:3", "drop:0", "reset"} & parts()
+    for stars, found in ((3, [2, 3, 4]), (5, [4]), (4, [3, 4])):
+        click(card, f"stars:{stars}")
+        assert numbers(page) == found and f"{stars} star" in " ".join(written_on(card))
+    click(card, "stars:4")  # once more, so any one is fine again
+    for _ in range(5):
+        click(card, "+bonus:0")
+    assert card.values["Modifiers"][0] == "+25% Convert Amount" and numbers(page) == [2, 3, 4]
+    click(card, "type:bonus:1")
+    card._entry.setText("22")
+    card.stop_asking()
+    settle()
+    assert numbers(page) == [3, 4]
+    for _ in range(8):
+        click(card, "+bonus:2")
+    assert card.values["Modifiers"][2] == "-47% Energy" and numbers(page) == [3]  # of this one less is better
+    click(card, "reset")
+    card.grab()
+    assert card.values["Modifiers"] == lowest and numbers(page) == [1, 2, 3, 4] and "reset" not in parts()
+    click(card, "add:4")
+    assert card.values["Modifiers"][-1] == "[Hive Bonus] +2% Critical Power" and numbers(page) == [3, 4]
+    click(card, "+bonus:4")
+    assert numbers(page) == [3]
+    click(card, "stars:5")
+    assert numbers(page) == [] and grid.words == "Nobody sells one like that now."
+    click(card, "drop:4")
+    assert numbers(page) == [4] and "add:4" in parts()
+    page.listings.kinds.go(1)  # and for who wants to buy one it's about what they need
+    assert numbers(page) == [] and grid.words == "Nobody wants to buy one like that now."
+    click(card, "stars:4")
+    assert numbers(page) == [7]
+    click(card, "reset")
+    assert numbers(page) == [7, 6]
+    assert page.search.entry.text() == "" and cloudflare.graphs == ["Kazoo"]
+
+
+def test_back_and_forth(cloudflare, turn_on):
+    """You can close the card in every way, and what you chose is still there when you come back."""
+    cloudflare.offers = KAZOOS
+    window = turn_on()
+    page = show(window, 3, 1)
+    card, bar = page.card, page.grid.verticalScrollBar()
+    close = (lambda: click(card, "close"), lambda: QTest.keyClick(window.focusWidget() or window, Qt.Key.Key_Escape), page.close_one)
+    for i, closed in enumerate(close):
+        pick(page.grid, "Kazoo")
+        assert card.isVisible() and card.values["Modifiers"][0] == f"+{20 + i}% Convert Amount" and len(numbers(page)) == (3 if i else 4)
+        far = bar.value()
+        click(card, "+bonus:0")
+        closed()
+        assert page.grid.isVisible() and not card.isVisible() and page.chosen is None and bar.value() == far
+        assert numbers(page) == [] and page.listings.grid.words == "Click a beequip to see its listings." and not page.listings.graph.isVisible()
+        assert not isinstance(window.focusWidget(), QPushButton)  # the space bar would press it
+    pick(page.grid, "Warm Scarf")
+    assert card.get("Beequip") == "Warm Scarf" and not card.searches and numbers(page) == [5]
+    window._on_market(2, KAZOOS[:4], set())  # something new while you're choosing
+    assert card.isVisible() and numbers(page) == [] and page.listings.grid.words == "Nobody sells Warm Scarf now."
+    page.search.entry.setText("warm")
+    assert card.isVisible()
+    page.search.entry.setText("kaz")  # that is about something else, so there you see it
+    still(page)
+    assert page.grid.isVisible() and not card.isVisible() and [one.name for one in page.grid.items] == ["Kazoo"]
+
+
+def test_how_it_changes(cloudflare, turn_on):
+    """The small picture grows into the card, and goes back to its place. Nothing has to wait for that."""
+    cloudflare.offers = KAZOOS
+    window = turn_on()
+    page = show(window, 3, 1)
+    turn, seen = page.stand._turn, []
+    turn._way.valueChanged.connect(seen.append)
+    places = lambda: (turn._from.center(), page.grid.places[[one.name for one in page.grid.items].index("Kazoo")].translated(0, -page.grid._shift).center())
+    pick(page.grid, "Kazoo")
+    assert turn.isVisible() and page.card.isVisible() and numbers(page) and not turn.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert places()[0] == places()[1] and turn._to == QRectF(page.card.geometry()) and turn.width() == page.grid.viewport().width()
+    for part in (0.0, 0.2, 0.5, 1.0):
+        turn._go(part)
+        window.grab()
+    still(page)
+    assert seen == sorted(seen) and seen[-1] == 1.0 and turn._card.isNull()
+    seen.clear()
+    page.close_one()
+    assert turn.isVisible() and page.grid.isVisible() and turn.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) and places()[0] == places()[1]
+    pick(page.grid, "Warm Scarf")  # that works right away
+    assert page.card.get("Beequip") == "Warm Scarf" and turn.isVisible()
+    window.resize(window.width() + 40, window.height())
+    QApplication.processEvents()
+    assert not turn.isVisible()
+    page.open(None)
+    window.tabs.go(0)
+    turn.stop()
+    page.open(page.grid.items[0])  # nobody sees it now
+    assert not turn.isVisible() and page.chosen == page.grid.items[0]
+
+
+def test_your_new_listing_is_there(cloudflare, turn_on):
+    """Also when you were looking for something else."""
+    window = turn_on()
+    log_in(window)
+    collect(window, SPICY, kazoo(1, 2, "+21% Convert Amount", "+20% Critical Power", "-55% Energy", "+Ability: Melody"))
+    page = show(window, 3, 1)
+    pick(page.grid, "Kazoo")
+    click(page.card, "stars:5")
+    page.listings.add.click()
+    form = window.shop._selling[page]
+    assert not page.card.isVisible() and not page.stand._turn.isVisible()
+    click(form.card, "+signs")
+    click(form.card, "sell")
+    assert len(numbers(page)) == 1 and page.card.isVisible() and not page.card.searches
+
+
+@pytest.mark.parametrize("wide, high", SIZES)
+def test_the_card_of_every_beequip(cloudflare, turn_on, wide, high):
+    """It's always as wide, and it scrolls when there is no room for all of it."""
+    window = turn_on()
+    window.resize(wide, high)
+    page = show(window, 3, 1)
+    card, sheet, seen = page.card, page.stand._sheet, set()
+    bar = sheet.verticalScrollBar()
+    for one in list(page.grid.items)[:: 1 if high == 600 else 5]:
+        page.open(one)
+        page.stand._turn.stop()
+        seen.add(card.width())
+        more = card.height() + 2 * page.grid.EDGE - sheet.height()
+        assert bar.isVisible() and bar.maximum() == max(0, more) and card.y() == page.grid.EDGE and card.geometry().right() < sheet.viewport().width(), one.name
+        bar.setValue(bar.maximum())
+        assert card.geometry().bottom() < sheet.height()
+        texts = card.values["Modifiers"]
+        assert len(texts) == sum(bonus.always for bonus in one.bonuses) and len(card._to_add()) == len(one.bonuses) - len(texts)
+        card.grab()
+    assert len(seen) == 1
 
 
 # ---------------------------------------------------------- what you put there yourself

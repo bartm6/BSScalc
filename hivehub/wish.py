@@ -1,5 +1,5 @@
-"""What a beequip needs to have, for who wants one: how many stars, which bonuses, and how much of those at least. What every one of
-them has is always there, and then you only say how much."""
+"""What a beequip needs to have, for who wants one or searches for one: how many stars, which bonuses, and how much of those at least.
+What every one of them has is always there, and then you only say how much."""
 from __future__ import annotations
 
 import math
@@ -98,3 +98,52 @@ class WishCard(BeequipCard):
             self.ask(part, self._texts[int(rest.partition(":")[2])], 24)
         else:
             self._change(BEEQUIPS[self.get("Beequip")].changed(self._texts, part, least=True))
+
+
+class FindCard(WishCard):
+    """The same in one column, for at the left in the Market. You search one with this on it there, and that starts with the lowest
+    that every one has."""
+
+    WIDTH, GAP = 461, 16  # how wide it is, and the room between two boxes
+    ABOUT = QRectF(20, 84, 421, 150)
+    ROW, LETTERS, NEARLY = 34.0, 0.78, 0.9
+
+    @property
+    def searches(self) -> bool:
+        """Whether you changed something on it, so that not every one is fine anymore."""
+        return bool(stars_in(self.values) or BEEQUIPS[self.get("Beequip")].extra(self._texts))
+
+    def _tops(self) -> dict[str, float]:
+        tops, y = {}, self.ABOUT.bottom() + self.GAP
+        if self._texts:
+            tops["bonuses"], y = y + 24, y + 24 + 21 + sum(row.high + 6.4 for row in self._bonuses()) + self.GAP
+        if rows := self._to_add():
+            tops["add"], y = y, y + 58 + sum(row.high + 4 for _, row in rows) + self.GAP
+        return tops | {"buttons": y, "end": y + 46 + 20}
+
+    def room(self, most: float = math.inf) -> tuple[float, float]:
+        return self.WIDTH, self._tops()["end"]
+
+    def draw(self, p: QPainter) -> None:
+        tops = self._tops()
+        draw_menu(p, self.WIDTH, tops["end"], self.get("Beequip"))
+        self.cross(p, 400)
+        self._draw_stars(p)
+        if "bonuses" in tops:
+            write(p, "With at least:", 30, tops["bonuses"] - 14, 21, INK, side="left")
+            self._draw_bonuses(p, tops["bonuses"])
+        if "add" in tops:
+            self._draw_to_add(p, tops["add"])
+        self.button(p, QRectF(20, tops["buttons"], 206, 46), "close", "Another beequip", ("#6F7F8A", "#80919C"))
+        p.setOpacity(1 if self.searches else 0.45)
+        self.button(p, QRectF(235, tops["buttons"], 206, 46), "reset" * self.searches, "Reset", ("#A8473C", "#BE564A"))
+
+    def _on_part(self, part: str) -> None:
+        if part == "close":
+            self.stop_asking()
+            self.done.emit()
+        elif part == "reset":
+            self.stop_asking(False)
+            self.wanted.emit(())
+        else:
+            super()._on_part(part)

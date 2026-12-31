@@ -16,7 +16,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from . import theme
-from .draw import round_pen, write
+from .draw import lines_of, round_pen, write
 from .honey_tab import THIN, day, draw_about, draw_days, draw_dot, fill_below, moment
 from .market import Part, draw_thing, price_of
 from .widgets import wide_of
@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 def nobody(unknown: list) -> str:
     """Why there is nothing to see. Those are the things in a price that were never sold themselves."""
-    return f"Paid with {', '.join(map(str, unknown))}. What that is worth isn't known yet." if unknown else "No completed trades yet."
+    return f"Paid with {', '.join(map(str, unknown))}. What that is worth isn't known yet." if unknown else "No sales of this item yet."
 
 
 class Dot(NamedTuple):
@@ -112,22 +112,19 @@ class PriceGraph(QWidget):
         super().__init__()
         self.setMouseTracking(True)
         self.setAccessibleName("Completed trades")
-        self.sold: list[Sold] = []
-        self.dots: list[Dot] = []
-        self.words = ""  # why there is nothing to see
-        self.start, self.end = 0.0, 1.0
-        self.steps = [0, 1]
-        self._at: Dot | None = None  # the one next to the mouse
+        self.sold: list[Sold] | None = None
+        self.put([], "")
 
     def put(self, sold: list[Sold], words: str) -> None:
         """Show these. `words` is what it says when there are none."""
         if sold is self.sold and words == self.words:
             return
         now = time.time()
-        self.sold, self.dots, self.words, self._at = sold, dots_of(sold, self.MOST), words, None
+        self.sold, self.dots, self.words = sold, dots_of(sold, self.MOST), words
+        self._at: Dot | None = None  # the one next to the mouse
         self.start = min(day(now, 1 - self.DAYS), day(sold[0].at) if sold else now)
         self.end = max([now, *(one.at for one in sold)])
-        self.steps = steps_to(max((one.price for one in self.dots), default=1))
+        self.steps = steps_to(max((one.price for one in self.dots), default=4))
         self.update()
 
     def _plot(self) -> QRectF:
@@ -163,11 +160,9 @@ class PriceGraph(QWidget):
         p.drawRoundedRect(QRectF(self.rect()), 9, 9)
         draw_thing(p, "", QPointF(28, 19), 28)
         write(p, "Completed trades, in Star Signs", 50, 19.5, 18, theme.INK, side="left", room=self.width() - 60)
-        if not self.dots:
-            write(p, self.words, self.width() / 2, plot.center().y() + 8, 18, theme.SOFT, room=self.width() - 30)
-            return
         line = [self.place(one) for one in self.dots]
-        fill_below(p, plot, line)
+        if line:
+            fill_below(p, plot, line)
         each = plot.height() / (len(self.steps) - 1)
         for step in self.steps[:: math.ceil(17 / max(1, each))]:  # with room for the numbers
             y = round(plot.bottom() - step / self.steps[-1] * plot.height()) + 0.5
@@ -175,9 +170,25 @@ class PriceGraph(QWidget):
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
             write(p, f"{step:,}", plot.left() - 10, y, 15, theme.SOFT, side="right")
         draw_days(p, plot, self.start, self.end, self.width())
+        if not line:
+            self._draw_why(p, plot)
+            return
         p.setPen(round_pen(theme.GOLD_DEEP, 3))
         p.drawPolyline(QPolygonF(line))
         for one in line:
             draw_dot(p, one, 5)
         if self._at:
             draw_about(p, QRectF(self.rect()), plot, self.place(self._at), self._at.title, self._at.words)
+
+    def _draw_why(self, p: QPainter, plot: QRectF) -> None:
+        """Why there is no line: a red block like the messages of the game. As long as it's still looking, that isn't there."""
+        lines = [line for words in self.words.rstrip(".").split(". ") for line in lines_of(words, 19, plot.width() - 60, "title") if line]
+        if not lines:
+            return
+        k = min(1, (plot.height() - 10) / (24 * len(lines)))  # in a small window there isn't much room
+        middle, wide = plot.center(), (max(wide_of(text, 19) for text in lines) + 44) * k
+        high = 24 * k * len(lines) + min(20, plot.height() * 0.2)
+        block = QRectF(round(middle.x() - wide / 2), round(middle.y() - high / 2), round(wide), round(high))
+        p.fillRect(block, QColor(theme.RED))
+        for i, text in enumerate(lines):
+            write(p, text, block.center().x(), block.center().y() + (i - (len(lines) - 1) / 2) * 24 * k, 19 * k, "white")

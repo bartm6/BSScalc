@@ -160,6 +160,11 @@ class Grid(QAbstractScrollArea):
             self._refresh(self.items.index(one) if one in self.items else -1)
         self.chosen = item
 
+    def seen(self, number: int) -> QRectF | None:
+        """Where this card is on the screen now, or None when you don't see it."""
+        place = self.places[number].translated(0, -self._shift) if 0 <= number < len(self.places) else QRectF()
+        return place if place.intersects(QRectF(self.viewport().rect())) else None
+
     def reveal(self, item) -> None:
         """Scroll as far as it takes to see this card."""
         place, high = self.places[self.items.index(item)], self.viewport().height()

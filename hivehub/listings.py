@@ -1,12 +1,14 @@
 """How the Market looks. At the left is everything that exists, just like in the tab Collectables. At the right are the listings
 of what you clicked there: for every one a row with what it is, what is on it, its price and who that is. There are two kinds of
 them, in two tabs: what people want to sell, and what they want to buy.
+
+A beequip that you click becomes a card at the left. On that you choose what it needs to have, and then you only see those.
 """
 from __future__ import annotations
 
 from typing import NamedTuple
 
-from PySide6.QtCore import QPointF, QRectF, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
@@ -16,13 +18,15 @@ from .cards import BEHIND, blend, draw_button, draw_mark, fill_box, written
 from .draw import picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers
 from .grid import Grid, Group
-from .market import TESTING, Offer, Stall, draw_potential, draw_thing, draw_who, name_wide, potential_wide
+from .market import TESTING, About, Offer, Stall, draw_potential, draw_thing, draw_who, name_wide, potential_wide
 from .mine import Yours
 from .prices import PriceGraph
+from .sheet import Sheet, Turn
 from .shelf import Covered, Inside
 from .stickers import GROUPS, Icon, put_icon
 from .stickers import Pictures as StickerPictures
 from .widgets import Button, Choices, wide_of
+from .wish import FindCard
 
 KINDS = "Want to sell", "Want to buy"
 
@@ -322,26 +326,61 @@ class Listings(QWidget):
 
 
 class _Stand(Inside):
-    """Everything that exists at the left, and the listings next to that."""
+    """Everything that exists at the left, and the listings next to that. The scroll bar between them is always there. When there is
+    a card, that can take the place of what is at the left."""
 
     LEFT, ROOM = 448, 16  # with this there are as many icons next to each other as that has room for, and they stay as big
     RIGHT = 504  # so wide the listings are at least, also in a small window
 
-    def __init__(self, goods: Grid, listings: Listings) -> None:
+    def __init__(self, goods: Grid, listings: Listings, card: FindCard | None = None) -> None:
         super().__init__()
-        self._goods, self._listings = goods, listings
-        for one in (goods, listings):
-            one.setParent(self)
+        self._goods, self._listings, self._sheet, self._turn = goods, listings, card and Sheet(card), Turn(self)
+        self._opened = False  # whether the card is there now
+        goods.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        for one in (goods, listings, self._sheet):
+            if one:
+                one.setParent(self)
+        self.show_rest()
+
+    def open(self, opened: bool, number: int) -> None:
+        """Show the card, or everything again. `number` is which icon it belongs to, or -1 when that isn't there now."""
+        goods, sheet, seen = self._goods, self._sheet, self.isVisible() and not self.cover and opened != self._opened
+        place = pictures = None
+        if seen and opened:
+            place, pictures = goods.seen(number), goods.viewport().grab()
+        if opened:
+            sheet.to_top()
+            self.arrange()
+        card = sheet.card.grab() if seen else None
+        self._opened = opened
+        self.show_rest()
+        if seen:
+            if not opened:
+                place, pictures = goods.seen(number), goods.viewport().grab()
+            self._turn.setGeometry(goods.viewport().geometry())
+            self._turn.start(pictures, place, card, QRectF(sheet.card.geometry()), opened)
+
+    def arrange(self) -> None:
+        """Something on the card changed."""
+        self._sheet.arrange()
 
     def show_rest(self) -> None:
-        for one in (self._goods, self._listings):
-            self._show(one, self.cover is None)
+        there = self.cover is None
+        self._show(self._goods, there and not self._opened)
+        self._show(self._listings, there)
+        if self._sheet:
+            self._show(self._sheet, there and self._opened)
+        if not there:
+            self._turn.stop()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         left = round(min(self.LEFT, self.width() * 0.4, self.width() - self.ROOM - self.RIGHT))
-        self._goods.setGeometry(0, 0, left, self.height())
+        for one in (self._goods, self._sheet):
+            if one:
+                one.setGeometry(0, 0, left, self.height())
         self._listings.setGeometry(left + self.ROOM, 0, self.width() - left - self.ROOM, self.height())
+        self._turn.stop()
 
 
 class Goods(Covered):
@@ -353,10 +392,11 @@ class Goods(Covered):
 
     KIND, ROWS, PICTURES = "", Rows, None  # what it is, and how the listings and the small pictures look
 
-    def __init__(self, stall: Stall, fill: str) -> None:
+    def __init__(self, stall: Stall, fill: str, card: FindCard | None = None) -> None:
         self.stall, self.listings = stall, Listings(self.ROWS)
         goods = Grid(self.PICTURES, choosing=True)
-        super().__init__(f"Search a {self.KIND} or player", goods, fill, _Stand(goods, self.listings))
+        self.stand = _Stand(goods, self.listings, card)
+        super().__init__(f"Search a {self.KIND} or player", goods, fill, self.stand)
         self.grid.picked.connect(lambda one: one == self.grid.chosen or self.open(one))  # it stays open until you click another one
         self.listings.kinds.changed.connect(lambda _: self._fill())
         self.listings.grid.pressed.connect(lambda row, part: self.asked.emit(part, row.offer))
@@ -387,16 +427,21 @@ class Goods(Covered):
         """Whether this listing is something for this page."""
         raise NotImplementedError
 
+    def good(self, one: Offer) -> bool:
+        """Whether this listing of what you clicked has what you search for."""
+        return True
+
     def _fill(self) -> None:
         """The listings of what you clicked, or else the ones with the words that you search. That can also be a player, and of what
         you clicked you only see theirs then."""
         words, one, buying = self.search.entry.text().lower().split(), self.chosen, self.listings.buying
-        all_ = [offer for offer in self.stall.offers if offer.buying == buying and self.belongs(offer) and (not one or offer.item == one.name)]
+        there = [offer for offer in self.stall.offers if offer.buying == buying and self.belongs(offer) and (not one or offer.item == one.name)]
+        all_ = [offer for offer in there if not one or self.good(offer)]
         found = [offer for offer in all_ if words and all(word in offer.words for word in words)]
         rows = rows_of(self.stall, found or (all_ if one else []))
         if one:  # the best price first
             rows.sort(key=lambda row: (row.offer.signs, len(row.offer.wants)), reverse=buying)
-            nothing = f"Nobody {'wants to buy' if buying else 'sells'} {one.name} now."
+            nothing = f"Nobody {'wants to buy' if buying else 'sells'} {'one like that' if there else one.name} now."
         else:
             nothing = f"Nothing found for \u201c{' '.join(words)}\u201d." if words else f"Click a {self.KIND} to see its listings."
         self.listings.put([Group(rows)], self.stall.words or nothing)
@@ -435,10 +480,46 @@ class StickerGoods(Goods):
 
 
 class BeequipGoods(Goods):
+    """What you click becomes a card, to choose how many stars and which bonuses it needs to have."""
+
     KIND, ROWS, PICTURES = "beequip", Rows, Pictures
+
+    def __init__(self, stall: Stall, fill: str) -> None:
+        self.card = FindCard(None)
+        self._asks: dict[str, About] = {}  # what you chose for every beequip. That stays, so that you can go back and forth
+        super().__init__(stall, fill, self.card)
+        self.card.wanted.connect(self._ask)
+        self.card.done.connect(lambda: self.open(None))
+
+    def open(self, one: Beequip | None) -> None:
+        before, number = self.chosen, lambda item: self.grid.items.index(item) if item in self.grid.items else -1
+        if one and one != before:
+            self.card.start(one.name, self._asks.get(one.name, ()))
+            self.stand.open(True, number(one))
+        super().open(one)
+        if before and not one:
+            self.stand.open(False, number(before))
+
+    def _ask(self, about: About) -> None:
+        """You want something else on it."""
+        self._asks[self.chosen.name] = about
+        self.card.start(self.chosen.name, about)
+        self.stand.arrange()
+        self._fill()
+
+    def show_new(self, item: str, buying: bool) -> None:
+        if self.chosen and self.chosen.name == item:
+            self._ask(())  # otherwise you may not see it
+        self._asks.pop(item, None)
+        super().show_new(item, buying)
 
     def belongs(self, one: Offer) -> bool:
         return one.beequip is not None
+
+    def good(self, one: Offer) -> bool:
+        """What it needs to have is also there when somebody wants to buy it. So for both kinds this goes by what is on the listing."""
+        asks = self._asks.get(one.item)
+        return not asks or one.beequip.meets(dict(asks), {"Potential": one.potential, "Modifiers": one.all_bonuses})
 
     def groups(self, words: list[str]) -> list[Group]:
         return by_event([one for one in BEEQUIPS.values() if self.searched(words, one, *one.bees, one.needs)])

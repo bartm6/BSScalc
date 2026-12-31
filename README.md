@@ -75,7 +75,9 @@ The secret of that app isn't needed. Never put it in this repository.
 
 ## The Market
 
-Everybody can look in the Market. At the left is every sticker or beequip, and a click on it shows its listings. You can also
+Everybody can look in the Market. At the left is every sticker or beequip, and a click on it shows its listings. A beequip becomes
+a card then, where you choose how many stars it needs to have, which bonuses, and how much of those at least. It starts with the
+lowest that every one has, and you only see the listings that are at least that good. With **Another beequip** you go back. You can also
 search for a player, and then you see everything of that one. There are two kinds: **Want to sell** and **Want to buy**. Above the
 listings of one item is a graph of its completed trades, in Star Signs. When somebody paid with other items, those count for what
 they are worth: that comes from the trades where they were sold themselves. As long as something in a price was never sold, that
@@ -169,7 +171,8 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/listings.py | Market: the pages, and how a listing looks |
 | hivehub/prices.py | The graph of the completed trades of an item |
 | hivehub/selling.py | What you see when you make a new offer: what it is, and what you want or give for it |
-| hivehub/wish.py | What a beequip needs to have, for who wants one |
+| hivehub/wish.py | What a beequip needs to have, for who wants one or searches for one |
+| hivehub/sheet.py | A card in the place of the small pictures: the one that you click grows into its card |
 | hivehub/shop.py | Brings all of that, your account and your own things together |
 | hivehub/trades.py | Buying and selling: what you see of that, and going to the same server |
 | hivehub/popup.py | The message about a trade, on top of the game |

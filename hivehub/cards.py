@@ -627,6 +627,7 @@ class BeequipCard(Card):
     User it says which bee wears it or where you keep it, instead of the bees that can wear it."""
 
     WIDTH = 461
+    ROW, LETTERS, NEARLY = 39.0, 1.0, 1.0  # how high a bonus is, how big its letters are, and how much smaller those can get to fit on one line
     changing = False
 
     @property
@@ -643,8 +644,8 @@ class BeequipCard(Card):
                 # what every one of this kind has, can't be taken off
                 buttons = "x" * (not (bonus and bonus.always)) + "-+" * ("Ability: " not in text or bool(bonus and bonus.one_of))
             room = 370 - 34 * len(buttons)
-            lines = lines_of(text, size, room - 34 * bool(bonus and bonus.only_caustic))
-            found.append(Row(text, lines, 39.0 + (step if self.changing else 39.0) * (len(lines) - 1), bonus, room, buttons))
+            lines = lines_of(text, size * self.LETTERS, (room - 34 * bool(bonus and bonus.only_caustic)) / self.NEARLY)
+            found.append(Row(text, lines, self.ROW + (step * self.LETTERS if self.changing else 39.0) * (len(lines) - 1), bonus, room, buttons))
         return found
 
     def _to_add(self) -> list[tuple[int, Row]]:
@@ -759,6 +760,7 @@ class BeequipCard(Card):
             on = self.changing and "Ability: " not in row.text and self.spot(p, f"type:bonus:{i}", stripe)
             fill_box(p, stripe, "#A5B4BC" if on else "#96A5AD", 7)
             colour, edge, size, first, step = written(row.text)
+            size, first, step = size * self.LETTERS, first * self.ROW / 39, step * self.LETTERS
             for j, text in enumerate(row.lines):
                 write(p, text, 47, top + first + step * j, size, colour, "bold", "left", room=row.room, edge=edge, thick=3.2)
             if row.known and row.known.only_caustic:
