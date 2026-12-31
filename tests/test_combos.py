@@ -48,11 +48,7 @@ def test_the_icons(app):
 
 def test_every_combo_has_its_own_shape():
     """The bees are next to each other in the hive, and the bees alone already tell which combo it is."""
-    without = [combo.name for combo in hive_combos() if not combo.at]
-    assert without == ["Honey Buds"]  # its icon isn't known yet
     for combo in hive_combos():
-        if combo.name in without:
-            continue
         assert len(combo.at) == len(combo.bees) and combo.at[0] == (0, 0)
         first = combo.bees[0].split()[-1]
         places = next(found[0] for row in range(3, 7) for column in range(5) if (found := combo.places(first, column, row)))
