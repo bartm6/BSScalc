@@ -279,7 +279,6 @@ class Graph(QWidget):
         p.setPen(round_pen(theme.GOLD_DEEP, 3.5))
         for line in lines:
             p.drawPolyline(QPolygonF(line))
-        draw_dot(p, lines[-1][-1])
         if self._at is not None:
             at, honey = self.points[self._at]
             draw_about(p, QRectF(self.rect()), plot, self.place(at, honey), full(honey), moment(at))

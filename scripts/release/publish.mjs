@@ -2,7 +2,8 @@
  * GitHub runs this after npm run deploy, when HiveHub.exe is made and works
  * (.github/workflows/publish.yml). It puts the program on the releases page,
  * together with version.json. Every HiveHub reads that file to see whether
- * there is something newer (hivehub/update.py).
+ * there is something newer (hivehub/update.py). After that Cloudflare tells it
+ * to everybody who has HiveHub open (worker/updates.js).
  *
  * The version tag comes last, so a version with a tag is always complete.
  */
@@ -24,6 +25,27 @@ export function describe(program, { version, updatedAt }) {
     size: program.length,
     sha256: createHash('sha256').update(program).digest('hex'),
   };
+}
+
+/**
+ * Says it to Cloudflare, that looks here whether it's true. GitHub can need a
+ * moment before the files are there. Without Cloudflare the version is still
+ * published, and then every HiveHub finds it a bit later by itself.
+ */
+export async function tellCloudflare(address, version, { tries = 6, pause = 5000 } = {}) {
+  let why;
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((done) => setTimeout(done, pause));
+    try {
+      const said = await fetch(`${address}/newest`, { method: 'POST', body: JSON.stringify({ version }), signal: AbortSignal.timeout(10_000) });
+      if (said.ok) return true;
+      why = `${said.status} ${await said.text()}`;
+    } catch (error) {
+      why = error.message;
+    }
+  }
+  console.warn(`Cloudflare couldn't tell everybody about it: ${why}`);
+  return false;
 }
 
 function run(program, args, { allowFailure = false } = {}) {
@@ -64,7 +86,9 @@ async function main() {
     run('git', ['rev-parse', 'HEAD']).text,
     '--latest',
   ]);
-  console.log(`Published ${tag} with HiveHub.exe (${(program.length / 1e6).toFixed(0)} MB)`);
+  const { address } = JSON.parse(await readFile(join(PROJECT_ROOT, 'hivehub/cloud.json'), 'utf8'));
+  const told = await tellCloudflare(address, about.version);
+  console.log(`Published ${tag} with HiveHub.exe (${(program.length / 1e6).toFixed(0)} MB)${told ? ', and told it to everybody who has it open' : ''}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

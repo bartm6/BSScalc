@@ -47,6 +47,7 @@ class Rows:
     TITLE, EDGE = 24, 6  # how high the word "Price:" is, and the room around the price in its dark box
     LEAST, MOST = 186, 280  # how wide the part with the price is on a beequip
     PART, SPACE = 221, 62  # on a sticker it's as wide as this. What is left is between the picture and the price, but not more than that
+    MIXED = False  # with stickers and beequips in the same list, the price is at the same place on both of them
     WAXES, WAX, APART = 5, 34, 6  # so many waxes can be used on a beequip, how big the place for one is, and the room between those
 
     SELL = (("sell", "Sell yours", "green"),)
@@ -104,7 +105,7 @@ class Rows:
     def _right(cls, row: Row, wide: float) -> QRectF:
         """Where the price starts, and how wide that part is. A sticker has nothing else next to its picture."""
         room = wide - 2 * cls.ROOM - cls.TILE - cls.BETWEEN
-        part = max(cls.LEAST, min(cls.MOST, room * 0.45)) if row.offer.beequip else min(room, max(cls.PART, room - cls.SPACE))
+        part = max(cls.LEAST, min(cls.MOST, room * 0.45)) if row.offer.beequip or cls.MIXED else min(room, max(cls.PART, room - cls.SPACE))
         return QRectF(wide - cls.ROOM - part, cls.ROOM, part, 0)
 
     @classmethod
@@ -193,19 +194,24 @@ class Rows:
                 draw_mark(p, place.center() + QPointF(size * 0.29, size * 0.2), size * 0.36, not failed)
 
     @classmethod
+    def _least(cls, row: Row) -> bool:
+        """Whether a beequip in the price can have more stars than it says. When somebody wants to buy it, it's the one that they give."""
+        return not row.offer.buying
+
+    @classmethod
     def _draw_price(cls, p: QPainter, row: Row, right: QRectF) -> float:
         """In a dark box. What you don't have of it is red, like in the shops of the game. Gives where it ends."""
         write(p, "Price:", right.left() + 1, right.top() + 10, 18, "white", side="left", edge=theme.INK, thick=3)
         box = QRectF(right.left(), right.top() + cls.TITLE, right.width(), cls._price_high(row) - cls.TITLE)
         fill_box(p, box, QColor(20, 28, 36, 120), 7)
         left, wide, y = box.left() + 8, box.width() - 16, box.top() + cls.EDGE
-        lacks = () if row.offer.buying else row.lacks
+        lacks, least = () if row.offer.buying else row.lacks, cls._least(row)
         for i, part in enumerate(row.offer.price):
-            middle, label = y + cls.PRICE / 2, potential_wide(part.potential, not row.offer.buying)
+            middle, label = y + cls.PRICE / 2, potential_wide(part.potential, least)
             draw_thing(p, part.name, QPointF(left + 14, middle), 28)
             room = wide - 36 - (label + 7) * bool(label)
             write(p, part.words, left + 34, middle, 18, "#FFA79C" if i in lacks else "white", "bold", "left", room, theme.INK, 3)
-            draw_potential(p, left + 41 + min(room, wide_of(part.words, 18, "bold")), middle, part.potential, not row.offer.buying)
+            draw_potential(p, left + 41 + min(room, wide_of(part.words, 18, "bold")), middle, part.potential, least)
             y += cls.PRICE
             for text in part.bonuses:
                 colour, edge, *_ = written(text)

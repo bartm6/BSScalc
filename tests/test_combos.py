@@ -2,12 +2,12 @@
 import cv2
 import numpy as np
 import pytest
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from hivehub.comb import next_to
-from hivehub.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, file_name, in_order
-from hivehub.draw import PICTURES
+from hivehub.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, file_name, in_order, needs
+from hivehub.draw import PICTURES, paper
 from hivehub.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos, mutation_colour
 
 KNOWN = in_order()
@@ -106,7 +106,7 @@ def test_what_a_card_shows(window, combos):
         assert all(place.width() >= Cards.WIDE - 1 and place.right() <= grid.viewport().width() for place in grid.places)
         for combo, place in zip(grid.items, grid.places):
             name, corner, size, bonuses = Cards._lay(combo, place.width(), place.height())
-            assert [" ".join(one.lines) for one in bonuses] == list(combo.does) and size >= 11
+            assert [" ".join(one.lines) for one in bonuses] == [*needs(combo), *combo.does] and size >= 11
             assert name.bottom() < corner.y() and corner.y() + bonuses[-1].box.bottom() < place.height()
             assert not any(a.box.intersects(b.box) for a, b in zip(bonuses, bonuses[1:]))
         for place in range(0, bar.maximum() + 1, max(1, bar.pageStep())):
@@ -114,6 +114,27 @@ def test_what_a_card_shows(window, combos):
             window.grab()
         bar.setValue(bar.maximum())
         assert abs(max(place.bottom() for place in grid.places) - grid._shift - grid.viewport().height()) <= 1
+
+
+def test_a_card_says_which_mutation_it_needs(app):
+    """On one line above what it does, with the mutation in its own colour."""
+    assert needs(combo_named("Crystal Snowballs")) == ["Requires *Convert Amount* Mutations"] and not needs(combo_named("Red Faction"))
+    colours = {bonus.after.strip(" %"): QColor(mutation_colour(bonus.after)).getRgb()[:3] for bonus in MUTATIONS}
+    ratio = 3  # so that the letters have a colour of their own, and not only edges
+    for wide in (400, 600):
+        for mutation in colours:
+            combo = next(combo for combo in KNOWN if combo.mutation == mutation)
+            _, corner, _, bonuses = Cards._lay(combo, wide, HIGH)
+            box = bonuses[0].box.translated(corner)
+            assert len(bonuses[0].lines) == 1 and not any("*" in line for one in bonuses[1:] for line in one.lines)
+            drawn, p = paper(wide, HIGH, ratio)
+            Cards.draw(p, combo, wide, HIGH, None)
+            p.end()
+            image = drawn.toImage().convertToFormat(QImage.Format.Format_RGB888)
+            rows = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine())
+            pixels = rows[:, : image.width() * 3].reshape(image.height(), image.width(), 3).astype(int)
+            line = pixels[int(box.top() * ratio) : int(box.bottom() * ratio), int(box.left() * ratio) : int(box.right() * ratio)]
+            assert {name for name, colour in colours.items() if (np.abs(line - colour).max(axis=2) < 6).any()} == {mutation}, combo.name
 
 
 def test_the_order(window, combos):
@@ -134,6 +155,7 @@ def test_search(combos):
     assert found("red faction") == ["Red Faction"]
     assert set(found("music")) > {"Rock Star", "My Mixtape"} and found("MUSIC") == found("music")
     assert "Red Faction" in found("red extract") and "Rock Star" in found("critical chance mutation")
+    assert found("requires mutations") == [combo.name for combo in KNOWN if combo.mutation] and len(names(grid)) == 56
     assert found("zzz") == [] and "zzz" in grid.words
     grid.grab()
     assert len(found("")) == 204

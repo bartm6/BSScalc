@@ -353,7 +353,7 @@ async function main() {
   git('fetch', '--quiet', '--force', '--tags', 'origin');
   activity.note(`GitHub published ${tag}`);
   console.log(`\n[6/6] Published: ${ADDRESS}/releases/tag/${tag}`);
-  console.log(`Done. Every HiveHub finds ${tag} by itself within 5 minutes, or when it starts.`);
+  console.log(`Done. Who is logged in sees ${tag} right away, and everybody else within 2 minutes.`);
 }
 
 /** Add this deploy to the activity log; a logging problem never fails the deploy. */

@@ -11,7 +11,9 @@
  *   GET    /prices?item=Moai                    What people really paid for something (worker/prices.js)
  *   POST   /trades   {offer, signs, wants ...}  You buy or sell that, for this price (worker/trades.js). Gives {id}
  *   POST   /trades   {trade, say, server}       Say yes, no, meet, done, stop or seen. Gives {server}
- *   GET    /line                                A line over which the app hears about its trades (worker/switchboard.js)
+ *   GET    /account                             Since when you are here, and everything that you sold and bought
+ *   GET    /line?version=0.33                   A line over which the app hears about its trades (worker/switchboard.js)
+ *   POST   /newest   {version}                  GitHub published this version of the app (worker/updates.js)
  *
  * Everybody can log in and look at the Market. The rest needs that key: "Authorization: Bearer <key>". The answer to both ways
  * of /mine is {collected, mine}: when the newest of what you collected is from, and that itself when the app doesn't have it yet.
@@ -24,7 +26,8 @@ import { forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut } fr
 import { prices } from './prices.js';
 import { whoIs } from './roblox.js';
 import { answer, isObject, no, sent, switchboard, tooOften } from './talk.js';
-import { forgetOldTrades, offersGone, trade } from './trades.js';
+import { forgetOldTrades, history, offersGone, trade } from './trades.js';
+import { published } from './updates.js';
 
 export { Switchboard } from './switchboard.js';
 
@@ -96,9 +99,17 @@ async function without(request, env, person) {
   return said;
 }
 
+/** What is in the tab Account. */
+async function account(_, env, person) {
+  const me = env.USERDATA.prepare('SELECT since FROM people WHERE id = ?1').bind(person).first();
+  const [{ since }, trades] = await Promise.all([me, history(env, person)]);
+  return answer({ since, trades });
+}
+
 async function line(request, env, person) {
   if (request.headers.get('Upgrade') !== 'websocket') return no(426, 'this is only for a line');
-  return switchboard(env, `/line?person=${person}`, request);
+  const version = new URL(request.url).searchParams.get('version') ?? '';
+  return switchboard(env, `/line?person=${person}&version=${encodeURIComponent(version)}`, request);
 }
 
 async function logout(request, env) {
@@ -131,7 +142,9 @@ const WAYS = {
   'DELETE /market': withKey(without),
   'GET /prices': forEverybody('MARKET_RATE_LIMIT', prices),
   'POST /trades': withKey(trade),
+  'GET /account': withKey(account),
   'GET /line': withKey(line),
+  'POST /newest': forEverybody('LOGIN_RATE_LIMIT', published),
 };
 
 export default {

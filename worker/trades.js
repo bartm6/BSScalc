@@ -15,6 +15,7 @@ const MOST = 10; // listings that one person answers at the same time
 const NOS = 3; // so often somebody can say no to what you offer for the same thing, and then you have to wait for a day
 const FRESH = 15 * 60; // after this it can be another server, because the one of the meeting can be closed by then
 const LASTS = 3 * DAY; // without an answer
+const PAST = 200; // so many trades that are done somebody can see, the newest ones
 const SERVER = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const OPEN = `state IN ('asked', 'yes', 'meeting')`; // written like in the index, so that it's used
 /** Who answered the listing, and who put it there. That one says yes or no. */
@@ -41,6 +42,20 @@ export async function tradesOf(env, person) {
     ...(one.seller === person ? [seenBy(one, 'seller', 'buyer')] : []),
     ...(one.buyer === person ? [seenBy(one, 'buyer', 'seller')] : []),
   ]);
+}
+
+/** Everything that somebody sold and bought, the newest first. `at` is when that was. */
+export async function history(env, person) {
+  const { results } = await env.MARKET.prepare(
+    `SELECT * FROM trades WHERE (seller = ?1 OR buyer = ?1) AND state = 'done' ORDER BY changed DESC, id DESC LIMIT ${PAST}`,
+  )
+    .bind(person)
+    .all();
+  return results.map((one) => {
+    const [me, other] = one.seller === person ? ['seller', 'buyer'] : ['buyer', 'seller'];
+    const { id, changed: at, item, amount, signs, [other]: number, [`${other}_name`]: name, [`${other}_username`]: username } = one;
+    return { id, me, at, other: number, name, username, item, about: JSON.parse(one.about), amount, signs, wants: JSON.parse(one.wants) };
+  });
 }
 
 /** POST /trades {offer, amount, signs, wants, ...}, or {trade, say, server, was}. */

@@ -15,7 +15,7 @@ import {
   resultInLog,
   unsafeStagedPath,
 } from '../scripts/release/deploy.mjs';
-import { describe } from '../scripts/release/publish.mjs';
+import { describe, tellCloudflare } from '../scripts/release/publish.mjs';
 import { CLOUDFLARE, chooseTag, sortedVersionTags } from '../scripts/release/return-version.mjs';
 
 test('the version counts up and never becomes 1 by itself', () => {
@@ -126,17 +126,41 @@ test('version.json tells what the program needs to update', () => {
   });
 });
 
+test('GitHub tells Cloudflare that there is a new version', async (t) => {
+  const [asked, answers] = [[], []];
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (address, { method, body }) => {
+    asked.push(`${method} ${address} ${body}`);
+    const [status, words] = answers.shift() ?? assert.fail('no internet');
+    return new Response(words, { status });
+  });
+  const tell = () => tellCloudflare('https://hivehub.test', '0.40', { tries: 3, pause: 1 });
+  const once = 'POST https://hivehub.test/newest {"version":"0.40"}';
+  for (const [says, told, times] of [
+    [[[200, '{}']], true, 1],
+    [[[409, '{"error":"GitHub said 404"}'], [500, ''], [200, '{}']], true, 3], // the files weren't there yet
+    [[[409, ''], [409, ''], [409, ''], [200, '{}']], false, 3],
+    [[], false, 3], // and that never stops the publishing
+  ]) {
+    [asked.length, answers.length] = [0, 0];
+    answers.push(...says);
+    assert.equal(await tell(), told);
+    assert.deepEqual(asked, Array(times).fill(once));
+  }
+});
+
 test('the files that belong together agree', async () => {
   const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
-  const [workflow, update, publish, deploy, cloudflare, scripts] = await Promise.all([
+  const [workflow, update, publish, deploy, cloudflare, scripts, worker] = await Promise.all([
     read('.github/workflows/publish.yml'),
     read('hivehub/update.py'),
     read('scripts/release/publish.mjs'),
     read('scripts/release/deploy.mjs'),
     read('wrangler.jsonc'),
     read('package.json').then((text) => JSON.parse(text).scripts),
+    read('worker/updates.js'),
   ]);
-  assert.match(update, /https:\/\/github\.com\/bartm6\/HiveHub\/releases/);
+  for (const one of [update, worker]) assert.match(one, /https:\/\/github\.com\/bartm6\/HiveHub\/releases/);
   for (const file of ['HiveHub.zip', 'HiveHub.exe', 'version.json']) assert.ok(publish.includes(`'dist/${file}'`), file);
   assert.match(workflow, /^name: 'app\//m);
   const databases = [...cloudflare.matchAll(/"database_name": "([\w-]+)"/g)].map((found) => found[1]);

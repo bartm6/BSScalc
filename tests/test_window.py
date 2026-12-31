@@ -51,7 +51,7 @@ def test_the_first_time(window):
 def test_the_tabs(window):
     assert window.tabs.names == ["Hive", "Collectables", "Character", "Market", "User"]
     assert window.collectables.tabs.names == ["Hive combos", "Stickers", "Beequips"]
-    assert window.character.tabs.names == ["Equipment", "Honey"] and window.user.tabs.names == ["Beequips", "Stickers"]
+    assert window.character.tabs.names == ["Equipment", "Honey"] and window.user.tabs.names == ["Beequips", "Stickers", "Account"]
     for number in range(5):
         window.tabs.go(number)
         window.grab()
@@ -300,6 +300,36 @@ def test_ctrl_f(window):
         before = window.focusWidget()
         find()
         assert window.focusWidget() is before
+
+
+def test_escape_in_a_field_to_search_in(window):
+    """The first time it only empties the field, so that you can type something else. The second time you leave it."""
+    window.tabs.go(1)
+    for number, page in enumerate((window.combos, window.stickers, window.beequips)):
+        window.collectables.tabs.go(number)
+        QApplication.processEvents()
+        entry, everything = page.search.entry, len(page.grid.items)
+        escape = lambda: QTest.keyClick(window.focusWidget() or window, Qt.Key.Key_Escape)
+        QTest.keyClick(window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClicks(entry, "bear")
+        assert entry.text() == "bear" and 0 < len(page.grid.items) < everything
+        escape()
+        assert entry.text() == "" and window.focusWidget() is entry and len(page.grid.items) == everything
+        QTest.keyClicks(entry, "re")
+        assert entry.text() == "re"
+        if number:
+            page.open(page.grid.items[0])
+        escape()
+        escape()
+        assert entry.text() == "" and window.focusWidget() is window
+        QTest.keyClicks(window, " r")
+        assert entry.text() == "" and not window._playing  # the space bar doesn't start Inspect hive
+        if number:
+            assert page.card.isVisible()  # what you clicked stayed open, until now
+            escape()
+            assert not page.card.isVisible()
+        QTest.keyClick(window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        assert window.focusWidget() is entry
 
 
 def test_a_click_next_to_something_closes_nothing(window):
@@ -813,7 +843,7 @@ def test_the_times_of_the_honey_graph(window, monkeypatch):
         at = lambda right, up: seen.pixelColor(round(tip.x()) + right, round(high - 44 - (high - 70) * up)).name().upper()
         below_line = readings[-1][1] / graph.steps[-1] * 0.45
         assert abs((tip.x() - graph._plot().left()) / graph._plot().width() - 6 / 7) < 0.001
-        assert seen.pixelColor(tip.toPoint()).name().upper() == theme.GOLD.upper(), "the dot is at the end of the line"
+        assert seen.pixelColor(tip.toPoint()).name().upper() != theme.GOLD.upper(), "there is no ball at the end of the line"
         assert at(-12, below_line) != theme.CARD == at(12, below_line), "and nothing is behind it"
         assert graph._runs[0][0][0] == max(start, first), "the line comes in from the left"
     now = midnight + 8 * 60  # there is no room for the name of a day that only just is in the empty part

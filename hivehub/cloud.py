@@ -114,6 +114,26 @@ def sync(person: Person, mine: Mine, tell: Callable[..., None]) -> None:
     threading.Thread(target=go, name="account", daemon=True).start()
 
 
+def account(person: Person, tell: Callable[..., None]) -> None:
+    """What is in the tab Account. Tells "account" with when they logged in for the first time and the trades that are done, or
+    "no_account" when it can't be reached."""
+
+    def go() -> None:
+        try:
+            said = _say("GET", "/account", person.key)
+            since, trades = int(said["since"]), [dict(one) for one in said["trades"]]
+        except KeyEnded as problem:
+            log.info("You have to log in again: %s", problem)
+            tell("key_ended", person=person)
+        except (NoAnswer, LookupError, TypeError, ValueError) as problem:
+            log.info("Your account couldn't be reached: %s", problem)
+            tell("no_account", person=person)
+        else:
+            tell("account", person=person, since=since, trades=trades)
+
+    threading.Thread(target=go, name="account", daemon=True).start()
+
+
 # ---------------------------------------------------------- the Market
 
 

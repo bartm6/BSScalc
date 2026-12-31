@@ -44,6 +44,7 @@ class Shop(QObject):
 
     says = Signal(str, str, bool)  # a message with two lines, and whether that is good news
     opened = Signal()  # it wants to show the tab Market
+    over = Signal()  # one of your trades is over
 
     def __init__(self, account: Account, mine: Mine, game, tell: Callable[..., None], sync: Callable[[], None]) -> None:
         super().__init__()
@@ -142,6 +143,7 @@ class Shop(QObject):
             self.look(yours=True)  # one of them is over, so that listing can be gone
             self._sold.clear()  # and it can be in the graph
             self._show_all_prices(yours=True)
+            self.over.emit()
 
     def _show_prices(self, page: Goods, yours: bool = False) -> None:
         """The graph of what you clicked there."""

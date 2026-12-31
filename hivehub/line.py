@@ -1,7 +1,7 @@
 """The line to Cloudflare. It's there as long as HiveHub is open and you are logged in.
 
-Over it comes at once what happens with your trades (worker/switchboard.js). And as long as it's there, other people see in the
-Market that you have HiveHub open.
+Over it comes at once what happens with your trades, and that there is a newer version of HiveHub (worker/switchboard.js). And as
+long as it's there, other people see in the Market that you have HiveHub open.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Callable
 
 import websocket
 
-from . import cloud
+from . import cloud, files
 from .web import safe_context
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ class _Talk(threading.Thread):
         wait = self.AGAIN
         while not self._over.is_set():
             try:
-                self._line = dial(f"{cloud.ADDRESS}/line", self._person.key, self.PATIENCE)
+                self._line = dial(f"{cloud.ADDRESS}/line?version={files.version()[0]}", self._person.key, self.PATIENCE)
                 log.info("There is a line")
                 wait = self.AGAIN
                 self._listen()
@@ -103,8 +103,11 @@ class _Talk(threading.Thread):
             asked = False
             if not said:
                 raise websocket.WebSocketConnectionClosedException("the other side hung up")
-            if said != "pong":
-                self._tell("trades", person=self._person, trades=list(json.loads(said)["trades"]))
+            words = {} if said == "pong" else json.loads(said)
+            if "trades" in words:
+                self._tell("trades", person=self._person, trades=list(words["trades"]))
+            if "newest" in words:
+                self._tell("newest", said=words["newest"])
 
     def _close(self) -> None:
         line, self._line = self._line, None

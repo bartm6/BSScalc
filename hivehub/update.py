@@ -1,6 +1,7 @@
-"""Looks on GitHub for a newer version of the program, and puts it in the place of this one when you want that.
+"""Finds a newer version of the program, and puts it in the place of this one when you want that.
 
-`npm run deploy` makes a release on GitHub with two files in it: the program, and version.json that tells about it.
+`npm run deploy` makes a release on GitHub with two files in it: the program, and version.json that tells about it. When you're
+logged in, Cloudflare says what is in that last one as soon as it's there. Otherwise this finds it on GitHub.
 """
 from __future__ import annotations
 
@@ -38,13 +39,16 @@ def program() -> Path | None:
     return Path(sys.executable) if getattr(sys, "frozen", False) else None
 
 
-def newest() -> dict:
-    """What the newest release says about itself: version, updatedAt, size and sha256."""
-    with ask(NEWEST) as page:
-        found = json.loads(page.read(100_000))
+def checked(found: dict) -> dict:
+    """What a release says about itself: version, updatedAt, size and sha256."""
     if number(found["version"]) == (0, 0) or not re.fullmatch(r"[0-9a-f]{64}", found["sha256"]) or not 0 < int(found["size"]) < 2**30:
         raise ValueError("The newest version can't be read")
     return found
+
+
+def newest() -> dict:
+    with ask(NEWEST) as page:
+        return checked(json.loads(page.read(100_000)))
 
 
 def download(found: dict, to: Path, told: Callable[[float], None], stopped: Callable[[], bool] = lambda: False) -> None:
@@ -122,9 +126,10 @@ def start_again() -> None:
 
 
 class Updates:
-    """Searches for a new version when the program starts, every 5 minutes after that, and when you come back to its window."""
+    """When you're logged in, you hear about a new version at once. It also looks for one itself: when the program starts, every 2
+    minutes after that, and when you come back to its window."""
 
-    EVERY, SOONEST = 300, 20  # seconds. The second one is for when you switch between windows a lot
+    EVERY, SOONEST = 120, 20  # seconds. The second one is for when you switch between windows a lot
 
     def __init__(self, version: str, tell: Callable[..., None]) -> None:
         self._version, self._tell = version, tell
@@ -148,6 +153,21 @@ class Updates:
         if self._tried and time.monotonic() - self._tried > self.SOONEST:
             self._hurry.set()
 
+    def heard(self, said: dict) -> None:
+        """Cloudflare said over the line what the newest version is (worker/updates.js)."""
+        try:
+            self._take(checked(said))
+        except (LookupError, TypeError, ValueError):
+            log.warning("What Cloudflare said about a new version can't be read: %.200s", said)
+
+    def _take(self, found: dict) -> None:
+        """This is a version that you can get. GitHub can say an older one for a while, after Cloudflare said the newest."""
+        known = self.found["version"] if self.found else self._version
+        if program() and not self.busy and number(found["version"]) > number(known):
+            self.found = found
+            log.info("Version %s is there", found["version"])
+            self._tell("newer", version=found["version"])
+
     def _search(self) -> None:
         pause, failed = 2.0, False
         while True:
@@ -160,12 +180,8 @@ class Updates:
                 continue
             self._tried = time.monotonic()
             try:
-                found = newest()
+                self._take(newest())
                 self.looked, failed = time.time(), False
-                if number(found["version"]) > number(self._version) and found != self.found:
-                    self.found = found
-                    log.info("Version %s is there", found["version"])
-                    self._tell("newer", version=found["version"])
             except Exception as problem:  # no internet, or there is no release yet
                 if not failed:
                     log.info("Couldn't look for a new version: %s", problem)

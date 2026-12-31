@@ -3,9 +3,13 @@ import time
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QColor, QMouseEvent
+from PySide6.QtWidgets import QApplication
 
+from hivehub import theme
 from hivehub.honey import SIDES, Diary, number_in, scale_of, without_misreads
-from hivehub.honey_tab import _steps, _thin, day, on_side, runs_of, spans
+from hivehub.honey_tab import Graph, _steps, _thin, day, on_side, runs_of, spans
 
 
 def test_numbers():
@@ -99,3 +103,27 @@ def test_when_you_were_not_playing():
     many = [(i * 30.0, 10**9 + i % 7 - (10**8 if i == 500 else 0)) for i in range(5000)]
     few = _thin(many, 3000)
     assert len(few) <= 4 * 51 and few[0] == many[0] and few[-1] == many[-1] and many[500] in few and few == sorted(few)
+
+
+def test_the_ball_is_only_there_with_the_mouse(app):
+    """It shows which moment it's about, so not at the end of the line."""
+    graph, now = Graph(), time.time()
+    graph.resize(700, 400)
+    graph.put([(now - 1800, 10_000_000), (now - 900, 40_000_000), (now - 60, 50_000_000)], now - 3600, now, False)
+    graph.show()
+
+    def ball() -> list[tuple[int, int]]:
+        image, gold = graph.grab().toImage(), QColor(theme.GOLD).rgb()
+        k = image.width() // graph.width()
+        return [(x, y) for x in range(graph.width()) for y in range(graph.height()) if image.pixel(x * k, y * k) == gold]
+
+    assert ball() == []
+    for at, honey in graph.points:
+        there = graph.place(at, honey)
+        mouse, none = QPointF(there.x(), 200), Qt.MouseButton.NoButton
+        QApplication.sendEvent(graph, QMouseEvent(QEvent.Type.MouseMove, mouse, graph.mapToGlobal(mouse), none, none, Qt.KeyboardModifier.NoModifier))
+        found = ball()
+        assert len(found) > 20 and all(abs(x - there.x()) < 8 and abs(y - there.y()) < 8 for x, y in found)
+    graph.leaveEvent(None)
+    assert ball() == []
+    graph.close()

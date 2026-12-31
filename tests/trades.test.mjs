@@ -135,6 +135,30 @@ async function practice() {
   return { ...all, sell, done, sold, worth };
 }
 
+test('what you sold and bought', async () => {
+  const { env, zoe, bob, eve, moai, scarf, buy, say, sell, done } = await practice();
+  const mine = async (key) => (await ask(env, 'GET /account', { key }))[1];
+  assert.deepEqual(await mine(bob), { since: env.USERDATA.rows('people').find((one) => one.id === 99).since, trades: [] });
+  await done(bob, scarf, { gives: { signs: 3, wants: [['Kazoo', 1, [1, 1]]] } });
+  await done(bob, moai);
+  await buy(bob, await sell({ signs: 9 })); // that isn't done
+  await say(zoe, { trade: (await buy(eve, await sell({ signs: 8 })))[1].id, say: 'no' });
+  await done(zoe, await sell({ signs: 7 })); // with herself, to try it
+  env.MARKET.sqlite.exec(`UPDATE trades SET changed = id * 100 WHERE state = 'done'`);
+
+  const about = { Potential: '1/5', Modifiers: ['+26% Energy'], Waxes: 0, WaxKinds: [] };
+  const [first, second] = [{ id: 1, at: 100, item: 'Warm Scarf', about, amount: 1, signs: 3, wants: [['Kazoo', 1, BAD]] }, { id: 2, at: 200, item: 'Moai', about: null, amount: 1, signs: 5, wants: [] }];
+  const [to_bob, from_zoe] = [{ me: 'seller', other: 99, name: 'Bob', username: 'bob' }, { me: 'buyer', other: 4815, name: 'Zoë', username: 'zoe_bees' }];
+  assert.deepEqual((await mine(bob)).trades, [{ ...second, ...from_zoe }, { ...first, ...from_zoe }]); // the newest first
+  const hers = (await mine(zoe)).trades;
+  assert.deepEqual(hers.slice(1), [{ ...second, ...to_bob }, { ...first, ...to_bob }]);
+  assert.deepEqual([hers[0].me, hers[0].other, hers[0].signs, hers.length], ['seller', 4815, 7, 3]); // it's there only once
+  assert.deepEqual((await mine(eve)).trades, []);
+  assert.equal((await ask(env, 'GET /account'))[0], 401);
+  const plan = env.MARKET.sqlite.prepare(`EXPLAIN QUERY PLAN SELECT * FROM trades WHERE (seller = 1 OR buyer = 1) AND state = 'done' ORDER BY changed DESC, id DESC LIMIT 200`).all();
+  assert.match(plan.map((one) => one.detail).join(), /trades_of_seller \(seller=\?\).*trades_of_buyer \(buyer=\?\)/); // it doesn't have to go over all trades
+});
+
 test('what something sold for', async () => {
   const { env, zoe, bob, moai, scarf, buy, say, sell, done, sold } = await practice();
   assert.deepEqual(await sold('Moai'), []);

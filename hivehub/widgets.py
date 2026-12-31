@@ -510,7 +510,7 @@ class Counters(QWidget):
 
 
 class Search(QWidget):
-    """A field to search in."""
+    """A field to search in. Escape empties it, and then you can go on typing. Escape in an empty one leaves it."""
 
     changed = Signal(str)
 
@@ -531,6 +531,12 @@ class Search(QWidget):
     def eventFilter(self, _, event) -> bool:
         if event.type() in (event.Type.FocusIn, event.Type.FocusOut):
             self.update()
+        elif event.type() == event.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            if self.entry.text():
+                self.entry.clear()
+            else:
+                self.window().setFocus()  # otherwise a button can get it later
+            return True
         return False
 
     def _cross(self) -> QRectF:

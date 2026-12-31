@@ -128,6 +128,7 @@ class _Card(QWidget):
 class Account(QWidget):
     wanted = Signal()  # you want to log in
     left = Signal(object)  # you logged out, and this is who you were
+    changed = Signal(object)  # who is logged in now, or None. Also when only their picture is another one
 
     def __init__(self) -> None:
         super().__init__()
@@ -153,6 +154,7 @@ class Account(QWidget):
             self.card.name, self.card.username = person.name, person.username
             self.head.setAccessibleName(f"Logged in as {person.name}")
         self.head.update()
+        self.changed.emit(person)
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
@@ -170,14 +172,15 @@ class Account(QWidget):
     def saved(self) -> str:
         if not self.person:
             return "{}"
-        hidden = {"picture": base64.b64encode(self.person.picture).decode(), "key": safe.lock(self.person.key)}
-        return json.dumps(self.person._asdict() | hidden, ensure_ascii=False)
+        pictures = {name: base64.b64encode(getattr(self.person, name)).decode() for name in ("picture", "avatar")}
+        return json.dumps(self.person._asdict() | pictures | {"key": safe.lock(self.person.key)}, ensure_ascii=False)
 
     def load(self, text: str | None) -> None:
         try:
             found = json.loads(text or "{}")
             if found:
-                names = (str(found[name]) for name in ("number", "name", "username"))
-                self.put(Person(*names, base64.b64decode(found["picture"]), safe.unlock(found["key"])))
+                names = [str(found[name]) for name in ("number", "name", "username")]
+                avatar = base64.b64decode(found.get("avatar", ""))  # older versions didn't have that
+                self.put(Person(*names, base64.b64decode(found["picture"]), safe.unlock(found["key"]), avatar))
         except (ValueError, LookupError, TypeError, OSError):
             log.exception("Who was logged in couldn't be read")

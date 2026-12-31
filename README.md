@@ -7,7 +7,7 @@ of a bee. **Undo** takes back the last 20 things that you changed, one by one. *
 shows your own hive again. Collectables has all hive combos, stickers and beequips of the game, with a check on the stickers
 in your Sticker Stack. User has all your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
 Character > Honey shows your total honey over time. With **Log in** it knows who you are on Roblox. Then what you collected
-is also on your other computers, and you can sell it.
+is also on your other computers, and you can sell it. User > Account shows your avatar and everything that you sold and bought.
 
 [Download the newest version](https://github.com/bartm6/HiveHub/releases/latest/download/HiveHub.zip),
 open the zip and start HiveHub.exe. After that it finds new versions by itself.
@@ -41,9 +41,10 @@ The branch [activity-log](https://github.com/bartm6/HiveHub/tree/activity-log/lo
 
 ## Updates
 
-HiveHub looks at the releases page when it starts, every 5 minutes after that, and when you come back to its window.
-When there is a newer version, a block slides in from the right to download and start it. That only works while this
-repository is public.
+When there is a newer version, a block slides in from the right to download and start it. Who is logged in sees that right away:
+as soon as GitHub published a version, it says that to Cloudflare, and that tells it to every HiveHub that is open. HiveHub also
+looks at the releases page itself: when it starts, every 2 minutes after that, and when you come back to its window. That only
+works while this repository is public.
 The version and its date are in app-version.json. Only `npm run deploy` changes that file.
 
 Before version 0.10 the program was called BBScalc. Those versions can't update themselves anymore, because they look for a
@@ -124,7 +125,7 @@ them. The app asks that code, and shows it the key that it got when you logged i
 | hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep. `trades`: who answered which of those, and every trade that is done. `worth`: what every item is worth in Star Signs, from those trades. `changes`: counts every change, so that an app only gets the offers when there is something new |
 
 Every HiveHub that is open has a line to the Durable Object `Switchboard`. Over that it hears at once when something happens with a
-trade. That sleeps when there is nothing to do, so it costs almost nothing.
+trade, and when there is a new version. That sleeps when there is nothing to do, so it costs almost nothing.
 
 What is the same for everybody stays at Cloudflare for some seconds (Workers Cache, `cache` in wrangler.jsonc): the offers for 10
 seconds, and the graph of an item for a minute. So the databases don't have to do more when there are more players. After something
@@ -163,6 +164,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/stickers.py | Collectables > Stickers, and which stickers you have |
 | hivehub/beequips.py | Collectables > Beequips |
 | hivehub/user.py | User: your own beequips and your Sticker Book |
+| hivehub/profile.py | User > Account: your avatar, since when you're here, and what you sold and bought |
 | hivehub/market.py | What is in the Market, and how a price looks |
 | hivehub/listings.py | Market: the pages, and how a listing looks |
 | hivehub/prices.py | The graph of the completed trades of an item |
@@ -171,7 +173,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/shop.py | Brings all of that, your account and your own things together |
 | hivehub/trades.py | Buying and selling: what you see of that, and going to the same server |
 | hivehub/popup.py | The message about a trade, on top of the game |
-| hivehub/line.py | The line to Cloudflare, over which you hear about your trades |
+| hivehub/line.py | The line to Cloudflare, over which you hear about your trades and about a new version |
 | hivehub/servers.py | The servers of the game: an almost empty one, and which one you're in |
 | hivehub/grid.py | Cards in straight rows with fast scrolling, and a page for them with a field to search in |
 | hivehub/draw.py | Draws text and pictures like the game does |
@@ -199,7 +201,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/check.py | Tries whether a HiveHub.exe that was just made works |
 | hivehub/update.py | Finds and installs a newer version |
 | hivehub/web.py | Asks something on the internet. Only update.py, roblox.py, cloud.py and servers.py do that, and line.py has a line of its own |
-| worker/ | The code that runs on Cloudflare: who you are, what is in your account, the Market, and what items are worth |
+| worker/ | The code that runs on Cloudflare: who you are, what is in your account, the Market, what items are worth, and new versions |
 | migrations/ | The tables of the databases |
 | wrangler.jsonc | The settings for Cloudflare |
 | macros/ | The macro |

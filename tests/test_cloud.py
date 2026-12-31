@@ -22,6 +22,7 @@ class Cloudflare:
     def __init__(self) -> None:
         self.keys = {"my key": "4815", "his key": "99"}  # who is logged in
         self.accounts: dict[str, tuple[int, dict]] = {}  # when it was collected, and that itself
+        self.trades: list[dict] = []  # what everybody sold and bought
         self.asked: list[str] = []
         self.odd: tuple[int, bytes] | None = None  # something else than it should answer
         self.wait = threading.Event()  # until this it doesn't answer
@@ -45,6 +46,8 @@ class Cloudflare:
         person = self.keys.get(key)
         if not person:
             return 401, b'{"error": "log in again"}'
+        if asked.path == "/account":
+            return 200, json.dumps({"since": 1_797_000_000, "trades": self.trades}).encode()
         if way == "PUT":
             assert set(letter) == {"age", "hive", "book", "stack", "case", "storage"} and letter["age"] >= 0
             collected = round(time.time() - letter.pop("age"))
@@ -391,6 +394,20 @@ def test_it_belongs_to_who_is_logged_in_now(there, computer):
 
 
 # ---------------------------------------------------------- the rest
+
+
+def test_the_tab_account(there):
+    told = []
+    look = lambda person=ME: (told.clear(), cloud.account(person, lambda name, **about: told.append((name, about))), until(lambda: told))
+    there.trades = [{"id": 1, "item": "Moai"}]
+    look()
+    assert told == [("account", {"person": ME, "since": 1_797_000_000, "trades": there.trades})] and there.asked == ["GET /account"]
+    look(ME._replace(key="an old key"))
+    assert [name for name, _ in told] == ["key_ended"]
+    for odd in ((500, b""), (429, b'{"error": "too often"}'), (200, b"{}"), (200, b"[]"), (200, b'{"since": null, "trades": []}'), (200, b'{"since": 5, "trades": [5]}'), (200, b'{"since": 5}')):
+        there.odd = odd
+        look()
+        assert told == [("no_account", {"person": ME})], odd
 
 
 def test_logging_in(there):

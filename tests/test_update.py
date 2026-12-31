@@ -104,7 +104,7 @@ def test_it_only_tells_about_newer_versions(releases, program, monkeypatch, vers
     got = []
     updates = update.Updates(version, lambda name, **_: got.append(name))
     wait = updates._hurry.wait
-    monkeypatch.setattr(updates._hurry, "wait", lambda _: wait(0.02))  # so that it doesn't take 5 minutes
+    monkeypatch.setattr(updates._hurry, "wait", lambda _: wait(0.02))  # so that it doesn't take 2 minutes
     updates.start()
     until(lambda: updates.looked)
     time.sleep(0.3)  # it looks a few more times, and says it only once
@@ -129,6 +129,33 @@ def test_it_looks_when_you_come_back(releases, program, monkeypatch):
     updates.stop()
     until(lambda: not any(thread.name == "updates" for thread in threading.enumerate()))
     assert got == ["0.03"] and len(looks) == 2
+
+
+def test_cloudflare_says_it(releases, program, monkeypatch):
+    """You hear it at once then. GitHub can still say the version before that one for a while."""
+    got = []
+    updates = update.Updates("0.01", lambda name, **about: got.append((name, *about.values())))
+    newer = update.newest() | {"version": "0.03"}
+    updates.heard(newer)
+    updates.heard(newer)  # the line was gone for a moment
+    updates._take(update.newest())
+    assert got == [("newer", "0.03")] and updates.found == newer
+    for wrong in (None, [], {}, {"version": "0.04"}, newer | {"version": "0.04/../v0.05"}, newer | {"version": "0.04", "sha256": "x"}, newer | {"version": "0.04", "size": 0}):
+        updates.heard(wrong)
+    updates.busy = True
+    updates.heard(newer | {"version": "0.05"})  # it's getting 0.03 now. After that it hears this again
+    assert len(got) == 1 and updates.found == newer
+    updates.busy = False
+    updates.heard(newer | {"version": "0.05"})
+    assert got[1:] == [("newer", "0.05")]
+    monkeypatch.setattr(update, "program", lambda: None)  # from the source files there is nothing to replace
+    updates.heard(newer | {"version": "0.06"})
+    assert len(got) == 2
+
+
+def test_the_window_shows_it(window, program):
+    window._on_newest({"version": "99.01", "updatedAt": "", "size": 5, "sha256": "f" * 64})
+    assert window.prompt.open and window.prompt.lines == ["Version 99.01 is ready."]
 
 
 def test_nothing_of_an_update_stays_behind(tmp_path, monkeypatch):

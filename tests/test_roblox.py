@@ -15,6 +15,7 @@ import pytest
 from hivehub import cloud, roblox
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+WHOLE = b"the whole character"
 OLD = b"how it looked before"
 
 
@@ -44,10 +45,11 @@ class Roblox:
                 return 401, "application/json", b"{}"
             me = {"sub": "4815", "name": "Zoë the Beekeeper", "nickname": "x", "preferred_username": "zoe_bees", "picture": f"{self.address}/other.png"}
             return 200, "application/json", json.dumps(me).encode()
-        if path == "/headshot":
-            assert query == {"userIds": "4815", "size": "150x150", "format": "Png", "isCircular": "false"}
-            return 200, "application/json", json.dumps({"data": [{"targetId": 4815, "imageUrl": f"{self.address}/head.png"}]}).encode()
-        return 200, "image/png", PNG if path == "/head.png" else OLD
+        if path in ("/users/avatar-headshot", "/users/avatar"):
+            size, name = ("150x150", "head") if path.endswith("headshot") else ("420x420", "avatar")
+            assert query == {"userIds": "4815", "size": size, "format": "Png", "isCircular": "false"}
+            return 200, "application/json", json.dumps({"data": [{"targetId": 4815, "imageUrl": f"{self.address}/{name}.png"}]}).encode()
+        return 200, "image/png", {"/head.png": PNG, "/avatar.png": WHOLE}.get(path, OLD)
 
     def page(self, address: str, **changes: str) -> str:
         """The page where you log in. Gives where it sends the browser after that."""
@@ -85,7 +87,7 @@ def there(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     here.address = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setattr(roblox, "ROBLOX", f"{here.address}/v1")
-    monkeypatch.setattr(roblox, "PICTURES", f"{here.address}/headshot")
+    monkeypatch.setattr(roblox, "PICTURES", f"{here.address}/users")
     here.proofs = []
     monkeypatch.setattr(roblox.cloud, "log_in", lambda proof: here.proofs.append(proof) or "the key of my account")
     yield here
@@ -185,7 +187,7 @@ def test_your_account_cannot_be_reached(there, told, login, monkeypatch):
 
 
 def test_you_can_do_without_a_picture(there, told, login):
-    there.broken = {"/headshot"}
+    there.broken = {"/users/avatar-headshot"}
     assert "You're logged in" in browse(there.page(login.open()))
     assert told[0][1]["person"].picture == b"" and told[0][1]["person"].name == "Zoë the Beekeeper"
 
@@ -251,12 +253,20 @@ def test_a_new_look(there, told):
     person = roblox.Person("4815", "Zoë", "zoe_bees", OLD)
     roblox.look_again(person, lambda name, **details: told.append((name, details)))
     until(lambda: told)
-    assert told == [("picture", {"person": person._replace(picture=PNG)})]
+    assert told == [("picture", {"person": person._replace(picture=PNG, avatar=WHOLE)})]
 
 
-@pytest.mark.parametrize("broken", [set(), {"/headshot"}, {"/head.png"}])
+def test_only_one_of_your_pictures_works(there, told):
+    there.broken = {"/users/avatar-headshot"}
+    person = roblox.Person("4815", "Zoë", "zoe_bees", OLD, avatar=OLD)
+    roblox.look_again(person, lambda name, **details: told.append((name, details)))
+    until(lambda: told)
+    assert told == [("picture", {"person": person._replace(avatar=WHOLE)})]
+
+
+@pytest.mark.parametrize("broken", [set(), {"/users/avatar-headshot", "/users/avatar"}, {"/head.png", "/avatar.png"}])
 def test_no_news_when_it_looks_the_same_or_there_is_no_internet(there, told, broken):
     there.broken = broken
-    roblox.look_again(roblox.Person("4815", "Zoë", "zoe_bees", PNG), lambda *_, **__: told.append("something"))
+    roblox.look_again(roblox.Person("4815", "Zoë", "zoe_bees", PNG, avatar=WHOLE), lambda *_, **__: told.append("something"))
     until(lambda: not any(one.name == "picture" for one in threading.enumerate()))
     assert told == []

@@ -14,9 +14,10 @@ from PySide6.QtGui import QPainter, QPixmap
 
 from .cards import fill_box
 from .draw import PICTURES, lines_of, picture, put_picture, put_sharp, write
-from .facts import HiveCombo, hive_combos
+from .facts import HiveCombo, hive_combos, mutation_colour
 from .grid import Grid, Group, Page
 from .theme import INK, SOFT
+from .widgets import wide_of
 
 CARD, NAME, BOX = "#EEF3F6", "#FFFFFF", "#B9C4CB"  # a card, and the parts of that
 BEE, ON_ICON = 28, 64  # how high one bee is on a card, and in the files with the icons
@@ -34,8 +35,13 @@ def file_name(name: str) -> str:
     return re.sub(" +", " ", re.sub("[^A-Za-z0-9 -]", "", name)).strip()
 
 
+def needs(combo: HiveCombo) -> list[str]:
+    """What it says when all bees need a mutation, like in the game. The mutation is between two *."""
+    return [f"Requires *{combo.mutation}* Mutations"] if combo.mutation else []
+
+
 def _fits(combo: HiveCombo, words: list[str]) -> bool:
-    everything = " ".join([combo.name, *combo.does, *combo.bees, combo.mutation and f"{combo.mutation} mutation", combo.reward]).lower()
+    everything = " ".join([combo.name, *needs(combo), *combo.does, *combo.bees, combo.reward]).lower().replace("*", "")
     return all(word in everything for word in words)
 
 
@@ -62,8 +68,17 @@ def _draw_reward(p: QPainter, spot: QRectF, combo: HiveCombo) -> None:
     write(p, f"x{combo.amount}", spot.right() - 1, spot.bottom() - 6, 11, "white", "bold", side="right", edge=INK, thick=2.2)
 
 
+def _draw_needs(p: QPainter, text: str, middle: QPointF, size: float, room: float) -> None:
+    """The line about the mutation, with that one in its own colour."""
+    wide = wide_of(text.replace("*", ""), size)
+    size, x = size * min(1, room / wide), middle.x() - min(wide, room) / 2
+    for i, part in enumerate(text.split("*")):
+        write(p, part, x, middle.y(), size, mutation_colour(part) if i == 1 else INK, side="left", edge=INK if i == 1 else "", thick=size * 0.15)
+        x += wide_of(part, size)
+
+
 class Bonus(NamedTuple):
-    """One of the things that a combo does, on its card."""
+    """One of the things that a combo does, on its card. Or above those, what the bees need."""
 
     box: QRectF
     lines: list[str]
@@ -83,18 +98,24 @@ class Cards:
             rows, half = (len(texts) + 1) // 2, (wide - 4) / 2
             each = (high - 3 * (rows - 1)) / rows
             return 13, [Bonus(QRectF((half + 4) * (i % 2), (each + 3) * (i // 2), half, each), [text]) for i, text in enumerate(texts)]
+        around, between = (1, 2) if len(texts) == 5 else (2, 3)  # above and below the lines, and between the boxes
         for size in (16.5 - 0.5 * i for i in range(13)):
-            found = [lines_of(text, size, wide - 14) for text in texts]
-            line, more = size * 1.24, 2 * len(texts) + 3 * (len(texts) - 1)  # above and below the lines, and between the boxes
-            left = high - more - line * sum(map(len, found))
+            found = [[text] if "*" in text else lines_of(text, size, wide - 14) for text in texts]
+            line = Cards._line(size, len(texts))
+            left = high - around * len(texts) - between * (len(texts) - 1) - line * sum(map(len, found))
             if left >= 0:
                 break
         boxes, y = [], 0.0
         for lines in found:
-            each = line * len(lines) + 2 + left / len(texts)
+            each = line * len(lines) + around + left / len(texts)
             boxes.append(Bonus(QRectF(0, y, wide, each), lines))
-            y += each + 3
+            y += each + between
         return size, boxes
+
+    @staticmethod
+    def _line(size: float, boxes: int) -> float:
+        """How high a line is. Five boxes only fit when everything is a bit closer together."""
+        return size * (1.16 if boxes == 5 else 1.24)
 
     @staticmethod
     def height(_, __) -> float:
@@ -109,7 +130,7 @@ class Cards:
         """Where the bar with its name is, and the corner of the bonuses with the size of their letters."""
         name = QRectF(BEES, EDGE, wide - BEES - EDGE, BAR)
         corner = QPointF(BEES, name.bottom() + 5)
-        return name, corner, *cls._bonuses(combo.does, name.width(), high - EDGE - corner.y())
+        return name, corner, *cls._bonuses((*needs(combo), *combo.does), name.width(), high - EDGE - corner.y())
 
     @classmethod
     def draw(cls, p: QPainter, combo: HiveCombo, wide: float, high: float, _) -> None:
@@ -122,8 +143,11 @@ class Cards:
             fill_box(p, box.translated(corner), BOX, 5)
             middle = box.center() + corner
             for i, text in enumerate(lines):
-                y = middle.y() + (i - (len(lines) - 1) / 2) * size * 1.24
-                write(p, text, middle.x(), y, size, "#FFEC89", "bold", room=box.width() - 10, edge="#7E7445", thick=2.4)
+                y = middle.y() + (i - (len(lines) - 1) / 2) * cls._line(size, len(bonuses))
+                if "*" in text:
+                    _draw_needs(p, text, middle, size, box.width() - 10)
+                else:
+                    write(p, text, middle.x(), y, size, "#FFEC89", "bold", room=box.width() - 10, edge="#7E7445", thick=2.4)
         icon = _icon(combo, p.device().devicePixelRatioF())
         if icon:
             put_sharp(p, icon, QPointF(BEES / 2, high / 2))

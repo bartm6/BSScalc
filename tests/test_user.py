@@ -1,7 +1,7 @@
 """The tab User: your own beequips and stickers."""
 
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -132,6 +132,31 @@ def test_every_beequip_has_a_card(window, user):
             page.open(one)
             assert page.shelf.rect().contains(page.card.geometry()), one.name
         window.grab()
+
+
+def test_the_bar_is_always_there(window, user):
+    """It's between the icons and the card. When everything fits, its handle is as high as the bar."""
+    collect(window, SCARF, CANDY)
+    window._on_row({"Book": {"Moai": 2, "Red X": 1}})
+    for tab, section, pages in ((4, window.user, (window.your_beequips, window.your_stickers)), (1, window.collectables, (None, window.stickers, window.beequips))):
+        window.tabs.go(tab)
+        for number, page in enumerate(pages):
+            if not page:
+                continue
+            section.tabs.go(number)
+            for wide, high in ((1360, 1000), (3000, 2400), (940, 600)):
+                window.resize(wide, high)
+                QApplication.processEvents()
+                grid, bar = page.grid, page.grid.verticalScrollBar()
+                fits = max(place.bottom() for place in grid.places) + grid.EDGE <= grid.viewport().height() + 1
+                assert bar.isVisible() and bar.height() == grid.height() and (bar.maximum() == 0) == fits, (page, wide)
+                assert tab == 1 or fits
+                assert high < 2400 or fits  # there is room for all of them here
+                page.open(grid.items[0])
+                assert bar.mapTo(page.shelf, QPoint(bar.width(), 0)).x() <= page.card.x()
+                bar.setValue(bar.maximum())
+                assert (grid._shift > 0) == (not fits)
+                window.grab()
 
 
 def test_search_your_beequips(window, user):

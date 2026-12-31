@@ -2,7 +2,7 @@
 
 After that Roblox sends the browser back to a page of this program (BACK) with a code. That only works together with something
 that was made up for this one time (PKCE), so nobody else can do anything with it. It's used once, to ask who you are and to get
-into your account of HiveHub. Your number, your names, your picture and the key of that account stay. Nothing that gives access
+into your account of HiveHub. Your number, your names, your pictures and the key of that account stay. Nothing that gives access
 to your account at Roblox does.
 """
 from __future__ import annotations
@@ -30,7 +30,8 @@ CLIENT = "4006148853030684007"  # the number of HiveHub at Roblox. That isn't a 
 PORT = 43117
 BACK = f"http://localhost:{PORT}/login"  # exactly like in the settings of HiveHub at Roblox
 ROBLOX = os.environ.get("HIVEHUB_ROBLOX", "https://apis.roblox.com/oauth/v1")
-PICTURES = os.environ.get("HIVEHUB_PICTURES", "https://thumbnails.roblox.com/v1/users/avatar-headshot")
+PICTURES = os.environ.get("HIVEHUB_PICTURES", "https://thumbnails.roblox.com/v1/users")
+HEAD, WHOLE = ("avatar-headshot", 150), ("avatar", 420)  # how Roblox calls these pictures of your character, and how big they are
 
 _PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>HiveHub</title><style>
 body { margin: 0; height: 100vh; display: grid; place-items: center; background: #9BCDD1; color: #1B2A35; font: 20px/1.5 system-ui, sans-serif }
@@ -46,6 +47,7 @@ class Person(NamedTuple):
     username: str
     picture: bytes = b""  # the head of your character as a png, or nothing
     key: str = ""  # of your account of HiveHub, see cloud.py
+    avatar: bytes = b""  # your whole character
 
 
 def _read(page) -> dict:
@@ -75,9 +77,10 @@ def _who(code: str, secret: str) -> Person:
     return Person(number, str(found.get("name") or username), username, picture, key)
 
 
-def picture_of(number: str) -> bytes:
-    """The head of someone's character as it looks now. Everybody can see that on Roblox. Nothing when it isn't ready."""
-    with ask(f"{PICTURES}?userIds={int(number)}&size=150x150&format=Png&isCircular=false") as page:
+def picture_of(number: str, kind: tuple[str, int] = HEAD) -> bytes:
+    """Someone's character as it looks now. Everybody can see that on Roblox. Nothing when it isn't ready."""
+    name, size = kind
+    with ask(f"{PICTURES}/{name}?userIds={int(number)}&size={size}x{size}&format=Png&isCircular=false") as page:
         return _picture(_read(page)["data"][0].get("imageUrl"))
 
 
@@ -197,12 +200,13 @@ def look_again(person: Person, tell: Callable[..., None]) -> None:
     """Your character can look different by now. Tells "picture" when it does."""
 
     def look():
-        try:
-            found = picture_of(person.number)
-        except Exception as problem:
-            log.info("Couldn't look for your picture: %s", problem)
-            return
-        if found and found != person.picture:
-            tell("picture", person=person._replace(picture=found))
+        now = person
+        for name, kind in (("picture", HEAD), ("avatar", WHOLE)):
+            try:
+                now = now._replace(**{name: picture_of(person.number, kind) or getattr(person, name)})
+            except Exception as problem:
+                log.info("Couldn't look for your picture: %s", problem)
+        if now != person:
+            tell("picture", person=now)
 
     threading.Thread(target=look, name="picture", daemon=True).start()

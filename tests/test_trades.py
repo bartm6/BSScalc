@@ -10,7 +10,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from hivehub import cards, cloud, line, market, popup, roblox, selling, servers, trades
+from hivehub import cards, cloud, files, line, market, popup, roblox, selling, servers, trades
 
 FOLLOW = line.Line.follow  # the real one, because the windows of the tests don't have that
 ME = roblox.Person("4815", "Zoë", "zoe_bees", b"", "my key")
@@ -788,15 +788,22 @@ def phone(monkeypatch):
 
 def test_the_line(phone):
     late = websocket.WebSocketTimeoutException("quiet")
-    first = Wire(['{"trades": []}', late, "pong", json.dumps({"trades": [trade("asked")]}), late, late], phone.after)
+    first = Wire(['{"trades": []}', late, "pong", '{"something": "from later"}', json.dumps({"trades": [trade("asked")]}), late, late], phone.after)
     second = Wire(['{"trades": []}', "", '{"trades": [1]}'], phone.after)
     phone.wires = [first, OSError("no internet"), second]
     phone.call(ME)
     phone.call(ME._replace(picture=b"new"))  # that's the same line
     phone.wait(lambda: len(phone.told) == 3 and len(phone.asked) > 3)
-    assert phone.asked[0] == ("https://hivehub.test/line", "my key")
+    assert phone.asked[0] == (f"https://hivehub.test/line?version={files.version()[0]}", "my key")
     assert [(name, len(about["trades"])) for name, about in phone.told] == [("trades", 0), ("trades", 1), ("trades", 0)] and phone.told[0][1]["person"] == ME
     assert first.sent == ["ping", "ping", "bye"] and first.closed.is_set() and second.closed.is_set()  # after the second one nobody answered
+
+
+def test_the_line_says_that_there_is_a_new_version(phone):
+    phone.wires = [Wire(['{"trades": []}', '{"newest": {"version": "0.40"}}', '{"trades": []}'], phone.after)]
+    phone.call(ME)
+    phone.wait(lambda: len(phone.told) == 3)
+    assert phone.told[1] == ("newest", {"said": {"version": "0.40"}}) and [name for name, _ in phone.told[::2]] == ["trades", "trades"]
 
 
 def test_the_line_after_you_logged_out(phone):

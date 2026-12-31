@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker, { Switchboard } from '../worker/index.js';
 
 const ROBLOX = 'https://roblox.test/oauth/';
+const RELEASES = 'https://github.test/releases';
 export const DAY = 24 * 3600;
 export const now = () => Math.floor(Date.now() / 1000);
 
@@ -49,7 +50,10 @@ class Database {
 export const pair = () => crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
 const real = await pair();
 export const roblox = { keys: [{ ...(await crypto.subtle.exportKey('jwk', real.publicKey)), kid: 'the-key', alg: 'ES256', use: 'sig' }], works: true, asked: [] };
+export const releases = {}; // what GitHub has: for every version its version.json
 globalThis.fetch = async (address) => {
+  const release = /^https:\/\/github\.test\/releases\/download\/v([\d.]+)\/version\.json$/.exec(address);
+  if (release) return releases[release[1]] ? Response.json(releases[release[1]]) : new Response('Not Found', { status: 404 });
   roblox.asked.push(String(address));
   if (roblox.works === null) throw new TypeError('no internet');
   if (!roblox.works) return new Response('Not now', { status: 503 });
@@ -98,9 +102,11 @@ globalThis.Response = class extends Answer {
     if (more?.status === 101) Object.assign(this, { webSocket: more.webSocket });
   }
 };
-/** The switchboard as it is at Cloudflare: there is one, and it knows its lines. */
+/** The switchboard as it is at Cloudflare: there is one, and it knows its lines and what it wrote down. */
 class Lines {
   all = [];
+  written = new Map();
+  storage = { get: async (name) => this.written.get(name), put: async (name, what) => void this.written.set(name, structuredClone(what)) };
   setWebSocketAutoResponse() {}
   acceptWebSocket(line, tags) {
     this.all.push(Object.assign(line, { tags }));
@@ -117,14 +123,15 @@ class Lines {
 }
 
 export function place(more = {}) {
-  const env = { ROBLOX, USERDATA: new Database('userdata'), MARKET: new Database('market'), ...more };
+  const env = { ROBLOX, RELEASES, USERDATA: new Database('userdata'), MARKET: new Database('market'), ...more };
   const board = new Switchboard(new Lines(), env);
   env.SWITCHBOARD = { idFromName: (name) => name, get: (name) => (assert.equal(name, 'everybody'), board) };
   return Object.assign(env, { board });
 }
-/** Opens HiveHub on a computer. Gives the end of the line that is there. */
-export async function open(env, key) {
-  const answer = await worker.fetch(new Request('https://hivehub.test/line', { headers: { Authorization: `Bearer ${key}`, Upgrade: 'websocket' } }), env);
+/** Opens HiveHub on a computer. Gives the end of the line that is there. Old versions don't say which one they are. */
+export async function open(env, key, version) {
+  const address = `https://hivehub.test/line${version ? `?version=${version}` : ''}`;
+  const answer = await worker.fetch(new Request(address, { headers: { Authorization: `Bearer ${key}`, Upgrade: 'websocket' } }), env);
   return answer.webSocket ?? answer.status;
 }
 /** Closes it again. */

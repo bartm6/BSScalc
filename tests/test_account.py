@@ -127,7 +127,7 @@ def test_what_is_saved_about_you(window, browser, app):
     click(window.account.button)
     window._login.tell("logged_in", login=window._login, person=ME)
     app.processEvents()
-    assert set(saved()) == {"number", "name", "username", "picture", "key"}
+    assert set(saved()) == {"number", "name", "username", "picture", "key", "avatar"}
     assert ME.key not in files.saved("user") and safe.unlock(saved()["key"]) == ME.key
 
 
@@ -146,11 +146,13 @@ def account_text() -> str:
 
 
 def test_you_are_still_there_the_next_time(make_window, app):
-    first = make_window()
-    first.account.put(ME)
+    first, me = make_window(), ME._replace(avatar=head("#1E1EC8"))
+    first.account.put(me)
     first._save_account()
     second = make_window()
-    assert second.account.person == ME and second.account.head.isVisible() and not second.account.button.isVisible()
+    assert second.account.person == me and second.account.head.isVisible() and not second.account.button.isVisible()
+    files.save("user", account_text())  # older versions only had your head
+    assert make_window().account.person == roblox.Person("4815", "Zoë", "zoe_bees", b"", ME.key)
 
 
 @pytest.mark.parametrize("text", ["", "{", "[]", "[1]", '{"number": "1"}', '{"number": "1", "name": "a", "username": "b", "picture": 5, "key": ""}', '{"number": "1", "name": "a", "username": "b", "picture": "", "key": "?"}'])

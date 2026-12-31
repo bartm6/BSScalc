@@ -21,6 +21,7 @@ from .honey_tab import HoneyTab
 from .macro import Macro
 from .mine import Mine
 from .overlay import Overlay
+from .profile import Profile
 from .runner import Runner
 from .shop import Shop
 from .side import Side
@@ -181,12 +182,17 @@ class Window(QWidget):
         self._on_trades, trades = self.shop.on_trades, self.shop.trades
         self._on_answered, self._on_said, self._on_not_said = trades.on_answered, trades.on_said, trades.on_not_said
         self._on_meet, self._on_arrived = trades.on_meet, trades.on_arrived
-        one, two = theme.IN_USER
+        one, two, three = theme.IN_USER
         self.your_beequips, self.your_stickers = YourBeequips(one, self.shop.stall), YourStickers(self.mine.album, two, self.shop.stall)
         self.shop.follow(self.your_beequips, self.your_stickers)
+        self.profile = Profile(three, tell)
+        self.account.changed.connect(self.profile.put)
+        self.shop.over.connect(self.profile.renew)
+        self._on_account, self._on_no_account = self.profile.on_account, self.profile.on_no_account
         self.user = Section(
             ("Beequips", self.your_beequips, self.your_beequips.search),
             ("Stickers", self.your_stickers, self.your_stickers.search),
+            ("Account", self.profile, None),
         )
         self._board = _Board(self.hive, self.side, self.clear, self.undo, self.load)
         self.pages = QStackedWidget()
@@ -545,6 +551,7 @@ class Window(QWidget):
         self._login = None
         self.account.put(person)
         self._save_account()
+        roblox.look_again(person, self._tell)  # for the rest of your avatar
         self._sync()
         if not self._playing:
             self.notice.say(f"Hi {person.name}!", colour=theme.BLUE)
@@ -575,6 +582,9 @@ class Window(QWidget):
         self.shop.on_account()
 
     # ---------------------------------------------------------- a newer version
+
+    def _on_newest(self, said: dict) -> None:
+        self.updates.heard(said)
 
     def _on_newer(self, version: str) -> None:
         self.prompt.say(f"Version {version} is ready.")

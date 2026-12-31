@@ -1,8 +1,8 @@
 """A page with small icons. A click on one of them shows its card next to them, just like in the tab Hive. The stickers and the
-beequips have such a page, in the tabs Collectables and User."""
+beequips have such a page, in the tabs Collectables and User. The scroll bar between them is always there."""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
@@ -110,6 +110,7 @@ class Shelf(Inside):
     def __init__(self, icons, card: Card, words: str) -> None:
         super().__init__()
         self.grid, self.card, self._words = Grid(icons, choosing=True), card, words
+        self.grid.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # it's also the line between the icons and the card
         for one in (self.grid, card):
             one.setParent(self)
 

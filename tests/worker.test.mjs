@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { DAY, ask, letter, logIn, now, once_a_day, packed, pair, place, roblox } from './cloudflare.mjs';
+import { isNewer } from '../worker/updates.js';
+import { DAY, ask, close, letter, logIn, now, once_a_day, open, packed, pair, place, releases, roblox } from './cloudflare.mjs';
 
 const ROBLOX = place().ROBLOX;
 const own = /KEY = (\{[^}]+\})/.exec(readFileSync(new URL('../worker/roblox.js', import.meta.url), 'utf8'))[1];
@@ -209,6 +210,37 @@ test('too often', async () => {
   assert.deepEqual(await ask(env, 'GET /mine', { key }), [429, { error: 'too often' }]);
   env.MINE_RATE_LIMIT = { limit: async () => assert.fail('it has a problem itself') };
   assert.equal((await ask(env, 'GET /mine', { key }))[0], 200);
+});
+
+test('everybody hears at once that there is a new version', async () => {
+  const env = place();
+  const about = (version) => ({ version, updatedAt: '2026-12-31T15:00:00.000Z', size: 5, sha256: 'f'.repeat(64) });
+  for (const version of ['0.39', '0.40', '0.41', '0.100']) releases[version] = about(version);
+  const publish = (version) => ask(env, 'POST /newest', { body: { version } });
+  const [zoe, bob] = [await logIn(env), await logIn(env, { sub: '99', name: 'Bob', preferred_username: 'bob' })];
+  const [hers, his, old] = [await open(env, zoe, '0.39'), await open(env, bob, '0.39'), await open(env, bob)];
+  const news = (line) => line.heard.filter((one) => !one.trades).map((one) => one.newest);
+  assert.deepEqual(await publish('0.40'), [200, { version: '0.40' }]);
+  assert.deepEqual([news(hers), news(his), news(old)], [[about('0.40')], [about('0.40')], []]); // an old app can't take that
+  assert.equal(old.heard.length, 1);
+
+  for (const version of ['0.40', '0.39']) assert.equal((await publish(version))[0], 200); // it's said already, or it's older
+  assert.deepEqual(await publish('0.99'), [409, { error: 'GitHub said 404' }]); // somebody made that up
+  for (const wrong of ['', '1', 'x', '0.41/../v0.41', undefined, null, 5]) assert.deepEqual(await publish(wrong), [400, { error: 'this is not a version' }]);
+  assert.equal((await ask(env, 'POST /newest'))[0], 400);
+  assert.deepEqual([news(hers).length, news(his).length], [1, 1]);
+
+  await close(env, his);
+  await publish('0.41');
+  assert.deepEqual([news(hers).at(-1), news(his).length], [about('0.41'), 1]);
+  for (const [version, hears] of [['0.40', [about('0.41')]], ['0.41', []], ['0.42', []], ['x', []], [undefined, []]]) {
+    const line = await open(env, bob, version); // who wasn't there hears it when HiveHub opens
+    assert.deepEqual(news(line), hears, version);
+    await close(env, line);
+  }
+  await publish('0.100');
+  assert.equal(news(hers).at(-1).version, '0.100');
+  assert.deepEqual([isNewer('0.100', '0.99'), isNewer('1.00', '0.100'), isNewer('0.99', '0.100'), isNewer('0.99', '1.00'), isNewer('0.40', '0.40')], [true, true, false, false, false]);
 });
 
 test('everything else', async () => {
