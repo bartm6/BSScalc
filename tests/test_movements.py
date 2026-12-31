@@ -12,7 +12,8 @@ from hivehub.tools import Finished, Tools
 
 YELLOW, BLACK, RED, CROSS, LABEL = (255, 232, 93), (18, 17, 10), (224, 62, 52), (252, 75, 60), (223, 193, 133)
 PLACE = (1, 0, 0)  # where the hive is
-CARD = 805, 316  # the left top corner of the card, in a window of 1920 x 1080
+CARD = 805, 270  # the left top corner of the card, in a window of 1920 x 1080
+MIDDLE = CARD[0] + 155, CARD[1] + 204  # and its middle. The fourth bee of the third column is right behind that
 
 PRETEND = """
 def nothing():
@@ -29,7 +30,7 @@ def collect_stickers():
 case_beequips = storage_beequips = collect_stickers
 
 def find_hive():
-    return [look(), 1, 0, 0, [2] * 5]
+    return [look(), 1, 0, 0, slots_there]
 
 def level_in(column, row, before=True):
     return 0
@@ -54,15 +55,16 @@ def add_beequip(column, row, p):
 
 class Hive:
     """`bees` are [text about it, bond, beequip] by their (column, row). `answer` is how long the game's server needs, `old`
-    how long the last card is still there after that, and `deaf` how long the game doesn't notice the mouse after a card."""
+    how long the last card is still there after that, `deaf` how long the game doesn't notice the mouse after a card, and `closing`
+    how long a card gets smaller until it's gone in its middle."""
 
-    def __init__(self, bees, answer=0.12, old=0.0, deaf=0.0):
-        self.bees, self.answer, self.old, self.deaf = bees, answer, old, deaf
+    def __init__(self, bees, answer=0.12, old=0.0, deaf=0.0, closing=0.15):
+        self.bees, self.answer, self.old, self.deaf, self.closing = bees, answer, old, deaf, closing
         self.words = sorted({word for text, _, beequip in bees.values() for word in (text, beequip) if word})
         self.now, self.mouse, self.over, self.since = 100.0, (0, 0), None, 0.0
         self.card = self.last_card = self.beequip = self.last_beequip = None
         self.opened = self.shut = self.asked = 0.0
-        self.moves, self.clicks, self.seconds = [], [], []
+        self.moves, self.clicks, self.times, self.seconds = [], [], [], []
 
     # ---------- the window, and its clock
 
@@ -87,10 +89,15 @@ class Hive:
                 return place
         return None
 
+    def left_of_it(self):
+        """How big a card still is that is closing, from 1 to 0."""
+        return max(0, 1 - (self.now - self.shut) / self.closing) if self.card is None else 0
+
     def move_mouse(self, x, y):
         self.moves.append((x, y))
         self.mouse = x, y
-        if self.now > self.shut + self.deaf and self.card is None:
+        on_it = abs(x - MIDDLE[0]) < 155 * self.left_of_it() and abs(y - MIDDLE[1]) < 204 * self.left_of_it()
+        if self.now > self.shut + self.deaf and self.card is None and not on_it:
             place = self.cell(x, y)
             if place != self.over:
                 self.over, self.since = place, self.now
@@ -112,6 +119,7 @@ class Hive:
             self.card, self.opened = self.cell(x, y), self.now + self.answer
             what = f"bee {self.card}"
         self.clicks.append(what)
+        self.times.append(self.now)
 
     # ---------- what it looks like
 
@@ -120,7 +128,7 @@ class Hive:
         pixels = np.full((high, wide, 3), (209, 205, 155), np.uint8)
 
         def box(left, top, w, h, colour, words=""):
-            left, top = int(left) - x, int(top) - y
+            left, top, w, h = int(left) - x, int(top) - y, int(w), int(h)
             pixels[max(0, top) : max(0, top + h), max(0, left) : max(0, left + w)] = colour[::-1]
             if words:  # every text has its own colour, so that nothing has to be read
                 box(left + x + 30, top + y + 6, 100, h - 11, (0, 40 + 15 * self.words.index(words), 200))
@@ -144,6 +152,10 @@ class Hive:
             if beequip:
                 box(left, middle - tall / 2 + 32, 200, 38, BLACK)
                 box(left + 8, middle - tall / 2 + 38, 184, 28, (150, 110, 80), beequip)
+        k = self.left_of_it()
+        if k:
+            box(MIDDLE[0] - 155 * k, MIDDLE[1] - 204 * k, 310 * k, 408 * k, (255, 234, 109))
+            box(MIDDLE[0] - 155 * k, MIDDLE[1] - 204 * k, 38 * k, 38 * k, RED)
         if self.beequip and self.now > self.asked:
             box(0, 169, 306, 760, (150, 160, 170))
             box(268, 177, 32, 30, CROSS)
@@ -158,8 +170,8 @@ class Hive:
         return self.words[(int(found[0][1]) - 40) // 15] if len(found) else ""
 
 
-def collect(hive):
-    """What the window knows about every bee after the macro."""
+def collect(hive, slots=(2, 2, 2, 2, 2)):
+    """What the window knows about every bee after the macro. `slots` are how many are unlocked in every column."""
     cells = {}
 
     def tell(name, **details):
@@ -170,11 +182,11 @@ def collect(hive):
     tools = Tools(hive, hive, None, threading.Event(), tell)
     tools.clock, tools.wait, tools.line, tools.lit = hive.clock, hive.wait, hive.line, lambda *_: False
     first, last = files.built_in().split("# ---------- what it does")
-    macro = Macro(f"{first}{PRETEND}\nbees = {list(hive.bees)}\n{last}", Tools.names())
+    macro = Macro(f"{first}{PRETEND}\nbees, slots_there = {list(hive.bees)}, {list(slots)}\n{last}", Tools.names())
     with pytest.raises(Finished) as end:
         macro.play(tools.words(), lambda: None, tools.close)
     assert not tools.mishaps and (end.value.ok, end.value.detail) == (True, "")
-    return {place: cell for place, cell in cells.items() if place[1] > 7}
+    return {place: cell for place, cell in cells.items() if place[1] > 9 - slots[place[0]]}
 
 
 BEES = {
@@ -215,3 +227,15 @@ def test_a_game_that_does_not_notice_the_mouse_right_after_a_card():
     assert len(hive.clicks) == 2 * len(BEES) + 2 * 4
     tiny = [n for n, (a, b) in enumerate(zip(hive.moves, hive.moves[1:])) if 0 < np.hypot(*np.subtract(a, b)) < 5]
     assert 1 <= len(tiny) <= 3 and tiny[-1] < 12  # only at the first bees
+
+
+@pytest.mark.parametrize("closing", [0.1, 0.2, 0.3])
+def test_the_bee_behind_the_middle_of_the_card(closing):
+    """There the last bit of a card that closes is still in front of it. So the mouse waits for that, and not much longer than for the others."""
+    names = "Rad", "Shy", "Fire", "Cool", "Lion", "Honey", "Bear", "Demo"
+    hive = Hive({(2, row): [f"{name} Bee (Lvl {row + 4})", 25 * row, ""] for row, name in enumerate(names, 2)}, closing=closing)
+    cells = collect(hive, (2, 2, 8, 2, 2))
+    assert [cells[2, row]["Bee"] for row in range(2, 10)] == list(names)
+    assert not [1 for a, b in zip(hive.moves, hive.moves[1:]) if 0 < np.hypot(*np.subtract(a, b)) < 5]  # so no tiny push was needed
+    waits = [after - before for before, after in zip(hive.times[1::2], hive.times[2::2])]  # from the red X to the next bee
+    assert max(waits) < min(waits) + max(0.1, closing)

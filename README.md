@@ -299,6 +299,11 @@ It goes over the hive once. Pointing at a bee shows its name, level, star, mutat
 shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. The green
 checks in the Index say what is in your Sticker Stack. It also does that when something went wrong with the hive.
 
-Last come the beequips that no bee wears. In your Beequip Case it clicks on each of them, reads it and closes it with the red X.
-Then it walks to the Beequip Storage: straight away from the hives, and then along them until the game says that E opens it. There
-it does the same. When one of those two doesn't work out, you keep what was there before.
+Last come the beequips that no bee wears. In your Beequip Case it clicks on the icon of each of them, reads it and closes it with
+the red X. In the Beequip Storage it does the same. When one of those two doesn't work out, you keep what was there before.
+
+That storage is straight across from the sixth hive, the last one at the left. So your character goes along the hives to that one,
+and then straight back until the game says that E opens it. The chest is behind that place, so it can't run past it. On the way it
+counts the hives by what the game says at each of them. A free hive says nothing, so it also reads your speed all the time and
+keeps track of how far it walked. When you already had a hive before you clicked Inspect hive, the macro doesn't know which one that
+is. Then your character starts again in front of it, goes straight back, and from there to the left.

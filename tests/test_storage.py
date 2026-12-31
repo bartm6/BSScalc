@@ -78,7 +78,7 @@ class Shown(Pretend):
             self.open = False
         else:
             number, below = divmod(y - TOP - self.head + self.at, 90)
-            hit = 0 <= number < len(self.all) and below < 80 and x < 320
+            hit = 0 <= number < len(self.all) and 10 < below < 70 and 13 < x < 67  # on its icon, because the name does nothing
             self.clicks.append(self.all[int(number)][1] if hit else "beside it")
             self.one = int(number) if hit else None
 
@@ -163,16 +163,26 @@ def test_when_it_missed_one():
 
 
 class Hives(Pretend):
-    """Your character near the hives. Everything is in tiles: how far it is to the right of the start, and from there to the hives. `turned`
-    is whether the camera looks away from the hives, `late` how long the game shows a text too late, and `there` where the circle is."""
+    """Your character near the hives. Everything is in tiles, measured in pictures of the game: `x` is how far it is to the right of the
+    sixth hive, and `y` how far away from the hives. `turned` is whether the camera looks away from them, `boosts` are [after how many
+    seconds of walking, your new speed], `late` is how long the game shows a text too late, `free` are the hives of nobody, and `block`
+    is something that stands in the way."""
 
     RESPAWN = 2.1
+    STORAGE, BEAR = (1.6, 14.1), (10.6, 11)
+    THINGS = (-99, 99, -99, -4.4), (-99, 99, 18.4, 99), (-2.1, 3.3, 15.7, 99), (-9.4, -4.6, -99, 1), (-16.2, -15.8, -99, 7.3), (-16.2, -15.8, 11.6, 99), (-99, -24, -99, 99)
+    # the hives, the fence, the chest, the steps beside the sixth hive, and the shop with a door in it
 
-    def __init__(self, hive, turned=False, speed=33.35, late=0.3, there=(-26.0, 4.9), yellow=True, wall_too=False, storage=True):
-        self.hive, self.turned, self.speed, self.late, self.there, self.yellow, self.wall_too, self.storage = hive, turned, speed, late, there, yellow, wall_too, storage
-        self.x, self.y = 18.4 - 9.2 * (hive - 1), 14.5
-        self.view, self.held, self.pressed, self.menu, self.dead, self.seen = True, [], [], 0, None, [(0, "hive")]
-        self.panel, self.starts = False, 0
+    def __init__(self, hive, turned=False, speed=33.35, boosts=(), late=0.2, free=(), block=None, yellow=True, storage=True, off=(0, 0)):
+        self.hive, self.turned, self.speed, self.boosts, self.late, self.free = hive, turned, speed, list(boosts), late, free
+        self.things, self.yellow, self.storage = [*self.THINGS, *([block] if block else [])], yellow, storage
+        self.x, self.y = 9.2 * (6 - hive) + off[0], off[1]
+        self.view, self.held, self.pressed, self.menu, self.dead, self.seen, self.notes = True, [], [], 0, None, [(0, "")], []
+        self.panel, self.starts, self.walked = False, 0, 0
+
+    def can_stand(self, x, y):
+        beside_the_bear = np.hypot(x - self.BEAR[0], y - self.BEAR[1]) > 1
+        return beside_the_bear and not any(left - 0.4 < x < right + 0.4 and top - 0.4 < y < bottom + 0.4 for left, right, top, bottom in self.things)
 
     def wait(self, seconds):
         end = self.now + max(0.0002, seconds)
@@ -180,12 +190,15 @@ class Hives(Pretend):
             step = min(0.005, end - self.now)
             self.now += step
             if self.dead and self.now > self.dead + self.RESPAWN:
-                self.dead, self.x, self.y = None, 18.4 - 9.2 * (self.hive - 1), 14.5
-            if not self.view and not self.dead and not self.menu:
-                way, keys = (-1 if self.turned else 1) * step * self.speed / 4, self.held
-                far = way / max(1, np.hypot(("d" in keys) - ("a" in keys), ("w" in keys) - ("s" in keys)))
-                self.x += far * (("d" in keys) - ("a" in keys))
-                self.y = min(18.7, max(-1.5, self.y + far * (("w" in keys) - ("s" in keys))))
+                self.dead, self.x, self.y = None, 9.2 * (6 - self.hive), 0
+            right, back = ("d" in self.held) - ("a" in self.held), ("s" in self.held) - ("w" in self.held)
+            if (right or back) and not self.view and not self.dead and not self.menu:
+                self.walked += step
+                while self.boosts and self.walked > self.boosts[0][0]:
+                    self.speed = self.boosts.pop(0)[1]
+                far = (-1 if self.turned else 1) * step * self.speed / 4 / np.hypot(right, back)
+                self.x += far * right * self.can_stand(self.x + far * right, self.y)
+                self.y += far * back * self.can_stand(self.x, self.y + far * back)
             if self.zone() != self.seen[-1][1]:
                 self.seen.append((self.now, self.zone()))
 
@@ -193,10 +206,16 @@ class Hives(Pretend):
         """What the game says something about."""
         if self.dead:
             return ""
-        if self.storage and np.hypot(self.x - self.there[0], self.y - self.there[1]) < 2.8:
+        if self.storage and np.hypot(self.x - self.STORAGE[0], self.y - self.STORAGE[1]) < 2.6:
             return "storage"
-        near = abs(self.x - (18.4 - 9.2 * (self.hive - 1))) < 3 and 11 < self.y < (19 if self.wall_too else 17)
-        return "hive" if near else ""
+        if np.hypot(self.x - self.BEAR[0], self.y - self.BEAR[1]) < 2.9:
+            return "bear"
+        if self.x < -17 and 5 < self.y < 14:
+            return "shop"
+        hive = 6 - round(self.x / 9.2)
+        if not 1 <= hive <= 6 or np.hypot(self.x - 9.2 * (6 - hive), self.y) > 3.2:
+            return ""
+        return "yours" if hive == self.hive else "" if hive in self.free else f"hive {hive}"
 
     @property
     def shown(self):
@@ -212,7 +231,7 @@ class Hives(Pretend):
             self.menu = 2
         elif key == "enter" and self.menu == 2:
             self.menu, self.dead, self.starts = 0, self.now, self.starts + 1
-        elif key == "r" and self.zone() == "hive":
+        elif key == "r" and self.zone() == "yours":
             self.view = not self.view
         elif key == "e" and self.zone() == "storage":
             self.panel = True
@@ -222,17 +241,21 @@ class Hives(Pretend):
             self.held.remove(key)
 
     def picture(self, x, y, wide, high):
-        self.now += 1 / 60
+        self.wait(1 / 60)
         return np.zeros((2, 2, 3), np.uint8)
 
     def line(self, picture, sure=False):
         self.wait(0.02)
-        return "Exit Hive View" if self.view else "View Hive" if self.shown == "hive" else ""
+        return "Exit Hive View" if self.view else "View Hive" if self.shown == "yours" else ""
 
     def read(self, picture, shortest=0, longest=99999):
         said = self.shown  # reading takes a moment, and then your character is somewhere else
-        self.wait(0.08)
-        return [Line(words, 0, 0, 9, 9) for words in {"storage": ("E", "Open Beequip Storage"), "hive": ("R", "Exit Hive View" if self.view else "View Hive")}.get(said, ())]
+        self.wait(0.04)
+        words = {
+            "": (), "storage": ("E", "Open Beequip Storage"), "bear": ("E", "Talk to Bee Bear"), "shop": ("E", "Open Shop"),
+            "yours": ("To Make Honey, Collect Pollen", "From Flower Fields", "R", "View Hive"), "hive 3": ("Somebody3 hasn't", "unlocked Trading"),
+        }  # fmt: skip
+        return [Line(one, 0, 0, 9, 9) for one in words.get(said, ("Send Trade Request to", "E", f"Somebody{said[-1:]}"))]
 
     def colour(self, picture, x, y):
         if picture.x == 6:
@@ -241,59 +264,74 @@ class Hives(Pretend):
             return [20, 20, 20] if y < 12 or y > 26 else [90, 90, 90] if self.dead else [220, 220, 220]
         return [220, 175, 60] if self.yellow and not self.turned else [120, 170, 220]
 
-    def go(self, my_hive=None, in_place=False):
+    def number(self, text):
+        self.wait(0.02)
+        return self.speed
+
+    def go(self, my_hive=None):
+        """`my_hive` is the number of it when the macro found it. Without that you already had one."""
         start = self.now
-        question = f"""def walking_speed():
-    return {self.speed}
-def read_speed():
-    return None
+        question = f"""def read_speed():
+    return number("your speed")
+walking_speed = read_speed
 def settings(wanted):
     return True
-my_hive, in_place, speeds = {my_hive}, {in_place}, [0]
+my_hive, in_place, speeds = {my_hive}, {my_hive is not None}, [0]
 add(Right=go_to_storage())"""
-        found = self.play(question, line=self.line, read=self.read, colour=self.colour, share=lambda picture, *_: float(self.panel and picture.x == 268))
+        here = dict(line=self.line, read=self.read, colour=self.colour, number=self.number, note=self.notes.append)
+        right = self.play(question, **here, share=lambda picture, *_: float(self.panel and picture.x == 268))["Right"]
         assert not self.held
-        return found["Right"], self.now - start
+        assert {zone for key, zone in self.pressed if key == "e"} <= {"storage", ""}  # the game can still say it when your character is past it
+        return right, self.now - start
 
 
 @pytest.mark.parametrize("hive", range(1, 7))
-@pytest.mark.parametrize("turned", [False, True])
-def test_the_way_to_the_storage(hive, turned):
-    """From every hive, also when the camera looks the other way after a new start."""
-    here = Hives(hive, turned)
-    right, seconds = here.go()
-    assert right and here.starts == 1 and seconds < 14
-    assert [zone for key, zone in here.pressed if key == "e"] == ["storage"], "it only presses E there"
-
-
-def test_a_hive_that_the_macro_found():
-    """Then it knows where that is, and the character doesn't have to start again."""
-    for hive in range(1, 7):
-        here = Hives(hive)
-        right, seconds = here.go(hive, True)
-        assert right and not here.starts and seconds < 9
+@pytest.mark.parametrize("free", [(), (2, 5), (3, 4, 6), (1, 2, 3, 4, 5, 6)])
+def test_along_the_hives(hive, free):
+    """To the sixth one and then straight back. Your character doesn't have to start again, and free hives say nothing."""
+    here = Hives(hive, free=free)
+    right, seconds = here.go(hive)
+    assert right and not here.starts and seconds < 9
+    assert [zone for key, zone in here.pressed if key == "e"] == ["storage"]
+    counted = [f"'{one} taken" in here.notes[-1] for one in range(1, 7)]
+    assert counted == [hive < one < 6 and one not in free for one in range(1, 7)]  # it stops just before the sixth says something
 
 
 @pytest.mark.parametrize("more", [
-    {"speed": 18}, {"speed": 60}, {"late": 0.1}, {"late": 0.5, "speed": 45}, {"there": (-28.5, 4.4)}, {"there": (-24.5, 5.5)}, {"yellow": False}, {"wall_too": True},
+    {"speed": 18}, {"speed": 66.7}, {"speed": 66.7, "late": 0.35}, {"late": 0.05}, {"speed": 43.36, "boosts": [(0.5, 52), (1.4, 60.7)]},
+    {"speed": 60, "boosts": [(0.8, 40)]}, {"boosts": [(0.3, 50), (1, 25), (2, 66)]}, {"off": (1.5, 0.7)}, {"off": (-1.5, -0.7)},
 ])  # fmt: skip
-def test_other_ways(more):
-    for hive, turned in ((2, False), (3, True), (6, False), (6, True)):
-        here = Hives(hive, turned, **more)
-        assert here.go()[0], (hive, turned)
-        assert {zone for key, zone in here.pressed if key == "e"} <= {"storage", ""}  # the game can still say it when your character is past it
+def test_your_speed_does_not_matter(more):
+    """Also not when it changes on the way, and not when your character didn't stand exactly in the middle."""
+    for hive in range(1, 7):
+        here = Hives(hive, free=(4,), **more)
+        assert here.go(hive)[0] and not here.starts, hive
 
 
-@pytest.mark.parametrize("y", [1.0, 9.0])
-def test_a_circle_somewhere_else(y):
-    """When it isn't as far from the hives as the macro thinks, the second time it also looks beside that way."""
-    for hive, turned in ((1, True), (6, False)):
-        here = Hives(hive, turned, there=(-26.0, y))
-        assert here.go()[0] and here.starts == 2, (hive, turned)
+def test_the_wrong_hive():
+    """When it goes back at the wrong place, it looks beside that. Straight across from the fifth hive that bear is in the way."""
+    for thinks, starts in ((3, 0), (5, 1)):
+        here = Hives(4)
+        assert here.go(thinks)[0] and here.starts == starts
+
+
+@pytest.mark.parametrize("hive", range(1, 7))
+@pytest.mark.parametrize("more", [{}, {"turned": True}, {"yellow": False}, {"speed": 66.7}, {"speed": 20, "turned": True}])
+def test_a_hive_that_you_already_had(hive, more):
+    """Then it doesn't know the number of it. So it starts in front of it, goes straight back, and then to the left."""
+    here = Hives(hive, **more)
+    assert here.go()[0] and here.starts == 1
+
+
+def test_something_in_the_way():
+    """Then it comes from the other side."""
+    for hive, turned in ((1, True), (3, False), (5, False)):
+        here = Hives(hive, turned, block=(7, 8, 12.5, 18.4))
+        assert here.go()[0] and here.starts == 2, hive
 
 
 def test_when_it_is_not_there():
     """Then it doesn't press E, and it stops looking."""
     here = Hives(4, storage=False)
-    right, seconds = here.go()
-    assert not right and "e" not in [key for key, _ in here.pressed] and here.starts == 2 and seconds < 60
+    right, seconds = here.go(4)
+    assert not right and "e" not in [key for key, _ in here.pressed] and here.starts == 1 and seconds < 60

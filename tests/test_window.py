@@ -705,6 +705,7 @@ def test_a_new_version_slides_in(window, monkeypatch):
     window.grab()
     assert len(prompt.lines) == 2 and prompt.button.isVisible() and window.go.isEnabled()
     assert prompt.rect().contains(prompt.button.geometry())
+    assert prompt.mask().boundingRect().height() == prompt.height()  # all of it shows, also with more lines
     window._on_updated()
     assert done == ["install", "start again", "quit"]
 

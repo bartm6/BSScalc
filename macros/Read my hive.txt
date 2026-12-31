@@ -169,7 +169,7 @@ speed_line = None  # where the speed is on the screen, while the tab is open
 def read_speed():
     # the number behind Movespeed, when two looks agree about it
     found = number(line(look(212 * s, speed_line[0], 88 * s, speed_line[1]), sure=True))
-    return found if found and 10 <= found < 100 else None
+    return found if found and 10 <= found < 200 else None
 
 def find_speed():
     # looks for the line with Movespeed in the tab
@@ -223,9 +223,10 @@ def arrived():
     # the keys are down, and works out how far there is still to go.
     global to_go, last_look, speed
     now = clock()
-    to_go -= (now - last_look) * speed
+    one_look = now - last_look
+    to_go -= one_look * speed
     last_look = now
-    if to_go < speed * 0.12:  # there is no time for another look
+    if to_go < speed * max(0.12, 1.3 * one_look):  # there is no time for another look
         wait(max(0, to_go / speed))
         return True
     speed = read_speed() or speed
@@ -250,7 +251,7 @@ def hive_here(seconds=0):
         text = next_to_keys(-230, 460)
         if has("Claim Hive", text):
             return "free"
-        if has("Trade Request", text):
+        if has("Trade Request", text) or has("Trading", text):  # in red it says that this one can't trade
             return "taken"
         if clock() - start >= seconds:
             return ""
@@ -724,6 +725,15 @@ def has_level(column, row):
         if 4 <= level <= 30 and level not in [7, 11, 22]:
             return True
     return False
+
+def card_out_of_the_way(column, row):
+    # A card that closes gets smaller, until the last bit of it is gone in the middle of where it was. As long as that is in front of
+    # a bee, the game doesn't notice the mouse there. So for the bees around that middle it waits until their cell looks like before.
+    x, y = middle_of(column, row)
+    if abs(x - middle) < 120 * u and abs(y - panel_y - 306 * u) < 200 * u:
+        p = inside_of(column, row)
+        while clock() - shut_at < 0.5 and alike(p, look(p.x, p.y, p.w, p.h), 40) < 0.9:
+            wait(0.004)
 
 def point_at(column, row, seconds):
     # Points at a bee, and gives a picture of the text about it, or None when there is none. That text is next to the hive,
@@ -1470,7 +1480,7 @@ def collect_stickers():
 # ---------- the beequips that no bee wears
 
 # Those are in the Beequip Case, and in the Beequip Storage near the hives. Both show a list in the same way. It only clicks on
-# the beequips in that list, and on the red X of what opens then. So never on a button such as Upgrade, Discard or Use Wax.
+# the icons in that list, and on the red X of what opens then. So never on a button such as Upgrade, Discard or Use Wax.
 
 mint = [138, 255, 201]  # at the top of such a list
 leaf = [113, 209, 164]  # behind the pictures in it
@@ -1550,13 +1560,13 @@ def scrolled(before, after, expected):
     return max(ways)[2] if ways else gone
 
 def look_in_list(p, top):
-    # Clicks on this beequip in the list, takes a picture of the screen that opens, and goes back to the list with the red X. Gives
-    # that picture and the name of the beequip, or None.
+    # Clicks on the icon of this beequip in the list, because its name does nothing. Takes a picture of the screen that opens, and goes
+    # back to the list with the red X. Gives that picture and the name of the beequip, or None.
     name = beequip_name(part(p, 97 * s, top + s, 221 * s, 30 * s))
     screen = None
     for tries in range(3):
         if list_is_there(top):  # when something else is open, a click there could do something else
-            click(208 * s, top + 16 * s, quick=quick and not tries)
+            click(40 * s, top + 40 * s, quick=quick and not tries)
         screen = beequip_screen({"beequip": name or "?"}, max(0.9, answer + 0.6) + 0.4 * tries, tries > 0)
         if screen:
             break
@@ -1688,12 +1698,19 @@ def case_beequips():
 
 # ---------- walking to the Beequip Storage
 
-# That is a chest near the hives, in front of the fence. When you look at the hives it's behind you, and straight behind the last
-# hive at the left. Before it is a circle, and there E opens it. So it goes straight away from the hives until it's as far as that
-# circle, and then along the hives until the game says what E does.
-to_circle = 9.6  # tiles from the middle of the place in front of a hive to the middle of that circle, straight away from the hives
-to_wall = 4.2  # tiles from there to the hive itself
+# That is a chest in front of the fence, right across from the sixth hive, which is the last one at the left. Before it is a circle,
+# and there E opens it. So your character goes along the hives to the sixth one, and from there straight back until the game says
+# what E does. The chest is behind that circle, so it can't run past it, no matter how fast it is.
+# On the way it counts the hives by what the game says at each of them. A free hive says nothing when you already have one, so it also
+# keeps track of how far it walked. Your bees can make you faster on the way, and that counts too.
+# All of this is in tiles, and "away" is from the middle of the place in front of a hive.
 last_hive = 6
+near_hive = 3.2  # so close to the middle of that place the game says something about the hive
+to_wall = 4.2  # from there to the hive itself
+to_circle = 15  # how far away the circle is, and a bit more, because behind it the chest is in the way anyhow
+beside = 1.6  # the middle of the circle is so far to the right of the middle of the sixth hive
+to_door = 9.4  # how far away the door of the shop is. On the way to the left nothing stands in front of it
+to_shop = 17  # and so far to the left of the sixth hive the game starts to say something about the shop
 
 def says_storage(seconds=0):
     # the game shows that a moment too late
@@ -1752,44 +1769,111 @@ def sees_hives():
     return yellows > 48
 
 def leave_hive(careful):
-    # Goes from your hive to as far as the circle. After a new start the camera looks straight at the hives or straight away from them.
-    # Gives whether it looks away from them, because then everything is the other way round.
-    walk("s", to_circle)
+    # Goes straight away from your hive, until it's as far as that door. After a new start the camera looks straight at the hives or
+    # straight away from them. So this gives the keys that go to the left, to the right, further away from the hives and closer to
+    # them. When it has to be careful, it also goes back to look whether it really came from the hive.
+    walk("s", to_door)
     if beside_hive(0.7):  # it walked against your hive
-        walk("w", to_circle + to_wall)
-        return True
+        walk("w", to_door + to_wall)
+        return ["d", "a", "w", "s"]
     if not careful and sees_hives():
-        return False
+        return ["a", "d", "s", "w"]
     walk("w", 4.5)  # from your hive that is back to the place in front of it
     start = clock()
     while not beside_r() and clock() - start < 0.7:
         wait(0.02)
     if beside_r():
-        walk("w", to_circle + to_wall - 4.5)
-        return True
+        walk("w", to_door + to_wall - 4.5)
+        return ["d", "a", "w", "s"]
     walk("s", 4.5)
-    return False
+    return ["a", "d", "s", "w"]
 
 opposite = {"w": "s", "s": "w", "a": "d", "d": "a"}
 way_back = "d"  # the key that goes back to where your character came from
 at_circle = False  # whether the game said what E does there
+looks = 0  # how often it looked what the game says
 
 def reached_circle():
-    global at_circle
-    at_circle = at_circle or says_storage()
-    return at_circle
+    # what the game says is the most important here, so it only looks at your speed every third time
+    global at_circle, looks
+    at_circle = says_storage()
+    looks += 1
+    return at_circle or looks % 3 == 0 and arrived()
 
 def look_for_circle(key, tiles):
     # walks this way until the game says what E does, and not further than this
-    global way_back
-    if not reached_circle():
+    global way_back, at_circle, to_go, last_look
+    if not at_circle:
         way_back = opposite[key]
-        hold(key, tiles * 4 / speed, until=reached_circle)
+        to_go = tiles * 4
+        last_look = clock()
+        hold(key, 30, until=reached_circle)
+        at_circle = at_circle or says_storage(0.3)
+
+whole = 0  # how far it goes along the hives, just like to_go
+said = ""  # what the game said about a hive at the last look
+passed = 0  # how many hives it came to
+counted = []  # those hives, for the log
+
+def counting():
+    # Like arrived(), and it also looks what the game says. When that starts to say something, your character just came to the next
+    # hive, or to one after that when a free one said nothing. The game shows it 0.1 to 0.35 seconds late. When the distance that it
+    # walked doesn't fit with that, the game is right.
+    global to_go, said, passed
+    if arrived():
+        return True
+    tiles = (whole - to_go + (clock() - last_look) * speed) / 4
+    before, said = said, hive_here()
+    if said and not before and my_hive + passed < last_hive:
+        starts = [hive * apart - near_hive for hive in range(passed + 1, last_hive - my_hive + 1)]
+        fits = [min(max(tiles, one + 0.1 * speed / 4), one + 0.35 * speed / 4) for one in starts]
+        best = min(fits, key=lambda one: abs(one - tiles))
+        passed += fits.index(best) + 1
+        counted.append(f"{my_hive + passed} {said} after {tiles:.1f}, off by {tiles - best:.1f}")
+        to_go += (tiles - best) * 4
+    return False
+
+def straight_back(left, right, further, closer):
+    # From somewhere straight across from the circle. The chest or the fence stops your character.
+    look_for_circle(further, 18)
+    if not at_circle:  # so it's beside the circle, and that is a bit closer to the hives
+        walk(closer, 3)
+        look_for_circle(right, 7)
+        look_for_circle(left, 18)
+
+def along_the_hives():
+    # From the hive that the macro found to the sixth one, and from there straight back
+    global whole, to_go, last_look
+    if my_hive < last_hive:
+        whole = to_go = ((last_hive - my_hive) * apart - beside) * 4
+        last_look = clock()
+        hold("a", 30, until=counting)
+    else:
+        walk("d", beside)
+    straight_back("a", "d", "s", "w")
+
+def along_the_fence():
+    # When you already had a hive, it doesn't know which one that is. So then it goes straight back until it's as far from the hives as
+    # the circle, and from there to the left.
+    global at_circle
+    left, right, further, closer = leave_hive(False)
+    walk(further, to_circle - to_door)
+    at_circle = says_storage(0.3)
+    look_for_circle(left, last_hive * apart)
+    look_for_circle(closer, 5)  # when it went too far back, it's now against the side of the chest
+
+def by_the_shop():
+    # Another way, for when that didn't work: to the left until the game says something about the shop. That's always at the same place,
+    # so from there it knows how far to go back until it's across from the circle.
+    left, right, further, closer = leave_hive(True)
+    hold(left, (last_hive * apart + 2 * to_shop) * 4 / speed, until=lambda: has("Open Shop", next_to_keys(-230, 460)))
+    walk(right, to_shop + beside + 0.25 * speed / 4)  # the game shows it a quarter of a second late
+    straight_back(left, right, further, closer)
 
 def open_storage():
     # Only presses E when the game says that it opens the Beequip Storage. When it doesn't say that anymore, your character walked past
-    # the circle.
-    for tries in range(6):
+    # the circle, and then it goes back a bit.
+    for tries in range(9):
         if beequip_list():
             break
         if says_storage(0.5):
@@ -1797,40 +1881,31 @@ def open_storage():
             start = clock()
             while not beequip_list() and clock() - start < 1.2:
                 wait(0.02)
-        elif tries < 5:
-            hold(way_back, 2 * 4 / speed)
+        else:
+            walk(way_back, max(1.2, 0.02 * speed))
     return beequip_list()
 
 def go_to_storage():
     # From your hive to the Beequip Storage, and opens it. Gives whether that worked. The tab with your walking speed stays open on the way.
-    global speed, way_back, at_circle
-    closed = close_hive()
-    if not closed:
-        note("your hive didn't close")
+    global speed, at_circle
+    stands_there = close_hive() and in_place
     for again in [False, True]:
-        if (again or not closed or not in_place) and not start_at_hive():
+        if (again or not stands_there) and not start_at_hive():
             return False
-        found = walking_speed()
-        if not found:
+        speed = walking_speed() or speed
+        if not speed:
             note("the walking speed can't be read")
             return False
-        speed = found
         speeds.append(speed)
-        turned = leave_hive(again)
-        there, home, further, closer = ["d", "a", "w", "s"] if turned else ["a", "d", "s", "w"]
-        way_back = closer
         at_circle = False
-        along = ((last_hive - (my_hive or 1)) * apart + 4) * 1.4  # a bit more, because your speed can go down on the way
         if again:
-            look_for_circle(home, 4)
-        look_for_circle(there, along)
-        if again:  # so it's not as far from the hives as it thought
-            look_for_circle(further, 2.5)
-            look_for_circle(home, along)
-            look_for_circle(closer, 5)
-            look_for_circle(there, along)
+            by_the_shop()
+        elif my_hive and stands_there:
+            along_the_hives()
+        else:
+            along_the_fence()
         settings(False)
-        note(f"at the Beequip Storage: {at_circle}, hive: {my_hive}, speed: {speeds}, turned: {turned}, the game says {[l.text for l in next_to_keys(-230, 460)]}")
+        note(f"at the Beequip Storage: {at_circle}, your hive: {my_hive}, on the way: {counted}, speed: {speeds}, the game says {[l.text for l in next_to_keys(-230, 460)]}")
         if at_circle and open_storage():
             return True
     return False
@@ -1964,6 +2039,7 @@ def do_bee(column, row):
     start = clock()
     x, y = place_of(column, row)
     close_panel(True)  # the mouse stays at the red X until the card of the last bee is gone
+    card_out_of_the_way(column, row)
     wait(rest if clock() - shut_at < 0.6 else 0)
     plain = is_plain(column, row)
     text = point_at(column, row, 0.5 if plain or silent > 2 or seen_before(column, row) else 1.1)

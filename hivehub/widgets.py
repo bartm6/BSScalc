@@ -409,6 +409,8 @@ class Prompt(QWidget):
         """What is still behind that line doesn't show."""
         self.setMask(QRect(0, 0, max(1, self._edge - self.x()), self.height()))
 
+    resizeEvent = moveEvent  # with more lines it gets higher
+
     def follow(self, edge: int) -> None:
         """The window got another size."""
         self._edge = edge
