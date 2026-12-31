@@ -1,4 +1,6 @@
 """The hive combos: the list that comes with the program, their shapes and their cards."""
+import cv2
+import numpy as np
 import pytest
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
@@ -6,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 from hivehub.comb import next_to
 from hivehub.combos import BEE, BEES as BEES_WIDE, HIGH, ON_ICON, Cards, file_name, in_order
 from hivehub.draw import PICTURES
-from hivehub.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos
+from hivehub.facts import BEES, MUTATIONS, combo_named, combos_in, hive_combos, mutation_colour
 
 KNOWN = in_order()
 RED_FACTION = [
@@ -44,6 +46,26 @@ def test_the_icons(app):
         assert not icon.isNull(), combo.name
         assert icon.width() * BEE / ON_ICON < BEES_WIDE, combo.name
         assert not QPixmap(str(PICTURES / "rewards" / f"{file_name(combo.reward)}.png")).isNull(), combo.reward
+
+
+def test_the_icons_show_what_the_bees_need():
+    """A gifted bee has a star at the top right, and a mutated one a sign at the bottom left, in the colour of that mutation."""
+    colours = {bonus.after.strip(" %") for bonus in MUTATIONS}
+    colours = {name: [int(mutation_colour(name)[i : i + 2], 16) for i in (5, 3, 1)] for name in colours}
+    turns = np.radians([30, 90, 150, 210, 270, 330])
+    for combo in KNOWN:
+        icon = cv2.imread(str(PICTURES / "combos" / f"{file_name(combo.name)}.png")).astype(int)  # blue, green and red
+        left, top = min(x for x, _ in combo.at), min(y for _, y in combo.at)
+        for bee, (x, y) in zip(combo.bees, combo.at):
+            x, y = 43.4 + 54.5 * (x - left), 38.1 + 31.7 * (y - top)  # its middle
+            corner = icon[int(y - 28) + 8 : int(y - 28) + 14, int(x + 3) + 18 : int(x + 3) + 22]
+            star = (np.abs(corner - (20, 110, 137)).max(axis=2) < 25).mean() > 0.18  # its dark edge
+            assert star == bee.startswith("Gifted "), (combo.name, bee)
+            sign = icon[(y + 16.2 + 6 * np.sin(turns)).astype(int), (x - 16.3 + 6 * np.cos(turns)).astype(int)]
+            black, colour = sign[::2], sign[1::2]
+            assert (colour.max(axis=1).min() - black.max() > 70) == bool(combo.mutation), (combo.name, bee)
+            if combo.mutation:
+                assert min(colours, key=lambda name: np.abs(np.median(colour, axis=0) - colours[name]).sum()) == combo.mutation, (combo.name, bee)
 
 
 def test_every_combo_has_its_own_shape():
