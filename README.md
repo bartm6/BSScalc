@@ -1,10 +1,11 @@
 # HiveHub
 
 Shows your hive of Bee Swarm Simulator. **Inspect hive** plays a macro in the game that reads every bee, with its
-bond, beequip and hive combo. A click on a bee shows its card, with its hive bonus, bond and abilities. You can also
-change it: click a slot, or the tab Edit on the card of a bee. **Undo** takes back the last 20 things that you changed, one
-by one. **Clear** empties the hive, and **Load hive** shows your own hive again. Collectables has all hive combos, stickers and beequips of the game, with a check on the
-stickers in your Sticker Stack. User has your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
+bond, beequip and hive combo. After that it reads your stickers, and the beequips that no bee wears. A click on a bee
+shows its card, with its hive bonus, bond and abilities. You can also change it: click a slot, or the tab Edit on the card
+of a bee. **Undo** takes back the last 20 things that you changed, one by one. **Clear** empties the hive, and **Load hive**
+shows your own hive again. Collectables has all hive combos, stickers and beequips of the game, with a check on the stickers
+in your Sticker Stack. User has all your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
 Character > Honey shows your total honey over time. With **Log in** it knows who you are on Roblox. Then what you collected
 is also on your other computers, and you can sell it.
 
@@ -54,9 +55,10 @@ program with that name. HiveHub does take the hive, stickers and honey of BBScal
 You log in on Roblox's own page in your browser, so HiveHub never sees your password. After that Roblox tells it your
 number, your name, your username and how your character looks.
 
-With that you also have an account of HiveHub. What Inspect hive finds is kept there: your hive, your Sticker Book and your
-Sticker Stack. On another computer you only have to log in to have it there too. The newest always counts, so it doesn't
-matter on which computer you collected it. Without internet, or when you don't log in, everything stays on your own computer.
+With that you also have an account of HiveHub. What Inspect hive finds is kept there: your hive, the beequips in your Beequip
+Case and in the Beequip Storage, your Sticker Book and your Sticker Stack. On another computer you only have to log in to have it
+there too. The newest always counts, so it doesn't matter on which computer you collected it. Without internet, or when you don't
+log in, everything stays on your own computer.
 
 Roblox knows HiveHub as [one of your apps](https://create.roblox.com/dashboard/credentials?activeTab=OAuthTab). The settings
 there have to be the same as in hivehub/roblox.py:
@@ -147,7 +149,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
 | hivehub/account.py | Log in, and the head of your character, at the top right |
 | hivehub/roblox.py | Asks Roblox who you are |
-| hivehub/mine.py | What is really yours: the hive and the stickers that Inspect hive found the last time |
+| hivehub/mine.py | What is really yours: the hive, beequips and stickers that Inspect hive found the last time |
 | hivehub/cloud.py | Your account and the Market: brings something to Cloudflare, or gets it from there |
 | hivehub/cloud.json | Where that is. `npm run deploy` makes this file |
 | hivehub/safe.py | Locks the key of your account, so that only you can use it |
@@ -292,3 +294,7 @@ when that is slow.
 It goes over the hive once. Pointing at a bee shows its name, level, star, mutation, beequip and combo, and a click on it
 shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. The green
 checks in the Index say what is in your Sticker Stack. It also does that when something went wrong with the hive.
+
+Last come the beequips that no bee wears. In your Beequip Case it clicks on each of them, reads it and closes it with the red X.
+Then it walks to the Beequip Storage: straight away from the hives, and then along them until the game says that E opens it. There
+it does the same. When one of those two doesn't work out, you keep what was there before.

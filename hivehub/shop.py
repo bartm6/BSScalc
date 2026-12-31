@@ -14,7 +14,7 @@ from .facts import Beequip, Sticker
 from .line import Line
 from .listings import BeequipGoods, Choosing, Goods, StickerGoods, YourOffers
 from .market import Offer, Part, Stall, same_beequip
-from .mine import Mine, Worn
+from .mine import Mine, Yours
 from .roblox import Person
 from .selling import MANY, Sale, Selling
 from .shelf import Covered
@@ -60,7 +60,7 @@ class Shop(QObject):
         self._stickers: YourStickers | None = None
         self._selling: dict[Covered, Selling] = {}
         self._choosing: dict[Covered, Choosing] = {}
-        self._then: Callable[[Worn], None] = lambda _: None  # what to do with the beequip that you choose
+        self._then: Callable[[Yours], None] = lambda _: None  # what to do with the beequip that you choose
         self._out: set[int] = set()  # what you unlisted yourself, or what is done
         self._sold: dict[str, tuple[float, list[prices.Sold], str]] = {}  # until when to keep it, what it is, and what it says when that is nothing
         self._looked = 0.0
@@ -235,7 +235,7 @@ class Shop(QObject):
         else:
             self._pay(page, offer, [part._replace(amount=1) for part in offer.wants if part.beequip for _ in range(part.amount)])
 
-    def _pay(self, page: Covered, offer: Offer, needs: list[Part], chosen: tuple[Worn, ...] = ()) -> None:
+    def _pay(self, page: Covered, offer: Offer, needs: list[Part], chosen: tuple[Yours, ...] = ()) -> None:
         """You give what they ask. When that is a beequip and you have more than one that is good enough, you choose one."""
         if len(chosen) == len(needs):
             self.trades.answer(offer, **({"bees": [list(one.place) for one in chosen]} if chosen else {}))
@@ -258,13 +258,13 @@ class Shop(QObject):
             worn = self._which(offer.item, offer.about) if offer.beequip else None
             self._start(page, Sale(offer.item, most, worn and worn.place, wants=offer.wants, **about))
 
-    def _which(self, item: str, about: tuple, used: tuple[Worn, ...] = ()) -> Worn | None:
+    def _which(self, item: str, about: tuple, used: tuple[Yours, ...] = ()) -> Yours | None:
         """The one of your own beequips with this on it."""
         all_ = self._mine.having().beequips
         return next((one for one in all_ if one.name == item and one not in used and same_beequip(one.sold, about)), None)
 
     def _given(self, offer: Offer) -> tuple[Part, ...]:
-        """What you give for it, as far as you still have that. Of a beequip it's known who wears it then."""
+        """What you give for it, as far as you still have that. Of a beequip it's known which one it is then."""
         found, used = [], ()
         for part in offer.wants:
             worn = self._which(part.name, part.about, used) if part.beequip else None
@@ -289,7 +289,7 @@ class Shop(QObject):
         else:
             self._start(page, Sale(name, buying=buying))
 
-    def _choose(self, page: Covered, fits: list[Worn], question: str, nothing: str, then: Callable[[Worn], None]) -> None:
+    def _choose(self, page: Covered, fits: list[Yours], question: str, nothing: str, then: Callable[[Yours], None]) -> None:
         """One of your own beequips. When there is only one, that's the one."""
         if not fits:
             self.says.emit(nothing, INSPECT, False)
@@ -305,7 +305,7 @@ class Shop(QObject):
         self._choosing[page].start(fits, question)
         page.cover(self._choosing[page], "Search a bonus or a bee")
 
-    def _sell(self, page: Covered, one: Icon | Worn) -> None:
+    def _sell(self, page: Covered, one: Icon | Yours) -> None:
         """You clicked on Sell, on one of your own cards."""
         left = self._left(one.sticker.name) if isinstance(one, Icon) else self._beequips.to_sell(one)
         if self._account.person and left <= 0:

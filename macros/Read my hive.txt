@@ -4,7 +4,8 @@
 # Closes the side panel, opens your hive and goes from bee to bee. It points at a bee, which shows its name, level, star,
 # mutation, beequip and hive combo next to the hive. Then it clicks on it for its bond, and opens its beequip. The mouse goes
 # to every place once and stands still there: the bee, its beequip and the red X. Every picture is read right away while it
-# goes on, and is gone after that. After that it goes through your Sticker Book and the Index in there. In the end it closes
+# goes on, and is gone after that. After that it goes through your Sticker Book and the Index in there. As the last thing it reads
+# the beequips that no bee wears: in your Beequip Case, and in the Beequip Storage, where it walks to. In the end it closes
 # everything that it opened.
 
 s = scale()  # 1.5 when Windows is set to 150%
@@ -239,6 +240,8 @@ def walk(keys, tiles):
     hold(keys, 15, until=arrived)
 
 visits = []  # what the game said at each hive, for the log
+my_hive = None  # the number of your hive, when it's one that the macro found. The first one is at the right
+in_place = False  # whether your character stands in the middle in front of your hive, because the macro put it there
 
 def hive_here(seconds=0):
     # What the game says about the hive in front of you: "free", "taken" or nothing. That can take a moment.
@@ -268,6 +271,7 @@ def claim():
 
 def find_free_hive(other_way):
     # Goes from the middle of one hive to the middle of the next one, until there is a free one.
+    global my_hive
     if other_way:  # along the right side, to the first hive
         walk("d", 4)
         walk("w+d", 20)
@@ -283,6 +287,7 @@ def find_free_hive(other_way):
         found = hive_here(0.8)
         visits.append(f"{hive} {found or 'nothing'}")
         if found == "free" and claim():
+            my_hive = hive
             return True
         silent = 0 if found else silent + 1
         if silent == 3:
@@ -290,12 +295,13 @@ def find_free_hive(other_way):
     return False
 
 def go_to_hive():
-    global speed
+    global speed, in_place
     if open_hive(0.25):
         return
     for patience in range(3):  # after the first time it gives a slow game more time
         step("Going to your hive", "Your character starts again at the hives")
         reset(patience)
+        in_place = True
         if open_hive(0.6 + patience):
             return
         step("Going to your hive", "Looking how fast you walk")
@@ -1245,20 +1251,23 @@ def word_button(words, not_words, top, high):
                 return True
     return False
 
+def open_items(tries):
+    # the icon at the top left. The buttons Sticker Book and Beequip Case are above your items
+    close_side_panel()
+    click(icons[0] * s, icons_y)
+    on_the_list()
+    start = clock()
+    while open_tab() != icons[0] and clock() - start < 0.6:
+        wait(0.02)
+    wait(0.1)
+    if tries:
+        scroll(40)  # those buttons are all the way at the top
+        wait(0.2)
+
 def open_book():
-    # the icon at the top left, and then the button Sticker Book above your items
     global list_bottom
     for tries in range(4):
-        close_side_panel()
-        click(icons[0] * s, icons_y)
-        on_the_list()
-        start = clock()
-        while open_tab() != icons[0] and clock() - start < 0.6:
-            wait(0.02)
-        wait(0.1)
-        if tries:
-            scroll(40)  # that button is all the way at the top
-            wait(0.2)
+        open_items(tries)
         if button(35, 215, 121, 40, "Sticker Book") or word_button("Sticker Book", ["Beequip", "Case"], 175, 180):
             on_the_list()
             start = clock()
@@ -1302,6 +1311,7 @@ def settled(before=None):
     return last
 
 came_down = 0  # how many notches of the mouse wheel it went down
+wheel = 0  # how many pixels a list goes down with one notch
 
 def to_the_top(sure=False):
     # Back up as far as it came down. With sure=True it goes on until the list really doesn't move anymore.
@@ -1323,7 +1333,7 @@ def go_through(job, second):
     # From the top to the bottom of the list. Every picture of it goes to job(), with how far it was scrolled by then. It works
     # out how far one notch of the mouse wheel goes. The second time it first makes sure that it's at the top, and takes
     # smaller steps.
-    global came_down
+    global came_down, wheel
     most = 0.3 if second else 0.6  # which part of the list it goes at once
     on_the_list()
     p = to_the_top(True) if second else settled()
@@ -1349,7 +1359,7 @@ def go_through(job, second):
             ends += 1  # it's at the bottom, or the game missed it
         else:
             ends = 1 if gone < 0.8 * notches * step_size else 0  # not as far as it should, so it's almost sure that this is the bottom
-            step_size = step_size or gone / notches
+            step_size = wheel = step_size or gone / notches
             far += gone
             notches = max(1, int(most * new.h / step_size))
             p = new
@@ -1457,10 +1467,396 @@ def collect_stickers():
     return len(index) > 200 and (filled is None or len(in_book) >= filled)
 
 
+# ---------- the beequips that no bee wears
+
+# Those are in the Beequip Case, and in the Beequip Storage near the hives. Both show a list in the same way. It only clicks on
+# the beequips in that list, and on the red X of what opens then. So never on a button such as Upgrade, Discard or Use Wax.
+
+mint = [138, 255, 201]  # at the top of such a list
+leaf = [113, 209, 164]  # behind the pictures in it
+from_one_to_the_next = 90 * s  # how far the beequips in it are apart, and one of them is 80 high
+
+def beequip_list():
+    # whether one of those lists is open
+    return red_cross() and like(colour(look(6 * s, 176 * s, 3 * s, 3 * s), 7 * s, 177 * s), mint)
+
+def in_list(p):
+    # how high the beequips start that are completely on this picture of the list
+    x = 93.5 * s  # between the pictures and the names
+    tops = []
+    y = p.y
+    while y < p.y + p.h:
+        if like(colour(p, x, y), leaf, 10):
+            top = y
+            while top > p.y and like(colour(p, x, top - 1), leaf, 10):
+                top -= 1
+            y = down(p, x, y, leaf, 10)
+            if abs(y - top - 80 * s) < 4 * s:
+                tops.append(top)
+        y += 20 * s
+    return tops
+
+def is_worn(p, top):
+    # on the picture of a beequip that a bee wears, it says Equipped
+    tag = part(p, 8 * s, top + 52 * s, 83 * s, 22 * s)
+    return share(tag, [255, 255, 255], 20) > 0.04 and closest(line(tag), ["Equipped"]) != ""
+
+def slots_used():
+    # how many beequips the game says that there are: "Slots Used: 10 / 11". Or None when it can't read that
+    for l in read(look(10 * s, 215 * s, 180 * s, 95 * s)):
+        found = match("([0-9O]+) ?/ ?[0-9O]+", l.text)
+        if found:
+            return int(number(found[0].replace("O", "0")))
+    return None
+
+def list_is_there(top=None):
+    # whether the beequips in the list are on the screen, or the one that starts at this height
+    tops = in_list(the_list())
+    return tops != [] if top is None else any(abs(one - top) < 3 * s for one in tops)
+
+def whole_list():
+    # a picture of the list, once all of it is there and stands still
+    start = clock()
+    p = settled()
+    while not in_list(p) and slots_used() != 0 and clock() - start < 1.5:
+        wait(0.05)
+        p = settled()
+    return p
+
+def scroll_list(notches, before=None):
+    # Goes down so many notches of the mouse wheel, and gives a picture of it. The mouse has to be on it for that, but not on the picture.
+    global came_down
+    on_the_list()
+    scroll(-notches)
+    came_down += notches
+    off_the_hive()
+    return settled(before)
+
+def scrolled(before, after, expected):
+    # How many pixels the list went down between two pictures, or None. Beequips below each other can look the same, so it compares
+    # everything that is on both pictures.
+    top = int(min(150 * s, 0.3 * before.h))  # the top of the list can stay where it is
+    one, other = [part(p, 0, p.y + top, p.w, p.h - top) for p in [before, after]]
+    gone = moved(one, other)
+    if gone is None or gone < 3:
+        return gone
+    ways = []
+    for more in range(-12, 13):
+        for shift in [round(gone + more * from_one_to_the_next) + beside for beside in [-1, 0, 1]]:
+            high = one.h - shift
+            if shift > 2 and high > 100 * s:
+                same = alike(part(one, 0, one.y + shift, one.w, high), part(other, 0, other.y, other.w, high), 16)
+                ways.append([round(same, 2), -abs(shift - expected), shift])
+    return max(ways)[2] if ways else gone
+
+def look_in_list(p, top):
+    # Clicks on this beequip in the list, takes a picture of the screen that opens, and goes back to the list with the red X. Gives
+    # that picture and the name of the beequip, or None.
+    name = beequip_name(part(p, 97 * s, top + s, 221 * s, 30 * s))
+    screen = None
+    for tries in range(3):
+        if list_is_there(top):  # when something else is open, a click there could do something else
+            click(208 * s, top + 16 * s, quick=quick and not tries)
+        screen = beequip_screen({"beequip": name or "?"}, max(0.9, answer + 0.6) + 0.4 * tries, tries > 0)
+        if screen:
+            break
+    for tries in range(4):
+        if list_is_there() or not red_cross():
+            break
+        click(284 * s, 192 * s, quick=quick and not tries)
+        start = clock()
+        while not list_is_there() and clock() - start < 0.7:
+            wait(0.02)
+    return [screen, name_on_screen] if screen else None
+
+def about_beequip(name, p):
+    b = read_beequip(p)
+    return {
+        "Beequip": name, "BeequipLevel": b["level"], "BeequipColor": b["color"], "BeequipLimit": b["limit"], "BeequipTag": b["tag"],
+        "Potential": b["stars"], "Modifiers": b["bonuses"], "Waxes": b["waxes"], "WaxKinds": b["kinds"],
+    }
+
+def beequips_in_list(where, reopen):
+    # Everything in the open list that no bee wears, from the top to the bottom. Gives [those beequips, whether that is all of them].
+    # When a click closes the list, reopen() opens it again.
+    global list_bottom, came_down, wheel
+    found = []
+    list_bottom = height() - 70 * s
+    came_down = 0
+    off_the_hive()
+    p = whole_list()
+    total = slots_used()
+    if total is None or len(in_list(p)) < total:  # not all of it is on the screen, so first it makes sure that this is the top
+        to_the_top(True)
+        off_the_hive()
+        p = settled()
+        total = slots_used()
+    first = None  # how high the first one is when the list is all the way at the top
+    far = done_now = worn = missed = ends = 0  # far: how many pixels it went down
+    while missed < 4:
+        tops = in_list(p)
+        if first is None and tops:
+            first = tops[0]
+        now = [top for top in tops if round((top + far - first) / from_one_to_the_next) == done_now]
+        if now:
+            done_now += 1
+            step("Inspecting your beequips", f"{where}: {done_now} / {max(total or 0, done_now)}", done_now / max(total or 0, done_now))
+            if is_worn(p, now[0]):
+                worn += 1
+                continue
+            one = look_in_list(p, now[0])
+            if one:
+                later(lambda one=one: found.append(about_beequip(one[1], one[0])))
+            else:
+                missed += 1
+            if not list_is_there():
+                close_side_panel()
+                if not reopen():
+                    break
+            again = settled()
+            for from_top in [False, True]:  # when it went back to the top, it goes down again
+                if alike(p, again, 16) > 0.97:
+                    break
+                notches = came_down
+                came_down = 0 if not from_top else came_down
+                if from_top:
+                    to_the_top(True)
+                again = scroll_list(notches, again)
+            gone = 0 if alike(p, again, 16) > 0.97 else scrolled(p, again, 0)
+            if gone is None:
+                break
+            far += gone
+            p = again
+            continue
+        if first is None or total is not None and done_now >= total or ends == 2:
+            break
+        # the next one isn't completely on the screen yet
+        notches = max(1, int(0.5 * p.h / wheel)) if wheel else 1
+        new = scroll_list(notches, p)
+        gone = scrolled(p, new, notches * wheel)
+        if gone is not None and wheel and gone < notches * wheel - 4 * s:  # not as far as it should, so this is almost surely the bottom
+            lower = scroll_list(3, new)
+            if alike(new, lower, 16) < 0.97:
+                new = lower
+                gone = scrolled(p, new, (notches + 3) * wheel)
+            elif total and in_list(new):  # there the last one is
+                gone = round(first + (total - 1) * from_one_to_the_next - in_list(new)[-1] - far)
+        if gone is None:
+            break
+        ends = ends + 1 if gone < 3 else 0
+        wheel = wheel or gone / notches
+        far += gone
+        p = new
+    if far:
+        to_the_top(True)  # because the red X is there
+        off_the_hive()
+    everything_read()
+    note(f"{where}: {done_now} beequips, and the game says {total}. {worn} are worn, {missed} didn't open")
+    return [found, missed == 0 and (total is None or done_now == total) and len(found) == done_now - worn]
+
+def open_case():
+    # Opens your Beequip Case. Gives None when you don't have one yet.
+    for tries in range(4):
+        open_items(tries)
+        if button(163, 215, 121, 40, "Beequip Case") or word_button("Beequip Case", ["Sticker", "Book"], 175, 180):
+            mouse(350 * s, 125 * s)
+            start = clock()
+            while clock() - start < 1.2:
+                if beequip_list():
+                    return True
+                wait(0.02)
+        elif tries and has("Sticker Book", read(look(0, 175 * s, 306 * s, 180 * s))):
+            return None
+    return False
+
+def case_beequips():
+    # gives whether that worked
+    opened = open_case()
+    if opened is None:
+        note("there is no Beequip Case")
+        return True
+    if not opened:
+        note(f"the Beequip Case didn't open, tab: {open_tab()}, red X: {red_cross()}")
+        close_side_panel()
+        return False
+    found, complete = beequips_in_list("Beequip Case", open_case)
+    if complete:
+        add(Case=found)
+    close_side_panel()
+    return complete
+
+
+# ---------- walking to the Beequip Storage
+
+# That is a chest near the hives, in front of the fence. When you look at the hives it's behind you, and straight behind the last
+# hive at the left. Before it is a circle, and there E opens it. So it goes straight away from the hives until it's as far as that
+# circle, and then along the hives until the game says what E does.
+to_circle = 9.6  # tiles from the middle of the place in front of a hive to the middle of that circle, straight away from the hives
+to_wall = 4.2  # tiles from there to the hive itself
+last_hive = 6
+
+def says_storage(seconds=0):
+    # the game shows that a moment too late
+    start = clock()
+    while True:
+        text = next_to_keys(-230, 460)
+        if has("Beequip", text) or has("Storage", text):
+            return True
+        if clock() - start >= seconds:
+            return False
+        wait(0.02)
+
+def close_hive():
+    # R also closes the view of your hive
+    for tries in range(4):
+        if beside_r(True) != "open":
+            break
+        press("r")
+        start = clock()
+        while beside_r() != "closed" and clock() - start < 1.5:
+            wait(0.02)
+    return beside_r(True) == "closed"
+
+def start_at_hive():
+    # Your character starts again in the middle in front of your hive
+    for key in ["esc", "r", "enter"]:
+        press(key)
+        wait(0.1)
+    start = clock()
+    passed = last = 0  # when there was an empty health bar for the last time
+    while passed < 12:
+        passed = clock() - start
+        if bar_is_empty():
+            last = passed
+        elif passed > (1.5 if last else 4.5) and passed - last > 0.25 and beside_r():
+            break
+        wait(0.02)
+    note(f"back at your hive after {passed:.1f} s, empty health bar seen until {last:.1f} s")
+    return beside_r(True) != ""
+
+def beside_hive(seconds):
+    # whether the game says "View Hive", or still does that after so many seconds
+    start = clock()
+    while beside_r() and clock() - start < seconds:
+        wait(0.02)
+    return beside_r() != ""
+
+def sees_hives():
+    # the wall behind the hives is yellow, also when it's dark
+    p = look(0, 0.1 * height(), None, 0.2 * height())
+    yellows = 0
+    for i in range(320):
+        r, g, b = colour(p, (i % 40 + 0.5) / 40 * p.w, p.y + (i // 40 + 0.5) / 8 * p.h)
+        if r > g > b and r > 30 and r - b > 0.45 * r and g > 0.6 * r:
+            yellows += 1
+    return yellows > 48
+
+def leave_hive(careful):
+    # Goes from your hive to as far as the circle. After a new start the camera looks straight at the hives or straight away from them.
+    # Gives whether it looks away from them, because then everything is the other way round.
+    walk("s", to_circle)
+    if beside_hive(0.7):  # it walked against your hive
+        walk("w", to_circle + to_wall)
+        return True
+    if not careful and sees_hives():
+        return False
+    walk("w", 4.5)  # from your hive that is back to the place in front of it
+    start = clock()
+    while not beside_r() and clock() - start < 0.7:
+        wait(0.02)
+    if beside_r():
+        walk("w", to_circle + to_wall - 4.5)
+        return True
+    walk("s", 4.5)
+    return False
+
+opposite = {"w": "s", "s": "w", "a": "d", "d": "a"}
+way_back = "d"  # the key that goes back to where your character came from
+at_circle = False  # whether the game said what E does there
+
+def reached_circle():
+    global at_circle
+    at_circle = at_circle or says_storage()
+    return at_circle
+
+def look_for_circle(key, tiles):
+    # walks this way until the game says what E does, and not further than this
+    global way_back
+    if not reached_circle():
+        way_back = opposite[key]
+        hold(key, tiles * 4 / speed, until=reached_circle)
+
+def open_storage():
+    # Only presses E when the game says that it opens the Beequip Storage. When it doesn't say that anymore, your character walked past
+    # the circle.
+    for tries in range(6):
+        if beequip_list():
+            break
+        if says_storage(0.5):
+            press("e")
+            start = clock()
+            while not beequip_list() and clock() - start < 1.2:
+                wait(0.02)
+        elif tries < 5:
+            hold(way_back, 2 * 4 / speed)
+    return beequip_list()
+
+def go_to_storage():
+    # From your hive to the Beequip Storage, and opens it. Gives whether that worked. The tab with your walking speed stays open on the way.
+    global speed, way_back, at_circle
+    closed = close_hive()
+    if not closed:
+        note("your hive didn't close")
+    for again in [False, True]:
+        if (again or not closed or not in_place) and not start_at_hive():
+            return False
+        found = walking_speed()
+        if not found:
+            note("the walking speed can't be read")
+            return False
+        speed = found
+        speeds.append(speed)
+        turned = leave_hive(again)
+        there, home, further, closer = ["d", "a", "w", "s"] if turned else ["a", "d", "s", "w"]
+        way_back = closer
+        at_circle = False
+        along = ((last_hive - (my_hive or 1)) * apart + 4) * 1.4  # a bit more, because your speed can go down on the way
+        if again:
+            look_for_circle(home, 4)
+        look_for_circle(there, along)
+        if again:  # so it's not as far from the hives as it thought
+            look_for_circle(further, 2.5)
+            look_for_circle(home, along)
+            look_for_circle(closer, 5)
+            look_for_circle(there, along)
+        settings(False)
+        note(f"at the Beequip Storage: {at_circle}, hive: {my_hive}, speed: {speeds}, turned: {turned}, the game says {[l.text for l in next_to_keys(-230, 460)]}")
+        if at_circle and open_storage():
+            return True
+    return False
+
+def storage_beequips():
+    # gives whether that worked
+    start = clock()
+    if not go_to_storage():
+        note(f"the Beequip Storage didn't open, tab: {open_tab()}, red X: {red_cross()}")
+        settings(False)
+        close_side_panel()
+        return False
+    note(f"the Beequip Storage is open after {clock() - start:.1f} s")
+    found, complete = beequips_in_list("Beequip Storage", open_storage)
+    if complete:
+        add(Storage=found)
+    close_side_panel()
+    return complete
+
+
 def give_up(title, detail):
-    # The hive didn't work out. The stickers don't need that, so it does get those before it says so.
+    # The hive didn't work out. The stickers and the Beequip Case don't need that, so it does get those before it says so.
     step("Inspecting your stickers", "Going through your Sticker Book")
     collect_stickers()
+    step("Inspecting your beequips", "Looking in your Beequip Case")
+    case_beequips()
     close_side_panel()
     fail(title, detail)
 
@@ -1679,6 +2075,10 @@ note(f"where the texts were: {places}, off by {off_by}")
 close_panel(True)
 step("Inspecting your stickers", "Going through your Sticker Book")
 stickers_read = collect_stickers()
+step("Inspecting your beequips", "Looking in your Beequip Case")
+case_read = case_beequips()
+step("Inspecting your beequips", "Walking to the Beequip Storage")
+storage_read = storage_beequips()
 close_side_panel()
 off_the_hive()
 free()  # from here on it only reads the last pictures
@@ -1695,5 +2095,9 @@ if missed:
     problems.append("1 isn't complete" if missed == 1 else f"{missed} aren't complete")
 if not stickers_read:
     problems.append("not all stickers could be read" if book_opened else "your Sticker Book couldn't be opened")
+if not case_read:
+    problems.append("your Beequip Case couldn't be read")
+if not storage_read:
+    problems.append("the Beequip Storage couldn't be read")
 note(f"{len(seen)} bees read, {beequips} of them have a beequip")
 done("Finished inspecting your hive", ", ".join(problems))

@@ -15,7 +15,7 @@ from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, t
 from hivehub import beequips, cards, cloud, draw, honey_tab, listings, market, prices, selling, shop, stickers, theme, wish
 from hivehub.facts import BEEQUIPS
 from hivehub.market import Offer, Part
-from hivehub.mine import Having, worn
+from hivehub.mine import Having, beequips_of
 
 REAL = {name: getattr(cloud, name) for name in ("look", "sell", "take_out", "prices")}  # because the windows of the other tests don't have those
 SCARF = {
@@ -91,9 +91,12 @@ class Practice(Cloudflare):
         self.letters.append(letter)
         assert set(letter) == {"item", "amount", "signs", "wants", "instead"} | ({"buying", "about"} if letter.get("buying") else {"bee"})
         number, buying = letter["instead"] or 100 + len(self.letters), bool(letter.get("buying"))
-        worn = lambda place: next(on(bee) for bee in self.accounts[person][1]["hive"] if [bee["Column"], bee["Row"]] == place)
-        on_it = letter["about"] if buying else worn(letter["bee"]) if letter["bee"] else None
-        wants = [[name, amount, *(worn(more) if buying else more for more in rest)] for name, amount, *rest in letter["wants"]]
+        mine = self.accounts[person][1] if person in self.accounts else {}
+        placed = {(bee["Column"], bee["Row"]): bee for bee in mine.get("hive", [])}
+        placed |= {(0, i): one for i, one in enumerate([*(mine.get("case") or []), *(mine.get("storage") or [])], 1)}
+        yours = lambda place: on(placed[tuple(place)])
+        on_it = letter["about"] if buying else yours(letter["bee"]) if letter["bee"] else None
+        wants = [[name, amount, *(yours(more) if buying else more for more in rest)] for name, amount, *rest in letter["wants"]]
         self.offers = [one for one in self.offers if one["id"] != number]
         self.offers.insert(0, offer(number, letter["item"], letter["signs"], wants, person, "Zoë", letter["amount"], on_it, 0, buying))
         return 200, json.dumps({"id": number}).encode()
@@ -996,7 +999,7 @@ def test_a_new_offer(cloudflare, turn_on):
     click(form.card, "other")  # something else
     assert form.sale.item == "" and len(form.grid.items) == len(have)
     pick(form.grid, "Warm Scarf")
-    assert (form.sale.bee, form.sale.about) == ((4, 7), worn({(3, 6): SCARF})[0].sold)
+    assert (form.sale.bee, form.sale.about) == ((4, 7), beequips_of({(3, 6): SCARF}, {})[0].sold)
     click(form.card, "+signs")
     click(form.card, "sell")
     assert cloudflare.letters == [{"item": "Warm Scarf", "bee": [4, 7], "amount": 1, "signs": 1, "wants": [], "instead": None}] and not form.isVisible()
@@ -1189,10 +1192,45 @@ def test_what_you_gave_away(cloudflare, turn_on):
     assert said(window) == ("Unlisted: Red X", "You don't have what you give for that anymore.")
 
 
+def test_beequips_that_no_bee_wears(cloudflare, turn_on):
+    """You can sell those too, and give them for something."""
+    window, bare = turn_on(), lambda *about: {name: value for name, value in kazoo(*about).items() if name not in ("Column", "Row", "Bee", "Level")}
+    log_in(window)
+    collect(window, SPICY, kazoo(3, 2), {"Case": [bare(0, 3)]}, {"Storage": [bare(0, 4), bare(0, 5, "+Ability: Melody")]}, SIGNS)
+    page = show(window, 4)
+    page.open(next(one for one in page.grid.items if one.place == (0, 1)))
+    assert "In your Beequip Case" in written_on(page.card) and "Worn by:" not in written_on(page.card)
+    click(page.card, "sell")
+    form = window.shop._selling[page]
+    assert (form.sale.bee, form.sale.item) == ((0, 1), "Kazoo")
+    click(form.card, "+signs")
+    click(form.card, "sell")
+    settle()
+    assert cloudflare.letters[-1]["bee"] == [0, 1] and cloudflare.offers[0]["about"]["Potential"] == "3/5"
+    # somebody wants one, and then you can choose out of all four
+    cloudflare.offers, cloudflare.version = [offer(14, "Kazoo", 2, buying=True)], 7
+    window.shop.look()
+    settle()
+    page = show(window, 3, 1)
+    page.listings.kinds.go(1)
+    pick(page.grid, "Kazoo")
+    asked = []
+    window.shop.trades.answer = lambda one, **more: asked.append(more)
+    press(page.listings.grid, 14, "sell")
+    grid = window.shop._choosing[page].grid
+    found = {own.one.place: written_at(grid, at) for at, own in enumerate(grid.items)}
+    where = {(3, 1): "Rage Bee", (0, 1): "Beequip Case", (0, 2): "Beequip Storage", (0, 3): "Beequip Storage"}
+    assert found.keys() == where.keys() and all(where[place] in words for place, words in found.items())
+    page.search.entry.setText("storage")
+    assert sorted(own.one.place for own in grid.items) == [(0, 2), (0, 3)]
+    press_own(grid, "")
+    assert asked == [{"bee": [0, 2]}]
+
+
 def test_what_you_have():
     """Which of these prices can you pay?"""
     hive = {(i, 0): bee for i, bee in enumerate((kazoo(1, 1), kazoo(2, 4, "+Ability: Melody"), kazoo(3, 5), SCARF))}
-    have = Having({"Moai": 3, "Leo Star Sign": 2, "Aries Star Sign": 3}, worn(hive))
+    have = Having({"Moai": 3, "Leo Star Sign": 2, "Aries Star Sign": 3}, beequips_of(hive, {}))
     good, melody = (("Potential", "4/5"),), (("Modifiers", ("+Ability: Melody",)),)
     for price, lacks in (
         ([Part("", 5)], ()), ([Part("", 6)], (0,)), ([Part("", 4), Part("Leo Star Sign", 1)], ()), ([Part("", 5), Part("Leo Star Sign", 1)], (0,)),
@@ -1205,7 +1243,7 @@ def test_what_you_have():
     needs = [Part("Kazoo"), Part("Kazoo", 1, good), Part("Kazoo", 1, melody)]
     assert stars(needs) == [1] and stars(needs[:2]) == [1, 4, 5]  # the others have to be left
     assert stars(needs[1:]) == [5] and stars([needs[1], needs[0]], have.beequips[2]) == [1, 4]
-    unknown = Having(None, worn(hive))
+    unknown = Having(None, beequips_of(hive, {}))
     assert unknown.lacks([Part("", 5), Part("Moai", 9), Part("Lei")]) == (2,)  # it never looked in the Sticker Book
     stall = market.Stall()
     stall.me = "4815"

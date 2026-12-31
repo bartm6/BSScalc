@@ -396,7 +396,7 @@ class Window(QWidget):
                 self.side.open(None)
                 self.hive.fill({})
             self.hive.put(values)
-        elif self.mine.album.put(values):
+        elif self.mine.album.put(values) or self.mine.keep(values):
             self._on_mine()
         elif isinstance(values.get("Honey"), int) and self._diary.add(values["Honey"]):
             self._on_honey()
@@ -494,7 +494,7 @@ class Window(QWidget):
         self._show_mine()
 
     def _show_mine(self) -> None:
-        self.your_beequips.put(self.mine.hive.cells)
+        self.your_beequips.put(self.mine.hive.cells, self.mine.kept)
         self.stickers.renew()
         self.your_stickers.renew()
         self._show_buttons()

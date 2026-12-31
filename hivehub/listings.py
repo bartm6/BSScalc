@@ -17,7 +17,7 @@ from .draw import picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers
 from .grid import Grid, Group
 from .market import TESTING, Offer, Stall, draw_potential, draw_thing, draw_who, name_wide, potential_wide
-from .mine import Worn
+from .mine import Yours
 from .prices import PriceGraph
 from .shelf import Covered, Inside
 from .stickers import GROUPS, Icon, put_icon
@@ -233,15 +233,15 @@ class Own(NamedTuple):
     """One of your own beequips, to choose from."""
 
     offer: Offer  # as if it was in the Market already
-    one: Worn
+    one: Yours
 
     @classmethod
-    def of(cls, one: Worn) -> Own:
+    def of(cls, one: Yours) -> Own:
         return cls(Offer(0, one.name, one.sold, 1, 0, (), "", "", ""), one)
 
 
 class OwnRows(Rows):
-    """How those look: with the bee in place of the price."""
+    """How those look: with who wears it, or where it is, in place of the price."""
 
     @classmethod
     def buttons(cls, _) -> list[tuple]:
@@ -257,14 +257,16 @@ class OwnRows(Rows):
 
     @classmethod
     def _draw_right(cls, p: QPainter, row: Own, right: QRectF, over: str) -> None:
-        put_picture(p, picture("faces", row.one.bee), QPointF(right.left() + 18, right.top() + 20), 34)
-        write(p, f"{row.one.bee} Bee", right.left() + 44, right.top() + 20.5, 17.5, "white", side="left", room=right.width() - 46, edge=theme.INK, thick=3)
+        left = right.left() + (44 if row.one.bee else 1)
+        if row.one.bee:
+            put_picture(p, picture("faces", row.one.bee), QPointF(right.left() + 18, right.top() + 20), 34)
+        write(p, row.one.where, left, right.top() + 20.5, 17.5, "white", side="left", room=right.right() - left - 2, edge=theme.INK, thick=3)
 
     @classmethod
-    def with_words(cls, all_: list[Worn], words: list[str]) -> list[Own]:
+    def with_words(cls, all_: list[Yours], words: list[str]) -> list[Own]:
         """The ones where you find these words."""
         found = map(Own.of, all_)
-        return [one for one in found if all(word in f"{one.offer.words}\n{one.one.bee}".lower() for word in words)]
+        return [one for one in found if all(word in f"{one.offer.words}\n{one.one.where}".lower() for word in words)]
 
 
 # ---------------------------------------------------------- the pages
@@ -490,7 +492,7 @@ class YourOffers(Covered):
 class Choosing(QWidget):
     """The whole page while you choose which of your beequips it is."""
 
-    chosen = Signal(object)  # a Worn
+    chosen = Signal(object)  # a Yours
     closed = Signal()  # you changed your mind
 
     def __init__(self) -> None:
@@ -498,12 +500,12 @@ class Choosing(QWidget):
         self.grid, self.back = Grid(OwnRows, choosing=True), Button("Back", "light", "undo", clicked=lambda: self.closed.emit())
         for one in (self.back, self.grid):
             one.setParent(self)
-        self._all: list[Worn] = []
+        self._all: list[Yours] = []
         self._question = ""
         self.grid.pressed.connect(lambda own, _: self.chosen.emit(own.one))
         self.hide()
 
-    def start(self, all_: list[Worn], question: str) -> None:
+    def start(self, all_: list[Yours], question: str) -> None:
         self._all, self._question = all_, question
         self.look_for([])
 

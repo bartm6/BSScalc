@@ -47,7 +47,7 @@ class Cloudflare:
         if not person:
             return 401, b'{"error": "log in again"}'
         if way == "PUT":
-            assert set(letter) == {"age", "hive", "book", "stack"} and letter["age"] >= 0
+            assert set(letter) == {"age", "hive", "book", "stack", "case", "storage"} and letter["age"] >= 0
             collected = round(time.time() - letter.pop("age"))
             if letter == self.accounts.get(person, (0, None))[1]:  # it's the same as what is there
                 return 200, json.dumps({"collected": self.accounts[person][0]}).encode()
@@ -212,6 +212,24 @@ def test_load_hive(there, computer):
     assert len(there.asked) == 1 and window.undo.isEnabled()
     window._undo()
     assert yours(window)[0] == ["Photon", "Spicy"]  # what came from the other computer isn't something that you did
+
+
+def test_the_beequips_that_no_bee_wears(there, computer):
+    """They are on your other computer too."""
+    beret = {"Beequip": "Beret", "Potential": "3/5", "Modifiers": ["+7% Bee Ability Pollen"], "Waxes": 0, "WaxKinds": []}
+    window = computer()
+    log_in(window)
+    collect(window, SPICY)
+    assert there.accounts["4815"][1]["case"] is there.accounts["4815"][1]["storage"] is None  # it didn't look there
+    collect(window, SPICY, {"Case": [beret]}, {"Storage": []})
+    assert (there.accounts["4815"][1]["case"], there.accounts["4815"][1]["storage"]) == ([beret], [])
+    other = computer()
+    log_in(other)
+    assert yours(other)[1] == ["Beret", "Beret"] and other.mine.kept == {"Case": [beret], "Storage": []}
+    del there.accounts["4815"][1]["case"], there.accounts["4815"][1]["storage"]  # somebody with an older version
+    third = computer()
+    log_in(third)
+    assert yours(third)[1] == ["Beret"] and third.mine.kept == {}
 
 
 def test_the_same_hive_again(there, computer):

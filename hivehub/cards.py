@@ -618,7 +618,7 @@ class Row(NamedTuple):
 
 class BeequipCard(Card):
     """A beequip. While you change it, there are buttons to change its bonuses and to add the ones that it can have. In the tab
-    User it says which bee wears it, instead of the ones that can."""
+    User it says which bee wears it or where you keep it, instead of the bees that can wear it."""
 
     WIDTH = 461
     changing = False
@@ -657,8 +657,8 @@ class BeequipCard(Card):
         """Where each box starts. A box without anything to show isn't there."""
         tops, y = {}, 92.0
         tops["about"], y = y, y + (240 if self.values.get("BeequipTag") else 192) + 24
-        if self.values.get("WornBy"):
-            tops["worn"], y = y, y + 64 + 24
+        if self.values.get("WornBy") or self.values.get("KeptIn"):
+            tops["where"], y = y, y + 64 + 24
         elif self.values.get("OnlyFor"):
             tops["only"], y = y, y + 64 + 48.6 * ((len(self.values["OnlyFor"]) - 1) // 6) + 24
         elif self.values.get("Needs"):
@@ -686,8 +686,8 @@ class BeequipCard(Card):
         write(p, get("Beequip"), 199, 36, 38.6, INK, room=370)
         self.cross(p, 400)
         self._draw_about(p, tops["about"])
-        if "worn" in tops:
-            self._draw_worn_by(p, tops["worn"])
+        if "where" in tops:
+            self._draw_where(p, tops["where"])
         if "only" in tops:
             self._draw_only_for(p, tops["only"])
         if "needs" in tops:
@@ -724,9 +724,12 @@ class BeequipCard(Card):
         if get("BeequipTag"):
             draw_tag(p, QPointF(32, y + 190), get("BeequipTag"))
 
-    def _draw_worn_by(self, p: QPainter, y: float) -> None:
+    def _draw_where(self, p: QPainter, y: float) -> None:
         bee = self.get("WornBy")
         fill_box(p, QRectF(20, y, 421, 64), "#8F9DA5", 18)
+        if not bee:
+            write(p, f"In your {self.get('KeptIn')}", 35, y + 32, 22.2, INK, side="left", room=391)
+            return
         write(p, "Worn by:", 35, y + 32, 22.2, INK, side="left")
         put_picture(p, picture("faces", bee), QPointF(159.5, y + 32), 39)
         write(p, f"{bee} Bee", 190, y + 32, 22.2, INK, side="left", room=236)

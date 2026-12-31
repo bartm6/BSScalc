@@ -16,6 +16,7 @@ SCARF = {
     "BeequipTag": "Beesmas", "Potential": "1/5", "OnlyFor": ["Basic", "Rad"], "Modifiers": ["+29% Convert Amount (28+1)", "+26% Energy"],
     "Waxes": 1, "WaxKinds": ["Soft Wax"],
 }  # fmt: skip
+KEPT = {"Beequip": "Warm Scarf", "BeequipTag": "Beesmas", "Potential": "2/5", "Modifiers": ["+3% Convert Amount"], "Waxes": 0, "WaxKinds": []}
 CANDY = {"Column": 1, "Row": 2, "Bee": "Fuzzy", "Level": 14, "Beequip": "Candy Ring", "Modifiers": ["+2% Ability Rate"]}
 
 
@@ -46,7 +47,7 @@ def collect(window, *bees, how="done"):
 
 def test_the_beequips_of_your_bees(window, user, monkeypatch):
     page, seen, written = window.your_beequips, [], []
-    assert page.isVisible() and not names(page) and page.grid.words == "Press Inspect hive to see the beequips of your bees here."
+    assert page.isVisible() and not names(page) and page.grid.words == "Press Inspect hive to see your beequips here."
     collect(window, SCARF, CANDY, CANDY | {"Row": 3}, {"Column": 2, "Row": 2, "Bee": "Rage", "Level": 3})
     assert names(page) == ["Candy Ring", "Candy Ring", "Warm Scarf"] and [group.name for _, group in page.grid.bars] == ["Non-event", "Beesmas"]
     monkeypatch.setattr(user_file, "picture", lambda kind, name: seen.append((kind, name)) or picture(kind, name))
@@ -61,6 +62,41 @@ def test_the_beequips_of_your_bees(window, user, monkeypatch):
     assert {"Warm Scarf", "Worn by:", "Rad Bee", "+29% Convert Amount (28+1)", "Waxes Used: 1", "X"} < set(written)
     page.open(page.grid.items[1])  # two bees with exactly the same: every beequip has its own place
     assert page.grid.items.index(page.grid.chosen) == 1
+
+
+def test_the_beequips_that_no_bee_wears(window, user, make_window, monkeypatch):
+    """The ones in your Beequip Case and in the Beequip Storage are here too, without a bee in the corner."""
+    page, seen = window.your_beequips, []
+    kept = {"Case": [KEPT | {"Beequip": "Beret"}, KEPT], "Storage": [KEPT, KEPT | {"Beequip": "Something Else"}, "?"]}
+    window._go()
+    window._on_row(dict(SCARF))
+    for name, all_ in kept.items():
+        window._on_row({name: all_})
+    window._on_finished("done", "", "")
+    window.tabs.go(4)
+    QApplication.processEvents()
+    assert names(page) == ["Beret", "Warm Scarf", "Warm Scarf", "Warm Scarf"] and [one.place for one in page.grid.items[1:]] == [(4, 7), (0, 2), (0, 3)]
+    monkeypatch.setattr(user_file, "picture", lambda kind, name: seen.append((kind, name)) or picture(kind, name))
+    page.grid._drawn.clear()
+    page.grid.grab()
+    assert seen == [("faces", "Rad")]
+    written = []
+    monkeypatch.setattr(cards, "write", lambda p, text, *_, **__: written.append(text))
+    for i, words in ((1, "Worn by:"), (2, "In your Beequip Case"), (3, "In your Beequip Storage")):
+        page.open(page.grid.items[i])
+        written.clear()
+        page.card.grab()
+        assert words in written and ("+3% Convert Amount" in written) == (i > 1)
+    found = lambda text: (page.search.entry.setText(text), names(page))[1]
+    assert found("storage") == ["Warm Scarf"] and found("beequip case") == ["Beret", "Warm Scarf"] and len(found("")) == 4
+    window.close()
+    again = make_window()
+    again.tabs.go(4)
+    assert names(again.your_beequips) == ["Beret", "Warm Scarf", "Warm Scarf", "Warm Scarf"]
+    again._on_row({"Storage": []})  # and now that one is empty. In the Case it didn't look this time
+    assert names(again.your_beequips) == ["Beret", "Warm Scarf", "Warm Scarf"] and again.mine.kept["Storage"] == []
+    collect(again, CANDY)
+    assert names(again.your_beequips) == ["Beret", "Candy Ring", "Warm Scarf"]
 
 
 def test_only_what_was_collected(window, user, make_window):

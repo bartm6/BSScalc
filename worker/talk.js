@@ -1,5 +1,5 @@
 /* How the app and this part talk to each other: letters and answers in JSON. */
-const MOST = 200_000; // letters. A full hive with all stickers is about 25 thousand
+const MOST = 200_000; // letters. A full hive with all stickers is about 25 thousand, and 100 beequips 30 more
 
 /** `seconds` is how long Cloudflare keeps an answer that is the same for everybody. As long as it has that, this code and the
  * databases have nothing to do ("cache" in wrangler.jsonc). */

@@ -26,6 +26,8 @@ def honey():
 def collect_stickers():
     return True
 
+case_beequips = storage_beequips = collect_stickers
+
 def find_hive():
     return [look(), 1, 0, 0, [2] * 5]
 

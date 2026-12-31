@@ -4,7 +4,7 @@
  *   POST   /login    {token}                    What Roblox says about you (worker/roblox.js). Gives {key}
  *   POST   /logout                              The key doesn't work anymore
  *   GET    /mine?after=1798570000               What you collected the last time
- *   PUT    /mine     {age, hive, book, stack}   What you collected just now, or `age` seconds ago
+ *   PUT    /mine     {age, hive, book ...}      What you collected just now, or `age` seconds ago
  *   GET    /market?version=12                   What everybody sells and wants, when that changed since version 12
  *   POST   /market   {item, amount, signs ...}  Sell or want something, or change that (worker/market.js). Gives {id}
  *   DELETE /market?id=12                        Unlist it
@@ -15,6 +15,7 @@
  *
  * Everybody can log in and look at the Market. The rest needs that key: "Authorization: Bearer <key>". The answer to both ways
  * of /mine is {collected, mine}: when the newest of what you collected is from, and that itself when the app doesn't have it yet.
+ * That is {hive, book, stack, case, storage}: your bees, your Sticker Book and Sticker Stack, and the beequips that no bee wears.
  *
  * People can have an older app for a while. So this always has to work with those too.
  */
@@ -28,6 +29,7 @@ import { forgetOldTrades, offersGone, trade } from './trades.js';
 export { Switchboard } from './switchboard.js';
 
 const LONG_AGO = 10 * 365 * 24 * 3600;
+const PLACES = ['case', 'storage']; // where the beequips are that no bee wears. Apps before 0.28 don't know those
 /** Something extra for the Market. When that has a problem, the rest goes on. */
 const extra = (what) => what.catch((problem) => console.error(problem));
 
@@ -71,12 +73,14 @@ async function take(request, env, person) {
     Array.isArray(letter.hive) &&
     letter.hive.length <= 50 &&
     letter.hive.every(isObject) &&
-    [letter.book, letter.stack].every((one) => one === null || isObject(one));
+    [letter.book, letter.stack].every((one) => one === null || isObject(one)) &&
+    PLACES.every((name) => letter[name] == null || (Array.isArray(letter[name]) && letter[name].length <= 250 && letter[name].every(isObject)));
   if (!right) return no(400, 'this is not a hive');
   // The clock of a computer can be wrong, so the app says how long ago it was.
   const collected = now() - Math.round(Math.min(Math.max(letter.age, 0), LONG_AGO));
   const hive = letter.hive.toSorted((one, other) => one.Column - other.Column || one.Row - other.Row);
-  const mine = JSON.stringify(inOrder({ hive, book: letter.book, stack: letter.stack }));
+  const kept = Object.fromEntries(PLACES.filter((name) => letter[name]).map((name) => [name, letter[name]]));
+  const mine = JSON.stringify(inOrder({ hive, book: letter.book, stack: letter.stack, ...kept }));
   const saved = await env.USERDATA.prepare(
     'UPDATE people SET collected = ?2, mine = ?3 WHERE id = ?1 AND (collected IS NULL OR collected <= ?2) AND mine IS NOT ?3',
   )

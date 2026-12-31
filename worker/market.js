@@ -37,8 +37,8 @@ const BONUSES = new Map(
 const LOWER = new Set(beequips.flatMap((one) => one.bonuses.filter(({ wax }) => wax?.[0] < 0).map(({ text }) => letters(text.replace('{}', '1')))));
 export const isItem = (name) => STICKERS.has(name) || BONUSES.has(name);
 const isCount = (number, most, least = 1) => Number.isInteger(number) && number >= least && number <= most;
-/** [column, row] of a bee. */
-export const isPlace = (one) => Array.isArray(one) && one.length === 2 && one.every((number) => isCount(number, 50));
+/** Where a beequip is: the [column, row] of who wears it, or [0, number] when no bee does. */
+export const isPlace = (one) => Array.isArray(one) && one.length === 2 && isCount(one[0], 50, 0) && isCount(one[1], 500);
 
 /** How many letters are different, up to 3. */
 function apart(one, other) {
@@ -112,9 +112,13 @@ function aboutBeequip(bee) {
   return JSON.stringify(about);
 }
 
-/** What somebody collected: how many they have of every sticker, and their bees. */
+/** What somebody collected: how many they have of every sticker, and their bees. The beequips that no bee wears come after those, in
+ * the same order as in the app: beequips_of() in mine.py. */
 const bookOf = (mine) => new Map(Object.entries(isObject(mine?.book) ? mine.book : {}).filter(([name, amount]) => STICKERS.has(name) && isCount(amount, 1e6)));
-const hiveOf = (mine) => (Array.isArray(mine?.hive) ? mine.hive.filter(isObject) : []);
+const hiveOf = (mine) => {
+  const all = (name) => (Array.isArray(mine?.[name]) ? mine[name].filter(isObject) : []);
+  return [...all('hive'), ...[...all('case'), ...all('storage')].map((one, i) => ({ ...one, Column: 0, Row: i + 1 }))];
+};
 
 /** How many of everything there is in that, by keyOf(). Without the kinds of things that weren't in there at all, because then
  * nobody knows. */
@@ -124,12 +128,12 @@ function having(mine) {
     const about = BONUSES.has(bee.Beequip) ? aboutBeequip(bee) : null;
     if (about) has.set(keyOf(bee.Beequip, about), (has.get(keyOf(bee.Beequip, about)) ?? 0) + 1);
   }
-  return { has, book: isObject(mine?.book), hive: hive.length > 0 };
+  return { has, book: isObject(mine?.book), hive: hive.some(({ Column }) => Column) };
 }
 const keyOf = (item, about) => (about ? `${item} ${about}` : item);
 const isThere = (bee, place) => bee.Column === place[0] && bee.Row === place[1];
 
-/** The beequip of the bee in this [column, row]: what is on it, or why it can't be sold. */
+/** The beequip in this place: what is on it, or why it can't be sold. */
 function beequipOf(mine, item, place) {
   const bee = isPlace(place) && hiveOf(mine).find((one) => one.Beequip === item && isThere(one, place));
   const about = bee ? aboutBeequip(bee) : null;
@@ -158,12 +162,12 @@ function priceIn(letter, about) {
   const named = items.map(([name]) => name).filter((name) => STICKERS.has(name)); // no two beequips are the same, but these are
   return new Set(named).size === named.length ? { signs, wants: items } : null;
 }
-/** Of what somebody asks for, it says what a beequip needs to have. And of what they give, it says [column, row] of who wears it. */
+/** Of what somebody asks for, it says what a beequip needs to have. And of what they give, it says the place of a beequip. */
 export const askedIn = (letter) => priceIn(letter, wishOf);
 export const givenIn = (letter) => priceIn(letter, (_, place) => (isPlace(place) ? place : undefined));
 
 /** Takes this out of what somebody has, and gives the price with what is on their beequips. Or `why` they can't give it. Every item
- * is [name, how many, which ones]. That last one says of a beequip whether it can be this one, by its bee and what is on it. */
+ * is [name, how many, which ones]. That last one says of a beequip whether it can be this one, by its place and what is on it. */
 function taken(mine, signs, items) {
   const [book, names, wants] = [bookOf(mine), new Set(items.map(([name]) => name)), []];
   const worn = hiveOf(mine)
@@ -241,8 +245,8 @@ export async function look(request, env) {
   return answer(known ? { version, online } : { version, online, offers: listed(0), wanted: listed(1) }, 200, lasts(request, SAME));
 }
 
-/** POST /market {item, bee, amount, signs, wants, instead}. `bee` is [column, row] of who wears the beequip, and `instead` the
- * number of the listing that you change. For something that you want to buy it's {item, buying, about, amount, ...}, and then the
+/** POST /market {item, bee, amount, signs, wants, instead}. `bee` is the place of the beequip, and `instead` the number of the
+ * listing that you change. For something that you want to buy it's {item, buying, about, amount, ...}, and then the
  * price is what you give. (Until version 0.19 it says `stars` in place of `about`.) */
 export async function offer(request, env, person) {
   const letter = (await sent(request)) ?? {};

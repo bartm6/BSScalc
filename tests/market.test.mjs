@@ -139,6 +139,28 @@ test('what you do not have anymore goes out by itself', async () => {
   assert.equal((await offers(env)).filter((one) => one.seller === 99).length, 1);
 });
 
+test('a beequip that no bee wears', async () => {
+  const env = place();
+  const [scarf, kazoo] = [SCARF, KAZOO].map(({ Column, Row, Bee, Level, ...one }) => one);
+  const key = await somebody(env, {}, mine({ hive: [KAZOO], case: [scarf], storage: [{ ...kazoo, Potential: '5/5' }, { ...scarf, Potential: '4/5' }] }));
+  for (const [item, bee, stars] of [['Warm Scarf', [0, 1], '1/5'], ['Kazoo', [0, 2], '5/5'], ['Warm Scarf', [0, 3], '4/5'], ['Kazoo', [1, 1], '3/5']]) {
+    assert.equal((await sell(env, key, { item, bee }))[0], 200);
+    assert.equal((await offers(env))[0].about.Potential, stars);
+  }
+  for (const bee of [[0, 1], [0, 2], [0, 4], [0, 0], [-1, 1], [0, 1.5]]) assert.deepEqual(await sell(env, key, { item: 'Warm Scarf', bee }), [409, { error: 'gone' }]);
+  assert.equal((await sell(env, key, { item: 'Red X', buying: true, ...price(0, ['Kazoo', 1, [0, 2]]) }))[0], 200); // and you can give it
+  const left = async (things) => {
+    await ask(env, 'PUT /mine', { key, body: mine(things) });
+    return (await offers(env)).map((one) => `${one.item} ${one.about.Potential}`);
+  };
+  // a bee wears one of them now, and another one is in the Case
+  const all = ['Kazoo 3/5', 'Warm Scarf 4/5', 'Kazoo 5/5', 'Warm Scarf 1/5'];
+  assert.deepEqual(await left({ hive: [{ ...KAZOO, Potential: '5/5' }], case: [{ ...scarf, Potential: '4/5' }, kazoo], storage: [scarf] }), all);
+  assert.deepEqual(await left({ hive: [], case: [kazoo] }), all); // it didn't get to your bees this time
+  assert.deepEqual(await left({ hive: [KAZOO], case: [scarf], storage: [] }), ['Kazoo 3/5', 'Warm Scarf 1/5']);
+  assert.deepEqual((await ask(env, 'GET /market'))[1].wanted, []); // what you gave for that is gone too
+});
+
 test('something that you want to buy', async () => {
   const env = place();
   const [key, zoe] = [await somebody(env, OTHER, mine({ book: { Moai: 1, 'Leo Star Sign': 15, 'Aries Star Sign': 5 } })), await somebody(env)];

@@ -53,9 +53,9 @@ export async function trade(request, env, person) {
 
 /** You answer a listing. The app says what it shows as the price, because that can be a minute old. There are three ways:
  *
- *   you press Buy                 `bees` are the [column, row] of who wears the beequips that you give, when they ask for those
+ *   you press Buy                 `bees` are the places of the beequips that you give, when they ask for those
  *   you make an offer             `gives` is what you give, as {signs, wants}
- *   you sell what somebody wants  `bee` is the [column, row] of who wears it, when it's a beequip
+ *   you sell what somebody wants  `bee` is its place, when it's a beequip
  */
 async function askFor(env, person, { offer: number, amount, signs, wants, bee, bees, gives }) {
   const other = gives === undefined ? null : givenIn(gives);

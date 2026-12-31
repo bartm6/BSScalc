@@ -19,7 +19,7 @@ from .facts import BEEQUIPS, Beequip, Sticker, stickers_by_name
 from .widgets import wide_of
 
 if TYPE_CHECKING:
-    from .mine import Having, Worn
+    from .mine import Having, Yours
 
 log = logging.getLogger(__name__)
 LOOKING = "Looking what is in the Market\u2026"
@@ -51,7 +51,7 @@ class Part(NamedTuple):
     name: str
     amount: int = 1
     about: About = ()
-    bee: tuple[int, int] | None = None  # who wears it, as the column and row of the macro. Only for a beequip that you give yourself
+    bee: tuple[int, int] | None = None  # the place of that one, see Yours. Only for a beequip that you give yourself
 
     potential, bonuses = property(_potential), property(_bonuses)
 
@@ -209,13 +209,13 @@ class Stall:
         """What you don't sell yet, out of everything that you have."""
         book = {name: left for name, amount in having.book.items() if (left := amount - self.for_sale(name)) > 0}
         same = lambda one, all_: sum(other.name == one.name and same_beequip(other.sold, one.sold) for other in all_)
-        worn: list[Worn] = []
+        beequips: list[Yours] = []
         for one in having.beequips:
-            if same(one, worn) < self.left_of(one, having.beequips):
-                worn.append(one)
-        return type(having)(book if having.known else None, worn)
+            if same(one, beequips) < self.left_of(one, having.beequips):
+                beequips.append(one)
+        return type(having)(book if having.known else None, beequips)
 
-    def left_of(self, one: Worn, all_: list[Worn]) -> int:
+    def left_of(self, one: Yours, all_: list[Yours]) -> int:
         """How many beequips exactly like this one you don't sell yet. These are all of your beequips."""
         same = [other for other in all_ if other.name == one.name and same_beequip(other.sold, one.sold)]
         for_sale = [offer for offer in self.yours if not offer.buying and offer.item == one.name and same_beequip(offer.about, one.sold)]

@@ -21,7 +21,7 @@ from .facts import BEEQUIPS, stars_in, stickers
 from .grid import Grid, Group
 from .listings import OwnRows
 from .market import About, Offer, Part, draw_potential, draw_thing, potential_wide
-from .mine import Having, Worn
+from .mine import Having, Yours
 from .shelf import show
 from .stickers import GROUPS, put_icon
 from .widgets import Button
@@ -309,8 +309,8 @@ class Selling(QWidget):
         self._have = self._unsold = Having(None, [])
         self._words: list[str] = []
         self._step = "things"  # what is at the left: "things", "owns" when you have more than one of a beequip, or "wish"
-        self._all: list[Worn] = []  # those
-        self._then: Callable[[Worn], None] = lambda one: None  # what to do with the one that you choose
+        self._all: list[Yours] = []  # those
+        self._then: Callable[[Yours], None] = lambda one: None  # what to do with the one that you choose
         self._part = -1  # which beequip in the price the wish is about, or -1 when it's what you want to buy
         self.grid.picked.connect(self._on_thing)
         self.owns.pressed.connect(lambda own, _: (self._go("things"), self._then(own.one)))
@@ -452,7 +452,7 @@ class Selling(QWidget):
             add(Part(name))
             self._ask_wish(len(sale.wants))
 
-    def _ask_which(self, all_: list[Worn], then: Callable[[Worn], None]) -> None:
+    def _ask_which(self, all_: list[Yours], then: Callable[[Yours], None]) -> None:
         """When you have only one of a beequip, it's that one."""
         if len(all_) == 1:
             then(all_[0])

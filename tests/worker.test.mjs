@@ -121,6 +121,25 @@ test('the same again is not written again', async () => {
   assert.deepEqual((await ask(env, 'PUT /mine', { key: two, body: { age: 300, ...turned } }))[1].mine.hive.length, 2); // that is older than what is there
 });
 
+test('the beequips that no bee wears', async () => {
+  const env = place();
+  const key = await logIn(env);
+  const [scarf, beret] = [{ Beequip: 'Warm Scarf', Potential: '1/5' }, { Beequip: 'Beret' }];
+  for (const [more, kept] of [
+    [{ case: [scarf], storage: [beret, scarf] }, { case: [scarf], storage: [beret, scarf] }],
+    [{ case: [], storage: null }, { case: [] }], // it couldn't look in the Beequip Storage
+    [{}, {}], // an older app
+  ]) {
+    const [status, { collected }] = await ask(env, 'PUT /mine', { key, body: { ...found(0), ...more } });
+    assert.equal(status, 200);
+    const [, back] = await ask(env, 'GET /mine?after=0', { key });
+    assert.deepEqual(back, { collected, mine: { hive: HIVE, book: { Bee: 2 }, stack: { Bee: true }, ...kept } });
+  }
+  for (const wrong of ['x', {}, [null], ['Beret'], Array(251).fill(beret)]) {
+    for (const name of ['case', 'storage']) assert.equal((await ask(env, 'PUT /mine', { key, body: { ...found(0), [name]: wrong } }))[0], 400);
+  }
+});
+
 test('you only see and change your own things', async () => {
   const env = place();
   const [me, other] = [await logIn(env), await logIn(env, { sub: '99', name: 'B', preferred_username: 'b' })];

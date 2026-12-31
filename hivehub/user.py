@@ -14,7 +14,7 @@ from .draw import picture, put_picture
 from .facts import stickers
 from .grid import Group
 from .market import Stall
-from .mine import Worn, worn
+from .mine import Yours, beequips_of
 from .stickers import Album, Icon, Stickers
 
 SELL, SOLD = "Sell", "In the Market"  # what it says on that button
@@ -23,37 +23,39 @@ SELL, SOLD = "Sell", "In the Market"  # what it says on that button
 
 
 class _Pictures(Pictures):
-    """With the bee in the corner."""
+    """With the bee that wears it in the corner."""
 
     @classmethod
-    def draw(cls, p: QPainter, one: Worn, wide: float, high: float, over: str) -> None:
+    def draw(cls, p: QPainter, one: Yours, wide: float, high: float, over: str) -> None:
         super().draw(p, one, wide, high, over)
-        put_picture(p, picture("faces", one.bee), QPointF(wide - 19, high - cls.NAME - 15), 22)
+        if one.bee:
+            put_picture(p, picture("faces", one.bee), QPointF(wide - 19, high - cls.NAME - 15), 22)
 
 
 class YourBeequips(Beequips):
-    NOTHING = "Press Inspect hive to see the beequips of your bees here."
+    NOTHING = "Press Inspect hive to see your beequips here."
 
     def __init__(self, fill: str, stall: Stall) -> None:
         super().__init__(fill, _Pictures, BeequipCard)
-        self._bees: dict[tuple[int, int], dict] = {}
+        self._all: list[Yours] = []
         self._stall = stall
 
-    def put(self, bees: dict[tuple[int, int], dict]) -> None:
-        """The bees of the last time that you used Inspect hive. What you change in the hive after that isn't yours."""
-        self._bees = bees
+    def put(self, bees: dict[tuple[int, int], dict], kept: dict[str, list[dict]]) -> None:
+        """The bees and the other beequips of the last time that you used Inspect hive. What you change in the hive after that isn't
+        yours."""
+        self._all = beequips_of(bees, kept)
         self.renew()
 
-    def about(self, one: Worn) -> dict:
+    def about(self, one: Yours) -> dict:
         return dict(one.about) | {"Sell": SELL if self.to_sell(one) else SOLD}
 
-    def to_sell(self, one: Worn) -> int:
+    def to_sell(self, one: Yours) -> int:
         """How many of exactly this one you don't sell yet."""
-        return self._stall.left_of(one, worn(self._bees))
+        return self._stall.left_of(one, self._all)
 
     def groups(self, words: list[str]) -> list[Group]:
         everything = lambda one: " ".join(["Beesmas" if one.beesmas else "Non-event", *map(str, dict(one.about).values())]).lower()
-        return by_event([one for one in worn(self._bees) if all(word in everything(one) for word in words)])
+        return by_event([one for one in self._all if all(word in everything(one) for word in words)])
 
 
 # ---------------------------------------------------------- your stickers
