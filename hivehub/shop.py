@@ -13,14 +13,14 @@ from .account import Account
 from .facts import Beequip, Sticker
 from .line import Line
 from .listings import BeequipGoods, Choosing, Goods, StickerGoods, YourOffers
-from .market import Offer, Part, Stall, same_beequip
+from .market import Offer, Part, Stall, lasting, read_standing, same_beequip
 from .mine import Mine, Yours
 from .roblox import Person
 from .selling import MANY, Sale, Selling
 from .shelf import Covered
 from .stickers import Icon
-from .trades import CLOSED, Trades
 from .trades import NO as NO_TRADE
+from .trades import Trades
 from .widgets import Section
 
 if TYPE_CHECKING:
@@ -63,12 +63,14 @@ class Shop(QObject):
         self._selling: dict[Covered, Selling] = {}
         self._choosing: dict[Covered, Choosing] = {}
         self._then: Callable[[Yours], None] = lambda _: None  # what to do with the beequip that you choose
-        self._out: set[int] = set()  # what you unlisted yourself, or what is done
+        self._out: set[int] = set()  # what you unlisted yourself
+        self._traded: set[int] = set()  # what you traded, so it's no news when that isn't there anymore
+        self._again: set[int] = set()  # what you listed again just now
         self._sold: dict[str, tuple[float, list[prices.Sold], str]] = {}  # until when to keep it, what it is, and what it says when that is nothing
         self._looked = 0.0
-        self._again = QTimer(self, interval=self.EVERY * 1000)
-        self._again.timeout.connect(lambda: self.section.isVisible() and self.section.window().isActiveWindow() and self.look())
-        self._again.start()
+        self._clock = QTimer(self, interval=self.EVERY * 1000)
+        self._clock.timeout.connect(self._on_clock)
+        self._clock.start()
         for page in self.pages:
             page.asked.connect(lambda part, one, page=page: self._on_offer(page, part, one))
             page.added.connect(lambda what, buying, page=page: self._add(page, what, buying))
@@ -92,6 +94,12 @@ class Shop(QObject):
     def _key(self) -> str:
         return self._account.person.key if self._account.person else ""
 
+    def _on_clock(self) -> None:
+        if self.stall.standing.out:  # it says how long that still takes
+            self._renew()
+        if self.section.isVisible() and self.section.window().isActiveWindow():
+            self.look()
+
     def look_soon(self) -> None:
         """You opened something where you see it."""
         if time.monotonic() - self._looked > self.SOONEST:
@@ -105,7 +113,7 @@ class Shop(QObject):
         for form in self._selling.values():
             form.follow(self.stall.offers)
         there = {one.number for one in self.stall.yours}
-        gone = [one for one in before if one.number not in there | self._out and one.seller == self.stall.me]
+        gone = [one for one in before if one.number not in there | self._out | self._traded and one.seller == self.stall.me]
         for buying, words in ((False, "You don't have that anymore."), (True, "You don't have what you give for that anymore.")):
             if items := sorted({one.item for one in gone if one.buying == buying}):
                 self.says.emit(f"Unlisted: {', '.join(items)}", words, True)
@@ -125,6 +133,7 @@ class Shop(QObject):
         me = self._account.person.number if self._account.person else ""
         self._line.follow(self._account.person)
         if me != self.stall.me:
+            self.stall.standing = self.trades.standing = read_standing({})
             self.trades.on_trades([])
             self.stall.me = me
             self.stall.look_who_is_there()
@@ -132,18 +141,24 @@ class Shop(QObject):
                 page.cover(None)
             self._renew()
 
-    def on_trades(self, person: Person, trades: list) -> None:
-        """Something happened with a trade, or the line is there again."""
+    def on_trades(self, person: Person, trades: list, you: dict | None = None) -> None:
+        """Something happened with a trade or with what you have in the Market, or the line is there again."""
         if not self._account.person or person.key != self._account.person.key:
             return
-        before = {one.number for one in self.trades.all}
+        before, out = {one.number for one in self.trades.all}, self._numbers_out()
+        self.stall.standing = self.trades.standing = read_standing(you or {})
         self.trades.on_trades(trades)
-        self._out |= {one.goods.number for one in self.trades.all if not one.asked and one.state in ("meeting", "done")}
-        if before - {one.number for one in self.trades.all if one.state in ("asked", "yes", "meeting")}:
-            self.look(yours=True)  # one of them is over, so that listing can be gone
+        self._traded |= {one.goods.number for one in self.trades.all if not one.asked and one.state in ("meeting", "done")}
+        over = before - {one.number for one in self.trades.all if one.state in ("asked", "yes", "meeting")}
+        if over or out != self._numbers_out():
+            self.look(yours=True)  # one of them is over, so that listing can be gone. Or something is out or back
+        if over:
             self._sold.clear()  # and it can be in the graph
             self._show_all_prices(yours=True)
             self.over.emit()
+
+    def _numbers_out(self) -> set[int]:
+        return {one.offer.number for one in self.stall.standing.out}
 
     def _show_prices(self, page: Goods, yours: bool = False) -> None:
         """The graph of what you clicked there."""
@@ -175,7 +190,7 @@ class Shop(QObject):
                 page.renew()
 
     def close(self) -> None:
-        self._again.stop()
+        self._clock.stop()
         self._line.hang_up()
         self.trades.close()
 
@@ -185,6 +200,8 @@ class Shop(QObject):
         """Whether it's known who you are and what you have. Otherwise it says what you have to do first."""
         if not self._account.person:
             self.says.emit("Log in first", "Then you can sell and buy.", False)
+        elif self.stall.standing.locked > time.time():
+            self.says.emit(*self.trades.explain("locked"), False)
         elif not self._mine.when:
             self.says.emit("Press Inspect hive first", "Then HiveHub knows what you have.", False)
         elif not self._mine.saved:
@@ -212,13 +229,16 @@ class Shop(QObject):
             self.trades.say(trade, part)
         elif part == "profile":
             QDesktopServices.openUrl(QUrl(f"https://www.roblox.com/users/{offer.seller}/profile"))
-        elif part == "out" and self._account.person and offer.number not in self._out:
+        elif part == "out" and self._account.person and not self.trades.waits_for(offer):
             self._out.add(offer.number)
             cloud.take_out(self._account.person, offer.number, self._tell)
             self.stall.take_out(offer.number)
             self._renew()
         elif part == "change":
             self._change(page, offer)
+        elif part == "again" and self._account.person and offer.number not in self._again:
+            self._again.add(offer.number)
+            cloud.list_again(self._account.person, offer.number, self._tell)
 
     def _answer(self, page: Covered, offer: Offer) -> None:
         """You want to buy it, or you have what somebody wants."""
@@ -350,22 +370,28 @@ class Shop(QObject):
         if not good:  # it can have another price by now, or be gone
             self.look(yours=True)
 
-    def on_offered(self, sale: Sale | None) -> None:
-        """Cloudflare did it. Without a sale you unlisted something."""
+    def on_offered(self, sale: Sale | None, left: int = 0) -> None:
+        """Cloudflare did it. Without a sale you unlisted something, or listed it again. With `left` it isn't there yet, and that is
+        how many seconds it still takes."""
+        self._again.clear()
         if sale:
             page = self._answered(lambda one: one is sale)
             if page:
                 page.cover(None)
                 if isinstance(page, Goods) and not sale.number:
                     page.show_new(sale.item, sale.buying)
+        if left:
+            self.says.emit(f"It's in the Market in {lasting(time.time() + left)}", "Because a trade of it went wrong just now.", True)
+        elif sale:
             self.says.emit("Your offer is changed" if sale.number else f"{sale.item} is in the Market", "", True)
         self.look(yours=True)
 
     def on_not_offered(self, sale: Sale | None, why: str) -> None:
+        self._again.clear()
         if sale:
             self._answered(lambda one: one is sale)
         else:  # it's still there
             self._out.clear()
             self.stall.put_back()
-        self.says.emit(*NO.get(why, CLOSED), False)
+        self.says.emit(*NO.get(why, self.trades.explain(why)), False)
         self.look(yours=True)

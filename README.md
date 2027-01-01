@@ -30,7 +30,8 @@ Use these in a terminal in this folder. They need Git and Node.js, and nothing e
 
 **What deploy does:** first it updates the part on [Cloudflare](#cloudflare). Then it counts the version up (0.01, 0.02 ...
 0.99, 0.100), saves the files on GitHub, and GitHub checks the code, makes HiveHub.exe and tries it. Only when all of that
-works, the version is published and gets its tag. When it doesn't, nobody gets it. Fix it and run `npm run deploy` again.
+works, the version is published and gets its tag. When it doesn't, nobody gets it. Fix it and run `npm run deploy` again, and it
+keeps the same number. A test that goes wrong there gets one more try first, because that computer can be very busy.
 
 **Going back:** `npm run return 0.05` only changes this folder, so you can try it first. `npm run deploy`
 then publishes it as a new version. Changes that you didn't save are put aside with `git stash`. The part on Cloudflare stays the
@@ -93,7 +94,8 @@ you have HiveHub open.
 - Of a beequip that you want, you can say what it needs to have: how many stars, which bonuses and how much of those at least. The
   bonuses that every one of them has are always there. Of your own beequips it's always what is really on them.
 - **Buy** only works when you have what they ask. What you don't have is red. With **Make an offer** you offer something else.
-- One person can have 60 listings, and they go out after two weeks without using HiveHub.
+- One person can have 60 listings, and they go away after two weeks without using HiveHub. What nobody wanted for a month is out until
+  you click **List again**.
 - Your rep is to how many different people you sold something. A trade with yourself doesn't count.
 
 The names of the items come from beequips.json and stickers.json, on Cloudflare too. So nobody can put a text of their own in
@@ -110,8 +112,10 @@ the Market, and something new in those lists can be sold after `npm run deploy`.
    stays the same, and with **Try again** the other one gets two new minutes.
 3. Once both clicked it, HiveHub brings them together. The buyer goes to the server of the seller. When nobody can come there, the
    seller goes to the server of the buyer. Otherwise both go to a public server that is almost empty, from Roblox's own list. That
-   is an ordinary Roblox link, so you leave the server that you're in.
-4. They trade there. With **Done** the listing goes out of the Market, and with **Go back** you go to the server where you were.
+   is an ordinary Roblox link, so you leave the server that you're in. When it doesn't work there, **Try again** asks both of them
+   to click Join once more, and then it's another server.
+4. They trade there. One of them clicks **Done**, and then the other one says whether that is right. Without an answer in 5 minutes
+   it is. Then the listing goes out of the Market, and with **Go back** you go to the server where you were.
 
 Nobody can come to you when you aren't playing, or when you're in a private server. How many players are in a server can't be asked:
 Roblox only shows 700 of all public servers. So HiveHub just tries it. When Roblox is open and you aren't in that server after 25
@@ -121,9 +125,39 @@ Which server you are in comes from Roblox's own log in `%LOCALAPPDATA%\Roblox\lo
 servers in that, and when it wrote something for the last time. When you click Join, the number of your server goes to Cloudflare.
 The other one only gets that to go there, and when the trade is done it's gone. It never sends anything else of that log.
 
-For testing you can trade with yourself. That is `TESTING` in wrangler.jsonc and in hivehub/market.py. Take both out before
-everybody can use HiveHub. Then the trades with yourself aren't in the graphs anymore either. They did count for what things are
-worth, so the table `worth` has to be empty then too.
+**The rules**, so that a price in the Market is real. Cloudflare decides all of it by its own clock, in worker/rules.js. The app
+only shows it, and before you click on something that has a price it says so.
+
+- When somebody gives what you ask and you both have HiveHub open, you have 5 minutes to say yes. To an offer of something else you
+  can always say no, and take your time for it.
+- After a yes you have 15 minutes to trade, from when both can click Join.
+- Say no, answer too late or don't come, and it's out of the Market for 15 minutes. After that it's back by itself. The third time in
+  a row it's out until you click **List again**, and you get a warning. A trade that is done ends such a row.
+- With 5 warnings in a month you can't sell or buy for a month.
+- Who asks for something and then doesn't come, can't ask anybody for 15 minutes. The third time in a row that is a day, and a warning
+  too. For the seller nothing happens then.
+- When both clicked Join and nobody says that it's done, nobody knows by who that was. Then it's out for 15 minutes, and it counts for
+  both of them.
+- When you don't answer somebody for 3 days who gives what you ask, it's out until you list it again. That isn't a warning.
+
+It's made so that you can't get around it, or use it against somebody else:
+
+- Closing HiveHub, unlisting it or changing the price doesn't stop the clock. And it counts for every listing of the same sticker or the
+  same beequip, also for a new one.
+- A no to your own price always counts, also when the other one isn't there at that moment. The same goes for a yes that you stop.
+- Who missed something is **away**, with a gray monitor, until they click something in HiveHub. Nothing has to be done in time then.
+  So somebody who sleeps with a macro on only misses one question, and not twenty. It's the same while Inspect hive plays.
+- As long as you're trading with somebody, you don't have to answer the others.
+- 5 warnings only count when they are about at least 3 different people, or when you said no yourself. And two people who failed twice
+  on one day can't try it again until tomorrow.
+- A trade with the same person only ends a row once a month, because it can be your own second account.
+
+Somebody who shouldn't be locked can go on after this, in the console of hivehub-market in the dashboard of Cloudflare:
+`UPDATE sellers SET locked = 0 WHERE username = 'their_username'`.
+
+For testing you can trade with yourself. That is `TESTING` in wrangler.jsonc and in hivehub/market.py. Then being locked only takes 15
+minutes, and two people can try it as often as they want. Take both out before everybody can use HiveHub. Then the trades with yourself
+aren't in the graphs anymore either. They did count for what things are worth, so the table `worth` has to be empty then too.
 
 
 ## Cloudflare
@@ -134,10 +168,11 @@ them. The app asks that code, and shows it the key that it got when you logged i
 | Database | What is in it |
 | --- | --- |
 | hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
-| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep. `trades`: who answered which of those, and every trade that is done. `worth`: what every item is worth in Star Signs, from those trades. `changes`: counts every change, so that an app only gets the offers when there is something new |
+| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changes`: counts every change, so that an app only gets the offers when there is something new |
 
 Every HiveHub that is open has a line to the Durable Object `Switchboard`. Over that it hears at once when something happens with a
-trade, and when there is a new version. That sleeps when there is nothing to do, so it costs almost nothing.
+trade, and when there is a new version. It also has the alarm for everything that has to be done in time. That sleeps when there is
+nothing to do, so it costs almost nothing.
 
 What is the same for everybody stays at Cloudflare for some seconds (Workers Cache, `cache` in wrangler.jsonc): the offers for 10
 seconds, and the graph of an item for a minute. So the databases don't have to do more when there are more players. After something
@@ -214,7 +249,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/check.py | Tries whether a HiveHub.exe that was just made works |
 | hivehub/update.py | Finds and installs a newer version |
 | hivehub/web.py | Asks something on the internet. Only update.py, roblox.py, cloud.py and servers.py do that, and line.py has a line of its own |
-| worker/ | The code that runs on Cloudflare: who you are, what is in your account, the Market, what items are worth, and new versions |
+| worker/ | The code that runs on Cloudflare: who you are, what is in your account, the Market and its rules, what items are worth, and new versions |
 | migrations/ | The tables of the databases |
 | wrangler.jsonc | The settings for Cloudflare |
 | macros/ | The macro |

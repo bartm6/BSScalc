@@ -104,8 +104,8 @@ class _Talk(threading.Thread):
             if not said:
                 raise websocket.WebSocketConnectionClosedException("the other side hung up")
             words = {} if said == "pong" else json.loads(said)
-            if "trades" in words:
-                self._tell("trades", person=self._person, trades=list(words["trades"]))
+            if "trades" in words:  # and `you` is how you stand in the Market, when there is something to say about that
+                self._tell("trades", person=self._person, trades=list(words["trades"]), you=dict(words.get("you") or {}))
             if "newest" in words:
                 self._tell("newest", said=words["newest"])
 

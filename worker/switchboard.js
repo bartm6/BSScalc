@@ -5,9 +5,12 @@
  *
  * There is only one of it, for everybody (a Durable Object). It sleeps until something happens, and the lines stay open then.
  * The app says "ping" every minute, and gets "pong" without waking it up. So all of this costs almost nothing.
+ *
+ * It also has the alarm for everything that has to be done in time (worker/rules.js). So that goes on when nobody is there.
  */
+import { standing } from './rules.js';
 import { answer } from './talk.js';
-import { startJoining, tradesOf } from './trades.js';
+import { around, nextClock, settle, startClocks, tradesOf } from './trades.js';
 import { isNewer } from './updates.js';
 
 const SILENT = 150 * 1000; // milliseconds without a ping. Then that computer went to sleep, or lost its internet
@@ -58,7 +61,7 @@ export class Switchboard {
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.state.acceptWebSocket(ours, version ? [String(person), UPDATES] : [String(person)]);
     ours.serializeAttachment(Date.now());
-    await this.tell(isNew ? await this.around(person) : [person]);
+    await this.tell(isNew ? await around(this.env, person) : [person]);
     const newest = version && (await this.state.storage.get('newest'));
     if (newest && isNewer(newest.version, version)) say(ours, { newest });
     return new Response(null, { status: 101, webSocket: theirs });
@@ -79,40 +82,58 @@ export class Switchboard {
     } catch {
       // it was closed already
     }
-    if (!this.lines(person).some((one) => one !== line)) await this.tell(await this.around(person));
+    if (!this.lines(person).some((one) => one !== line)) await this.tell(await around(this.env, person));
   }
 
   async webSocketError(line) {
     await this.webSocketClose(line);
   }
 
-  /** Somebody and who they trade with, because those see whether this one is there. */
-  async around(person) {
-    return [person, ...(await tradesOf(this.env, person)).map((trade) => trade.other)];
+  /** The time of something is over. Cloudflare tries this again by itself when there is a problem with the database. */
+  async alarm() {
+    this.next = null;
+    await this.inTurn(async () => this.giveTrades(await settle(this.env)));
   }
 
-  /** Gives these people their trades. It does this one after the other, so that something old never comes after something new. */
+  /** Something changed for these people. */
   async tell(people) {
-    const before = this.telling;
-    this.telling = (async () => {
-      await before?.catch(() => {});
-      await this.giveTrades(people);
-    })();
-    await this.telling;
+    await this.inTurn(() => this.giveTrades(people));
   }
 
-  /** As far as they are there. When two people agreed and are both there now, they have to click Join. */
+  /** One after the other, so that something old never comes after something new. */
+  async inTurn(what) {
+    const before = this.busy;
+    this.busy = (async () => {
+      await before?.catch(() => {});
+      await what();
+    })();
+    await this.busy;
+  }
+
+  /** Gives these people their trades and how they stand in the Market, as far as they are there. When two people are both there now,
+   * the time starts for what they have to do. */
   async giveTrades(people) {
     const there = this.there();
     const found = new Map();
     const look = async (who) => {
       for (const person of new Set(who)) {
-        if (there.has(person)) found.set(person, (await tradesOf(this.env, person)).map((trade) => ({ ...trade, online: there.has(trade.other) })));
+        if (!there.has(person)) continue;
+        const [trades, you] = await Promise.all([tradesOf(this.env, person), standing(this.env, person)]);
+        found.set(person, { trades: trades.map(({ away, ...trade }) => ({ ...trade, online: there.has(trade.other) && !away })), you });
       }
     };
     await look(people);
-    const together = [...found.values()].flat().filter(({ state, left, online }) => state === 'yes' && left === null && online);
-    if (together.length) await look(await startJoining(this.env, together.map(({ id }) => id)));
-    for (const [person, trades] of found) for (const line of this.lines(person)) say(line, { trades });
+    const together = [...found.values()].flatMap(({ trades, you }) => trades.filter(({ left, online }) => left === null && online && !you?.away));
+    if (together.length) await look(await startClocks(this.env, together.map(({ id }) => id)));
+    for (const [person, news] of found) for (const line of this.lines(person)) say(line, news);
+    await this.setAlarm();
+  }
+
+  /** For when the first of all those times is over. That is in whole seconds, and in the last one there is still time. */
+  async setAlarm() {
+    const next = await nextClock(this.env);
+    if (next === null || next === this.next) return;
+    await this.state.storage.setAlarm((next + 1) * 1000);
+    this.next = next;
   }
 }

@@ -311,6 +311,9 @@ class Window(QWidget):
         if not self._game.find():
             self.notice.say("Roblox isn't open", "Start Bee Swarm Simulator first.")
             return
+        if waits := self.shop.trades.waits:
+            self.notice.say(waits, "After that you can inspect your hive.")
+            return
         self.notice.hide()
         self.side.edit(False)
         self.tabs.go(HIVE)

@@ -2,23 +2,24 @@
 worker/market.js."""
 import json
 import re
-import threading
 import time
 import urllib.parse
 
 import pytest
+import waiting
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
-from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, there, until  # noqa: F401
+from test_cloud import ME, RAGE, SPICY, Cloudflare, collect, computer, log_in, there  # noqa: F401
+from waiting import until
 
 from hivehub import beequips, cards, cloud, draw, honey_tab, listings, market, prices, selling, shop, stickers, theme, wish
 from hivehub.facts import BEEQUIPS, stars_in
 from hivehub.market import Offer, Part
 from hivehub.mine import Having, beequips_of
 
-REAL = {name: getattr(cloud, name) for name in ("look", "sell", "take_out", "prices")}  # because the windows of the other tests don't have those
+REAL = {name: getattr(cloud, name) for name in ("look", "sell", "take_out", "list_again", "prices")}  # because the windows of the other tests don't have those
 SCARF = {
     "Column": 4, "Row": 7, "Bee": "Rad", "Level": 15, "Beequip": "Warm Scarf", "Potential": "1/5", "Modifiers": ["+29% Convert Amount (28+1)", "+26% Energy"],
     "Waxes": 1, "WaxKinds": ["Soft Wax"],
@@ -126,10 +127,7 @@ def turn_on(cloudflare, computer, monkeypatch):  # noqa: F811
 
 
 def settle():
-    until(lambda: not any(one.name in ("account", "log out", "market") for one in threading.enumerate()))
-    QApplication.processEvents()
-    until(lambda: not any(one.name in ("account", "log out", "market") for one in threading.enumerate()))  # it can ask something again
-    QApplication.processEvents()
+    waiting.settle("account", "log out", "market")
 
 
 def show(window, tab, inside=0):
@@ -479,13 +477,13 @@ def test_it_looks_again(cloudflare, turn_on, monkeypatch):
     show(window, 4), show(window, 3)
     assert len(cloudflare.asked) == 1, "not every time that you open a tab"
     cloudflare.offers, cloudflare.version = [offer(500, "Moai", 1000), *cloudflare.offers], 2
-    window.shop._again.timeout.emit()  # after a minute
+    window.shop._clock.timeout.emit()  # after a minute
     settle()
     assert cloudflare.asked[-1] == "GET /market?version=1" and len(rows(page).items) == 202
     assert (bar.value(), left.value(), page.chosen.name) == (700, was, "Moai") and was > 0  # you don't lose where you were
     window.tabs.go(0)
     count = len(cloudflare.asked)
-    window.shop._again.timeout.emit()
+    window.shop._clock.timeout.emit()
     settle()
     assert len(cloudflare.asked) == count  # nobody sees it
 
@@ -554,7 +552,7 @@ def test_the_graph_of_an_item(cloudflare, turn_on):
     settle()
     words = words_of(graph.grab)
     assert graph.dots == [] and "No sales of this item yet" in words and {"0", "5"} < set(words)  # with the lines and the days below it
-    assert len([text for text in words if re.fullmatch(r"\d+ [A-Z][a-z]+", text)]) > 3
+    assert len([text for text in words if re.fullmatch(r"(?:[A-Z][a-z]+ )?\d+ [A-Z][a-z]+", text)]) > 3  # just after midnight there is room for the name of a day too
     image, plot = graph.grab().toImage(), graph._plot()
     colour = lambda x, y: image.pixelColor(round(x), round(y)).name().upper()
     assert colour(plot.center().x() - 60, plot.center().y() - 15) == theme.RED and colour(plot.left() + 3, plot.center().y() + 5) == theme.CARD
@@ -1004,9 +1002,18 @@ def test_another_price_and_out_again(cloudflare, turn_on):
     assert said(window) == ("Your offer is changed",) and [row.offer.signs for row in page.grid.items] == [3]
 
 
+def test_listing_it_again(monkeypatch):
+    """What goes to Cloudflare for that, and what comes back: it can take a while before it's really there."""
+    asked, told = [], []
+    monkeypatch.setattr(cloud, "_say", lambda *letter: asked.append(letter) or {"id": 5, "left": 540})
+    REAL["list_again"](ME, 5, lambda what, **more: told.append((what, more)))
+    until(lambda: told)
+    assert asked == [("POST", "/market", ME.key, {"again": 5})] and told == [("offered", {"sale": None, "left": 540})]
+
+
 def test_taking_it_out(cloudflare, turn_on, monkeypatch):
     """The button goes down like every other one, and when you let go of it the listing is gone. It doesn't wait for Cloudflare."""
-    cloudflare.offers = [offer(7, "Moai", 4, seller="4815", name="Zoë"), offer(9, "Saturn", 1, seller="4815", name="Zoë"), offer(8, "Moai", 1)]
+    cloudflare.offers = [offer(9, "Moai", 4, seller="4815", name="Zoë"), offer(8, "Moai", 1), offer(7, "Saturn", 1, seller="4815", name="Zoë")]
     window = turn_on()
     log_in(window)
     collect(window, SPICY, MANY)
@@ -1022,7 +1029,7 @@ def test_taking_it_out(cloudflare, turn_on, monkeypatch):
     grid._look_below_mouse()
     QTest.mousePress(grid.viewport(), Qt.MouseButton.LeftButton, pos=where)
     grid.grab()
-    assert over[-1] == (7, "out!") and len(cloudflare.asked) == asked
+    assert over[-1] == (9, "out!") and len(cloudflare.asked) == asked
     grid._mouse = QPointF(away)
     grid._look_below_mouse()
     QTest.mouseRelease(grid.viewport(), Qt.MouseButton.LeftButton, pos=away)  # you changed your mind
@@ -1035,13 +1042,13 @@ def test_taking_it_out(cloudflare, turn_on, monkeypatch):
     assert window.shop.stall.for_sale("Moai") == 0 and len(cloudflare.offers) == 3  # it didn't answer yet
     cloudflare.wait.set()
     settle()
-    assert [one["id"] for one in cloudflare.offers] == [9, 8] and said(window) == ()  # you know that you did that
+    assert [one["id"] for one in cloudflare.offers] == [8, 7] and said(window) == ()  # you know that you did that
     cloudflare.no = 429, "too often"
-    press(grid, 9, "out")
+    press(grid, 7, "out")
     assert said(window)[0] == "That goes too fast"
     until(lambda: names(page) == ["Saturn"])  # it's there again
     cloudflare.no = None
-    press(grid, 9, "out")
+    press(grid, 7, "out")
     until(lambda: names(page) == [])
     assert grid.words == "You have nothing in the Market." and [one["id"] for one in cloudflare.offers] == [8]
 

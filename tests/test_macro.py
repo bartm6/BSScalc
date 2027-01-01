@@ -183,7 +183,7 @@ def test_no_picture_can_be_saved():
 
 @pytest.mark.parametrize(
     "ending, problem",
-    [("", None), ("done('ok')\n", Finished), ("fail('no')\n", Finished), ("later(lambda: wait(9))\nwait(5)\n", Stopped)],
+    [("", None), ("done('ok')\n", Finished), ("fail('no')\n", Finished), ("later(lambda: wait(9))\nstop_soon()\nwait(5)\n", Stopped)],
 )
 def test_pictures_are_gone_when_it_ends(ending, problem):
     """Also the ones that it still remembers, and also when it stops halfway."""
@@ -206,10 +206,9 @@ def remember():
     later(lambda p=look(): colour(p, 1, 1))
 remember()
 """
-        if problem is Stopped:
-            threading.Timer(0.1, stop.set).start()
+        words = {"look": look, "stop_soon": lambda: threading.Timer(0.1, stop.set).start()}
         try:
-            Macro(macro + ending, Tools.names()).play(tools.words() | {"look": look}, lambda: tools.wait(0), tools.close)
+            Macro(macro + ending, {*Tools.names(), *words}).play(tools.words() | words, lambda: tools.wait(0), tools.close)
         except (Finished, Stopped) as end:
             assert isinstance(end, problem)
         else:

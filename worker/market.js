@@ -1,7 +1,8 @@
 /*
  * The Market: what people want to sell and what they want to buy, in the database hivehub-market. You can only sell what you
  * have, and only give what you have, going by what Inspect hive found the last time. What you don't have anymore the next time
- * goes out by itself, and so does everything of somebody who didn't use HiveHub for two weeks.
+ * goes away by itself, and so does everything of somebody who didn't use HiveHub for two weeks. What nobody wanted for a month is
+ * out until you list it again, and so is something that you don't want to trade for your own price (worker/rules.js).
  *
  * A price is a number of Star Signs and a few items, such as [["Moai", 2], ["Kazoo", 1, {Potential, Modifiers}]]. What it says
  * about a beequip is what is on it. Or what it needs to have at least, when it's one that somebody wants.
@@ -12,13 +13,15 @@
 import beequips from '../hivehub/beequips.json' with { type: 'json' };
 import stickers from '../hivehub/stickers.json' with { type: 'json' };
 import { DAY, now } from './logins.js';
-import { answer, isObject, lasts, no, sent, switchboard } from './talk.js';
+import { answer, isObject, lasts, no, sent, switchboard, tell } from './talk.js';
 
 const MOST = 60; // listings of one person
 const ITEMS = 4; // different ones in a price
 const SHOWN = 1000; // of all listings, the newest ones
 const SAME = 10; // so many seconds everybody gets the same answer
 const LASTS = 14 * DAY;
+export const MONTH = 30 * DAY;
+export const OUT = 15 * 60; // so many seconds something is out when a trade of it went wrong
 const WAXES = new Set(['Soft Wax', 'Hard Wax', 'Swirled Wax', 'Caustic Wax'].flatMap((wax) => [wax, `${wax}, failed`]));
 
 const AMOUNT = /\d[\d,]*(?:\.\d+)?/;
@@ -134,6 +137,12 @@ function having(mine) {
   return { has, book: isObject(mine?.book), hive: hive.some(({ Column }) => Column) };
 }
 const keyOf = (item, about) => (about ? `${item} ${about}` : item);
+
+/** What is the same thing of somebody: every sticker of a kind, exactly that beequip, or everything of a kind that they want to
+ * have. The first one is for in the database, where `buying` is the column that says that they want it. */
+export const THING = (buying) => `CASE ${buying} WHEN 1 THEN 'wanted ' || item ELSE item || COALESCE(' ' || about, '') END`;
+export const thingOf = (buying, item, about) => (buying ? `wanted ${item}` : keyOf(item, about));
+
 const isThere = (bee, place) => bee.Column === place[0] && bee.Row === place[1];
 
 /** The beequip in this place: what is on it, or why it can't be sold. */
@@ -215,6 +224,24 @@ export const newVersion = (env) => env.MARKET.prepare('UPDATE changes SET versio
 const REP = `(SELECT COUNT(DISTINCT buyer) FROM trades WHERE seller = ?1 AND buyer <> ?1 AND state = 'done')`;
 export const newRep = (env, person) => env.MARKET.prepare(`UPDATE sellers SET rep = ${REP} WHERE id = ?1`).bind(person);
 
+/** Somebody sells something or answers a listing, so from now on they're in the table sellers. */
+export const isHere = (env, { id, username, name }) =>
+  env.MARKET.prepare(
+    `INSERT INTO sellers (id, username, name, seen, rep) VALUES (?1, ?2, ?3, ?4, ${REP})
+       ON CONFLICT (id) DO UPDATE SET username = ?2, name = ?3, seen = ?4`,
+  ).bind(id, username, name, now());
+
+const isLocked = async (env, person) => (await env.MARKET.prepare('SELECT locked FROM sellers WHERE id = ?1').bind(person).first())?.locked > now();
+
+/** When a trade of this thing just went wrong, a new listing of it isn't in the Market right away either. Gives from when it is, and
+ * why. */
+async function waits(env, person, thing) {
+  const found = await env.MARKET.prepare(`SELECT at + ${OUT} AS shows, why FROM faults WHERE person = ?1 AND thing = ?2 AND at > ?3 ORDER BY id DESC LIMIT 1`)
+    .bind(person, thing, now() - OUT)
+    .first();
+  return found ?? { shows: 0, why: null };
+}
+
 /** Who of these people has HiveHub open now. */
 async function whoIsThere(env, people) {
   try {
@@ -232,26 +259,28 @@ export async function look(request, env) {
   const db = env.MARKET;
   const { version } = await db.prepare('SELECT version FROM changes').first();
   const known = version === Number(new URL(request.url).searchParams.get('version'));
-  const { results } = await (known
-    ? db.prepare('SELECT seller FROM offers ORDER BY id DESC LIMIT ?1').bind(SHOWN)
-    : db
-        .prepare(
-          `SELECT offers.id, item, about, amount, signs, wants, buying, ?2 - since AS age, seller, name, username, rep
-             FROM offers JOIN sellers ON sellers.id = seller ORDER BY offers.id DESC LIMIT ?1`,
-        )
-        .bind(SHOWN, now())
-  ).all();
-  const online = await whoIsThere(env, results.map(({ seller }) => seller));
+  const { results } = await db
+    .prepare(
+      `SELECT seller, away${known ? '' : ', offers.id, item, about, amount, signs, wants, buying, ?2 - since AS age, name, username, rep'}
+         FROM offers JOIN sellers ON sellers.id = seller WHERE shows <= ?2 ORDER BY offers.id DESC LIMIT ?1`,
+    )
+    .bind(SHOWN, now())
+    .all();
+  const online = await whoIsThere(env, results.filter(({ away }) => !away).map(({ seller }) => seller));
   const listed = (kind) =>
-    results.filter((one) => one.buying === kind).map(({ buying, ...one }) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) }));
+    results.filter((one) => one.buying === kind).map(({ buying, away, ...one }) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) }));
   return answer(known ? { version, online } : { version, online, offers: listed(0), wanted: listed(1) }, 200, lasts(request, SAME));
 }
 
 /** POST /market {item, bee, amount, signs, wants, instead}. `bee` is the place of the beequip, and `instead` the number of the
- * listing that you change. For something that you want to buy it's {item, buying, about, amount, ...}, and then the
- * price is what you give. (Until version 0.19 it says `stars` in place of `about`.) */
+ * listing that you change. For something that you want to buy it's {item, buying, about, amount, ...}, and then the price is what
+ * you give. (Until version 0.19 it says `stars` in place of `about`.) With only {again: 12} something of yours that is out comes
+ * back. Gives {id, left}, and `left` is how many seconds that still takes, see waits(). */
 export async function offer(request, env, person) {
   const letter = (await sent(request)) ?? {};
+  if (letter.again !== undefined && !isCount(letter.again, Number.MAX_SAFE_INTEGER)) return no(400, 'this is not an offer');
+  if (await isLocked(env, person)) return no(409, 'locked');
+  if (letter.again) return listAgain(env, person, letter.again);
   const [buying, beequip] = [letter.buying ? 1 : 0, BONUSES.has(letter.item)];
   const wish = buying && beequip ? wishOf(letter.item, letter.about ?? { Potential: `${letter.stars ?? 0}/5` }) : null;
   let price = buying ? givenIn(letter) : askedIn(letter);
@@ -283,24 +312,45 @@ export async function offer(request, env, person) {
     const there = await db.prepare('SELECT id FROM offers WHERE id = ?1 AND seller = ?2 AND item = ?3 AND buying').bind(letter.instead, person, letter.item).first();
     return no(409, buying && there ? 'already' : 'gone');
   }
+  const { shows, why } = await waits(env, person, thingOf(buying, letter.item, about));
   const [, added] = await db.batch([
+    isHere(env, { ...who, id: person }),
     db
       .prepare(
-        `INSERT INTO sellers (id, username, name, seen, rep) VALUES (?1, ?2, ?3, ?4, ${REP})
-           ON CONFLICT (id) DO UPDATE SET username = ?2, name = ?3, seen = ?4`,
+        `INSERT INTO offers (seller, item, about, amount, signs, wants, buying, since, shows, why)
+           SELECT ?1, ?2, ?3, ?5, ?7, ?8, ?9, ?10, ?11, ?12 WHERE ${room} AND (SELECT COUNT(*) FROM offers WHERE seller = ?1) < ${MOST}`,
       )
-      .bind(person, who.username, who.name, now()),
-    db
-      .prepare(
-        `INSERT INTO offers (seller, item, about, amount, signs, wants, buying, since)
-           SELECT ?1, ?2, ?3, ?5, ?7, ?8, ?9, ?10 WHERE ${room} AND (SELECT COUNT(*) FROM offers WHERE seller = ?1) < ${MOST}`,
-      )
-      .bind(...values, now()),
+      .bind(...values, now(), shows, why),
     newVersion(env),
   ]);
-  if (added.meta.changes) return answer({ id: added.meta.last_row_id });
+  if (added.meta.changes) return isListed(env, person, added.meta.last_row_id, shows);
   const { count } = await db.prepare('SELECT COUNT(*) AS count FROM offers WHERE seller = ?1').bind(person).first();
   return no(409, count >= MOST ? 'too many' : buying ? 'already' : 'gone');
+}
+
+async function listAgain(env, person, id) {
+  const db = env.MARKET;
+  const one = await db.prepare('SELECT item, about, buying FROM offers WHERE id = ?1 AND seller = ?2 AND shows IS NULL').bind(id, person).first();
+  if (!one) return no(409, 'gone');
+  const { shows, why } = await waits(env, person, thingOf(one.buying, one.item, one.about));
+  await db.batch([db.prepare('UPDATE offers SET shows = ?2, why = ?3, since = ?4 WHERE id = ?1').bind(id, shows, why, now()), newVersion(env)]);
+  return isListed(env, person, id, shows);
+}
+
+/** What is out isn't in what everybody sees, so that comes over your own line. */
+async function isListed(env, person, id, shows) {
+  if (shows) await tell(env, [person]);
+  return answer({ id, left: Math.max(0, shows - now()) });
+}
+
+/** What nobody wanted for a month. */
+export async function unlistOld(env) {
+  const { results } = await env.MARKET.prepare(`UPDATE offers SET shows = NULL, why = 'month' WHERE shows IS NOT NULL AND since < ?1 RETURNING seller`)
+    .bind(now() - MONTH)
+    .all();
+  if (!results.length) return;
+  await newVersion(env).run();
+  await tell(env, results.map(({ seller }) => seller));
 }
 
 /** DELETE /market?id=12. Only your own. */
@@ -348,8 +398,8 @@ export async function stillHere(env, person, names) {
   if (other.meta.changes) await newVersion(env).run();
 }
 
-/** Everybody who is gone, together with what they offer. */
+/** Everybody who is gone, together with what they offer. But not who can't use the Market now, because then they could again. */
 export async function forgetOldSellers(env) {
-  const old = await env.MARKET.prepare('DELETE FROM sellers WHERE seen < ?1').bind(now() - LASTS).run();
+  const old = await env.MARKET.prepare('DELETE FROM sellers WHERE seen < ?1 AND locked < ?2').bind(now() - LASTS, now()).run();
   if (old.meta.changes) await newVersion(env).run();
 }

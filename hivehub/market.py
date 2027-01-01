@@ -6,6 +6,7 @@ A price is a number of Star Signs and a few items. How the Market looks is in li
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 from typing import TYPE_CHECKING, Callable, Iterable, NamedTuple
@@ -125,6 +126,30 @@ class Offer(NamedTuple):
         return "\n".join([self.item, self.name, self.username, *price, *about]).lower()
 
 
+class Out(NamedTuple):
+    """One of your own listings that isn't in the Market now."""
+
+    offer: Offer
+    back: float | None  # when it's there again by itself, or None when you have to list it again
+    why: str  # what happened, see OUT in listings.py
+    times: int  # so many times in a row it went wrong
+
+
+class Standing(NamedTuple):
+    """How you stand in the Market. Cloudflare decides that, see worker/rules.js."""
+
+    away: bool = False  # you missed something, so other people see that you aren't there
+    wait: float = 0.0  # until then you can't ask anybody
+    locked: float = 0.0  # and until then you can't sell or buy anything
+    warnings: int = 0  # in a month
+    missed: int = 0  # so many times in a row you asked somebody and didn't come
+    out: tuple[Out, ...] = ()
+
+    def about(self, number: int) -> Out | None:
+        """When this listing of yours is out."""
+        return next((one for one in self.out if one.offer.number == number), None)
+
+
 def _frozen(value):
     """Lists can't be compared as fast, and can't be the name of a picture that was drawn already."""
     return tuple(map(_frozen, value)) if isinstance(value, list) else value
@@ -148,6 +173,32 @@ def read_offer(said: dict) -> Offer | None:
     return offer if known else None
 
 
+def read_standing(said: dict) -> Standing:
+    """What Cloudflare says about you. It only says something when there is something to say."""
+    try:
+        after = lambda seconds: time.time() + float(seconds) if seconds else 0.0
+        back = lambda one: None if one["left"] is None else time.time() + float(one["left"])
+        out = tuple(Out(offer, back(one), str(one["why"] or ""), int(one["times"])) for one in said.get("out", ()) if (offer := read_offer(one)))
+        many = (int(said.get(name) or 0) for name in ("warnings", "missed"))
+        return Standing(bool(said.get("away")), after(said.get("wait")), after(said.get("locked")), *many, out)
+    except (LookupError, TypeError, ValueError):
+        log.warning("How you stand in the Market can't be read: %.200s", said)
+        return Standing()
+
+
+def lasting(until: float) -> str:
+    """How long that still takes, such as "15 minutes"."""
+    left = max(0.0, until - time.time())
+    size, name = (24 * 3600, "day") if left > 48 * 3600 else (3600, "hour") if left > 2 * 3600 else (60, "minute")
+    many = max(1, math.ceil(left / size))
+    return f"{many} {name}{'s' * (many > 1)}"
+
+
+def moment(at: float) -> str:
+    """Such as "30 January, 23:41"."""
+    return time.strftime("%d %B, %H:%M", time.localtime(at)).lstrip("0")
+
+
 def same_beequip(one: About, other: About) -> bool:
     """Whether these are the same, by what is on them. Cloudflare writes a bonus with the words of the list, and the app can have
     misread a letter of it. So only the amounts have to be the same."""
@@ -165,6 +216,7 @@ class Stall:
         self.me = ""  # your number at Roblox, as long as you are logged in
         self.asking: Callable[[Offer], object | None] = lambda offer: None  # gives your trade when you answered this listing
         self.lacking: Callable[[Offer], tuple[int, ...]] = lambda offer: ()  # what you don't have for it, see Having.lacks()
+        self.standing = Standing()
         self._out: set[int] = set()  # what you took out just now, and is still in what Cloudflare said before that
         self._online: set[str] = set()  # who has HiveHub open
         self.words = LOOKING  # why there is nothing to see, or nothing when that is because there are no listings
@@ -200,7 +252,11 @@ class Stall:
 
     @property
     def yours(self) -> list[Offer]:
-        return [one for one in self.offers if self.me and one.seller == self.me]
+        """Also the ones that are out now. Those aren't in what everybody sees."""
+        out = [one.offer._replace(online=True) for one in self.standing.out if one.offer.number not in self._out]
+        numbers = {one.number for one in out}
+        there = [one for one in self.offers if self.me and one.seller == self.me and one.number not in numbers]
+        return sorted(there + out, key=lambda one: -one.number)  # the newest first
 
     def for_sale(self, item: str) -> int:
         """How many of a sticker you sell already."""

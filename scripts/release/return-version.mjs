@@ -31,7 +31,8 @@ export const CLOUDFLARE = [
   'wrangler.jsonc',
   'tests/cloudflare.mjs',
   'tests/needs.json',
-  ...['worker', 'market', 'trades'].map((name) => `tests/${name}.test.mjs`),
+  'tests/people.mjs',
+  ...['worker', 'market', 'trades', 'rules'].map((name) => `tests/${name}.test.mjs`),
 ];
 
 function run(args, { allowFailure = false } = {}) {

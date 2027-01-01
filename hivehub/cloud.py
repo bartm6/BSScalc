@@ -177,12 +177,13 @@ def prices(item: str, tell: Callable[..., None], key: str = "") -> None:
     threading.Thread(target=go, name="market", daemon=True).start()
 
 
-def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale: Sale | None = None) -> None:
-    """Tells "offered" when it worked, or "not_offered" with why it didn't. The sale comes back with that."""
+def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale: Sale | None = None, letter: dict | None = None) -> None:
+    """Tells "offered" when it worked, or "not_offered" with why it didn't. The sale comes back with that, and how many seconds it
+    takes before it's really there."""
 
     def go() -> None:
         try:
-            _say(way, path, person.key, sale and sale.letter())
+            answer = _say(way, path, person.key, sale.letter() if sale else letter)
         except KeyEnded as problem:
             log.info("You have to log in again: %s", problem)
             tell("not_offered", sale=sale, why="key")
@@ -191,7 +192,7 @@ def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale
             log.info("The Market said no: %s", problem)
             tell("not_offered", sale=sale, why=problem.why)
         else:
-            tell("offered", sale=sale)
+            tell("offered", sale=sale, left=int(answer.get("left") or 0))
 
     threading.Thread(target=go, name="market", daemon=True).start()
 
@@ -199,6 +200,11 @@ def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale
 def sell(person: Person, sale: Sale, tell: Callable[..., None]) -> None:
     """Put something in the Market, or change the price of what is there."""
     _change(person, tell, "POST", "/market", sale)
+
+
+def list_again(person: Person, number: int, tell: Callable[..., None]) -> None:
+    """This listing of yours is out."""
+    _change(person, tell, "POST", "/market", letter={"again": number})
 
 
 def take_out(person: Person, number: int, tell: Callable[..., None]) -> None:

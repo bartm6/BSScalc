@@ -10,8 +10,9 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+from waiting import over, settle, until
 
-from hivehub import cards, cloud, files, line, market, popup, roblox, selling, servers, trades
+from hivehub import cards, cloud, files, line, listings, market, popup, roblox, selling, servers, trades
 
 FOLLOW = line.Line.follow  # the real one, because the windows of the tests don't have that
 ME = roblox.Person("4815", "Zoë", "zoe_bees", b"", "my key")
@@ -38,18 +39,23 @@ def on(bee):
 
 
 def trade(state, me="seller", server=None, number=7, online=True, name="Bob", age=1, goods=None, asked=None, offered=False, asks=None, **more):
-    """`asked` is whether you answered the listing. That is the buyer, but not when somebody wanted to buy it. In `more` can be how
-    many seconds there are to click Join (left), and whether you did (joined), the other one did (ready) and is there (here)."""
+    """`asked` is whether you answered the listing. That is the buyer, but not when somebody wanted to buy it. In `more` can be
+    everything that is in `together`, see tradesOf() in worker/trades.js."""
     goods, asked = goods or (HERS if me == "seller" else HIS), me == "buyer" if asked is None else asked
     about = {name: goods[name] for name in ("item", "about", "amount", "signs", "wants")}
     who = dict(other=99, name=name, username="bob_the_bee", online=online, rep=5)
-    together = {"left": None, "joined": False, "ready": False, "here": False, **more}
+    together = {"left": None, "ends": None, "joined": False, "ready": False, "here": False, "again": False, "said": None, "fault": None, "times": 0, **more}
     return dict(id=number, me=me, asked=asked, state=state, server=server, age=age, **together, **who, offer=goods["id"], offered=offered, asks=asks, **about)
 
 
 def meeting(server=None, me="buyer", **more):
     """You both clicked Join."""
-    return trade("meeting", me, server, **{"left": 60, "joined": True, "ready": True, **more})
+    return trade("meeting", me, server, **{"left": 60, "ends": 800, "joined": True, "ready": True, **more})
+
+
+def out(goods, left=900, why="no", times=1):
+    """One of your own listings that isn't in the Market now."""
+    return {**goods, "left": left, "why": why, "times": times}
 
 
 class World:
@@ -80,7 +86,8 @@ class World:
         self.here = self.here if at is None else at
         return at
 
-    def _quiet(self):
+    def _quiet(self, besides=""):
+        self.quiet = [one for one in self.quiet if one != besides]
         if not self.quiet:
             raise servers.NoServer("nothing")
         return self.quiet.pop(0)
@@ -96,9 +103,9 @@ class World:
         window.shop._renew()
         window.notice.lines = ()
 
-    def says(self, *trades):
+    def says(self, *trades, **you):
         """What comes over the line."""
-        self.window._on_trades(ME, list(trades))
+        self.window._on_trades(ME, list(trades), you)
         QApplication.processEvents()
 
     @property
@@ -119,13 +126,6 @@ class World:
         popup = self.trades.popup
         return [(one.title, one.words) for one in popup.lines], popup.at
 
-    def until(self, true):
-        end = time.monotonic() + 10
-        while not true():
-            assert time.monotonic() < end, self.title
-            QApplication.processEvents()
-            time.sleep(0.002)
-
     def later(self, patch, seconds):
         """So many seconds from now."""
         now = time.time()
@@ -141,13 +141,7 @@ class World:
         self.settle()
 
     def settle(self):
-        for _ in range(3):
-            end = time.monotonic() + 10
-            while any(one.name in ("trade", "trip") for one in threading.enumerate()):
-                assert time.monotonic() < end
-                QApplication.processEvents()
-                time.sleep(0.005)
-            QApplication.processEvents()
+        settle("trade", "trip")
 
 
 @pytest.fixture
@@ -182,7 +176,8 @@ def test_somebody_wants_to_buy_something(world):
     assert world.letters == [{"trade": 7, "say": "yes"}]
     world.says(trade("asked", number=8))
     world.click("no")
-    assert world.letters[-1] == {"trade": 8, "say": "no"}
+    world.click("no")  # it asks whether you're sure
+    assert world.letters[1:] == [{"trade": 8, "say": "no"}]
     world.says()
     assert world.title is None
 
@@ -328,15 +323,15 @@ def test_you_both_click_join(world):
     world.says(meeting(ONE, here=True))
     world.settle()
     assert world.opened == [link(ONE)] and world.letters[1:] == [{"trade": 7, "say": "here", "server": ONE}]
-    assert world.title == "Trade with Bob" and world.buttons == ["done", "go", "stop"]
+    assert world.title == "Trade with Bob" and world.buttons == ["done", "again", "stop"]
     words = written_on(world.trades.popup)
-    assert words.index("Reindeer Antlers") < words.index("10 Star Signs") and "You give:" in words
+    assert words.index("Reindeer Antlers") < words.index("10 Star Signs") < words.index("13:20") and "You give:" in words
     world.says(meeting(ONE, here=True))  # and that happens only once
     world.settle()
     assert len(world.opened) == 1
     world.click("done")
     assert world.letters[-1] == {"trade": 7, "say": "done"}
-    world.says()
+    world.says(meeting(ONE, here=True, said="me"))
     assert world.title == "The trade is done!" and world.buttons == ["back", "stay"]
     world.click("back")
     assert world.opened == [link(ONE), link(HOME)] and world.title is None
@@ -348,7 +343,7 @@ def test_the_other_one_comes_to_you(world):
     world.click("join")
     world.says(meeting(HOME, "seller"))
     world.settle()
-    assert world.title == "Bob is coming to you" and world.buttons == ["done", "go", "stop"] and world.opened == []
+    assert world.title == "Bob is coming to you" and world.buttons == ["done", "again", "stop"] and world.opened == []
     world.says(meeting(HOME, "seller", here=True))
     assert world.title == "Trade with Bob" and world.words == "Send a trade request in the game, and look well at what is in it."
     world.click("done")
@@ -371,7 +366,7 @@ def test_only_when_you_clicked_join_here(world):
         world.settle()
         assert world.title == "Bob is waiting for you" and world.buttons == ["go", "done", "stop"] and world.opened == []
     world.click("go")
-    assert world.opened == [link(ONE)] and world.title == "Bob is on the way" and world.buttons == ["done", "go", "stop"]
+    assert world.opened == [link(ONE)] and world.title == "Bob is on the way" and world.buttons == ["done", "again", "stop"]
     world.says(trade("stopped", "buyer"))
     assert world.title == "Bob stopped the trade"
     world.click("seen")
@@ -410,14 +405,14 @@ def test_you_do_not_wait_when_the_other_one_found_a_server(world, monkeypatch):
     wait = threading.Event()
     for i, server in enumerate((TWO, HOME)):
         with monkeypatch.context() as patch:
-            patch.setattr(servers, "quiet", lambda: (wait.wait(10), ONE)[1])
+            patch.setattr(servers, "quiet", lambda besides: (wait.wait(10), ONE)[1])
             world.here = HOME
             world.says(trade("yes", "buyer", left=100, ready=True, number=i))
             world.click("join")
             world.says(meeting(number=i))
             assert world.title == "Looking for a server\u2026"
             world.says(meeting(server, number=i))
-            world.until(lambda: world.title in ("Bob is on the way", "Bob is coming to you"))
+            until(lambda: world.title in ("Bob is on the way", "Bob is coming to you"))
             wait.set()
             world.settle()
             wait.clear()
@@ -452,7 +447,7 @@ def test_the_other_one_could_not_get_in(world, monkeypatch):
     join(world, me="seller", server=HOME)
     assert world.title == "Bob is coming to you" and world.opened == []
     world.says(meeting(TWO, "seller"))
-    world.until(lambda: world.opened)
+    until(lambda: world.opened)
     assert world.title == "Opening Roblox\u2026" and world.words == "There was no room, so you both go to another server."
     wait.set()
     world.settle()
@@ -479,11 +474,12 @@ def test_the_time_to_join(world, monkeypatch):
     world.trades.changed.connect(lambda: heard.append(1))
     for joined, ready, words in ((True, False, "Bob didn't click Join in time."), (False, True, "You didn't click Join in time."), (False, False, "You both didn't click Join in time.")):
         with monkeypatch.context() as patch:
-            world.says(trade("yes", left=30, joined=joined, ready=ready))
-            assert world.title != "The trade didn't go through"
+            world.says(trade("yes", left=30, ends=600, joined=joined, ready=ready))
+            assert world.title != "The trade is on hold"
             heard.clear()
             world.later(patch, 31)
-            assert world.title == "The trade didn't go through" and world.words.startswith(words) and world.buttons == ["join", "later", "stop"] and heard
+            assert world.title == "The trade is on hold" and world.words.startswith(words) and world.buttons == ["join", "later", "stop"] and heard
+            assert "9:29" in written_on(world.trades.popup)  # so long you can still do that
     world.says(trade("yes", left=-10, ready=True))
     world.click("join")
     assert world.letters == [{"trade": 7, "say": "join", "server": HOME}]
@@ -494,7 +490,7 @@ def test_the_time_to_join(world, monkeypatch):
     world.click("later")
     assert world.title is None
     world.says(trade("yes", left=-1, joined=True))
-    assert world.title == "The trade didn't go through"  # and now he is there again
+    assert world.title == "The trade is on hold"  # and now he is there again
     world.click("later")
     world.says(trade("yes", left=100, ready=True))
     assert world.title == "Bob is ready"
@@ -518,6 +514,8 @@ def test_the_clock_does_not_jump(world):
     assert until() == first and world.letters == [{"trade": 7, "say": "join", "server": HOME}]  # and you can go on with your click
     world.says(trade("yes", left=120, ready=True))
     assert until() > first + 15  # but these are really two new minutes
+    world.says(trade("yes", left=119, again=True))
+    assert abs(until() - time.time() - 119) < 0.5  # and this is another time to click Join
 
 
 def test_the_time_goes_by_itself(world):
@@ -527,40 +525,39 @@ def test_the_time_goes_by_itself(world):
     world.says(trade("yes", left=1))
     assert world.title == "Trade with Bob now?"
     world.trades.changed.connect(lambda: heard.append(1))
-    world.until(lambda: world.title == "The trade didn't go through")
+    until(lambda: world.title == "The trade is on hold")
     assert heard  # the buttons in the Market change too
 
 
 def test_one_trade_at_a_time(world):
     join(world, server=ONE, here=True)
-    world.says(meeting(ONE, here=True), trade("yes", number=8, name="Eve", left=-5), trade("yes", number=9, name="Kiwi"), trade("yes", number=10, name="Sam", online=False))
+    world.says(meeting(ONE, here=True), trade("yes", number=9, name="Kiwi"), trade("yes", number=10, name="Sam", online=False))
     assert world.title == "Trade with Bob"
-    assert world.lines == ([("Bob", "Your trade now"), ("Eve", "On hold"), ("Kiwi", "Comes after this trade"), ("Sam", "Isn't online now")], 0)
+    assert world.lines == ([("Bob", "Your trade now"), ("Kiwi", "Comes after this trade"), ("Sam", "Isn't online now")], 0)
     world.click("show:1")
-    assert world.title == "The trade didn't go through" and world.words.endswith("First finish your trade with Bob.") and world.buttons == ["later", "stop"]
-    world.click("show:2")
     assert world.title == "Kiwi is next" and world.words == "You both get a message when your trade with Bob is done."
-    count = len(world.letters)
-    world.trades.say(next(one for one in world.trades.all if one.name == "Eve"), "join")  # with the button in the Market
-    assert len(world.letters) == count and world.window.notice.lines[0] == "First finish your trade with Bob"
     world.says(trade("yes", number=9, name="Kiwi"))
     assert world.title == "Kiwi is busy" and world.words == "You both get a message when that other trade is done."
-    world.says(meeting(ONE, age=trades.OLD + 5), trade("yes", number=8, name="Eve", left=50))  # nobody said that this one is done
+    world.says(meeting(ONE, said="me"), trade("yes", number=8, name="Eve", left=50))  # you said that this one is done
     world.click("join")
     assert world.letters[-1]["trade"] == 8
 
 
-def test_not_while_the_macro_is_busy(world):
-    """That needs the game. When it's done, you still go."""
-    world.says(trade("yes", "buyer", left=100, ready=True))
-    world.click("join")
-    world.window._go()
-    world.says(meeting(ONE, here=True))
+def test_first_the_trade_and_then_the_macro(world):
+    """They both need the game."""
+    window = world.window
+    finish = "First finish your trade with Bob"
+    for one, words in ((trade("asked", left=200), "First answer Bob"), (trade("yes", left=100), finish), (trade("yes", left=90, joined=True), finish), (meeting(HOME, "seller"), finish)):
+        world.says(one)
+        window._go()
+        assert not window._playing and window.notice.lines[0] == words
+    world.says(trade("asked"), trade("yes", number=8, left=-5, joined=True), meeting(ONE, number=9, said="me"), trade("asked", "buyer", number=10, left=200))  # these can wait
+    window._go()
     world.settle()
-    assert world.opened == [] and world.title is None
-    world.window._on_finished("done", "", "")
+    assert window._playing and world.title is None and world.letters == [{"say": "away"}]  # so nobody waits for an answer now
+    window._on_finished("done", "", "")
     world.settle()
-    assert world.opened == [link(ONE)] and world.title == "Trade with Bob"
+    assert world.letters[1:] == [{"say": "back"}] and world.title == "The trade is on hold" and len(world.lines[0]) == 2
 
 
 def test_roblox_is_slow(world, monkeypatch):
@@ -576,18 +573,11 @@ def test_roblox_is_slow(world, monkeypatch):
     world.says(trade("yes", "buyer", left=100, ready=True))
     world.click("join")
     world.says(meeting(ONE, here=True))
-    world.until(lambda: world.title == "Roblox didn't open that server")
+    until(lambda: world.title == "Roblox didn't open that server")
     assert world.buttons == ["go", "stop"]
     there.set()
     world.settle()
     assert world.title == "Trade with Bob" and looks == [(trades.PATIENCE, servers.STARTS), (trades.LATE, servers.STARTS)] and world.opened == [link(ONE)]
-
-
-def test_an_old_meeting(world):
-    """By now that server can be closed."""
-    world.says(meeting(TWO, age=2000))
-    world.click("go")
-    assert world.letters[0] == {"trade": 7, "say": "meet", "server": ONE, "was": TWO} and world.opened == [link(ONE)]
 
 
 def test_roblox_does_not_give_its_servers(world):
@@ -625,7 +615,7 @@ def test_stopping_on_the_way(world, monkeypatch):
     world.says(trade("yes", "buyer", left=100, ready=True))
     world.click("join")
     world.says(meeting(ONE, here=True))
-    world.until(lambda: world.opened)
+    until(lambda: world.opened)
     assert world.title == "Opening Roblox\u2026" and world.words == "You go to the server of Bob." and world.buttons == ["stop"]
     world.says(trade("stopped"))
     wait.set()
@@ -635,11 +625,13 @@ def test_stopping_on_the_way(world, monkeypatch):
 
 def test_stopping_before_there_is_a_server(world, monkeypatch):
     wait = threading.Event()
-    monkeypatch.setattr(servers, "quiet", lambda: (wait.wait(10), ONE)[1])
+    monkeypatch.setattr(servers, "quiet", lambda besides: (wait.wait(10), ONE)[1])
     world.says(trade("yes", left=100, ready=True))
     world.click("join")
     world.says(meeting(me="seller"))
     assert world.title == "Looking for a server\u2026"
+    world.trades.say(world.trades.all[0], "stop")
+    assert world.title == "Are you sure?" and len(world.letters) == 1
     world.trades.say(world.trades.all[0], "stop")
     world.says()
     wait.set()
@@ -650,6 +642,8 @@ def test_stopping_before_there_is_a_server(world, monkeypatch):
 def test_the_way_back_does_not_wait_forever(world, monkeypatch):
     """Because then you wouldn't see it when somebody wants something else."""
     join(world, server=TWO)
+    world.says(trade("yes", "buyer", left=-5, ends=500), trade("asked", number=8, name="Eve"))
+    assert world.title == "The trade is on hold" and len(world.lines[0]) == 2  # you can still do that, so you don't have to go back yet
     world.says(trade("asked", number=8, name="Eve"))
     assert world.title == "Back to your own server?" and world.lines == ([("Back to your own server?", ""), ("Eve", "2 Star Signs + Kazoo")], 0)
     world.later(monkeypatch, trades.BACK + 1)
@@ -780,6 +774,9 @@ def test_buying(world, monkeypatch):
     world.settle()
     press(world, grid, "go")
     assert world.opened == [link(ONE), link(ONE)]
+    for who, words in (("me", "You said it's done"), ("other", "They say it's done")):
+        world.says(meeting(ONE, said=who))
+        assert set(parts_of(grid)) == {"profile"} and listings.Rows.buttons(grid.items[0])[0][0][1] == words
     world.says()
     window._on_market(2, [HIS | {"signs": 11}, HERS], set())  # another price, and he closed HiveHub
     assert set(parts_of(grid)) == {"buy", "offer", "profile"} and grid.items[0].offer.signs == 11 and not grid.items[0].offer.online
@@ -846,6 +843,361 @@ def test_which_beequip_you_give(world):
     assert world.letters[-1]["bees"] == [[1, 2], [1, 1]] and window.notice.lines[0] == "Bob gets a message now"
 
 
+def test_your_own_price(world):
+    """Who gives what you ask doesn't wait forever, and saying no isn't for free. That is said before you do it."""
+    world.says(trade("asked", left=290))
+    assert world.title == "Bob wants to buy this" and world.buttons == ["yes", "no"] and world.words == "This is your own price. Say yes before the time is over."
+    assert "4:50" in written_on(world.trades.popup) and world.trades.popup.says.whole == trades.ANSWER
+    cost = "This is your own price. When you say no, your Moai is out of the Market "
+    third = "until you list it again. It's the third time in a row, so that is also "
+    for times, warnings, words in ((0, 0, "for 15 minutes."), (1, 4, "for 15 minutes."), (2, 1, third + "warning 2 of 5."), (2, 4, third + "a month without selling or buying.")):
+        world.says(trade("asked", left=280, times=times), warnings=warnings)
+        world.click("no")
+        assert world.title == "Are you sure?" and world.words == cost + words and world.buttons == ["no", "undo"] and "4:40" in written_on(world.trades.popup)
+        world.click("undo")
+        assert world.title == "Bob wants to buy this" and world.letters == []
+    world.click("no")
+    world.says(trade("yes", number=9, name="Kiwi", left=100), trade("asked", left=270))  # it stays there when something else happens
+    assert world.title == "Are you sure?"
+    world.click("no")
+    assert world.letters == [{"trade": 7, "say": "no"}]
+    world.says(trade("asked", number=8, left=200, goods={**HERS, "buying": True}, me="buyer", asked=False))
+    world.click("no")
+    assert "your offer for Moai is out of the Market" in world.words
+    world.says(trade("asked", number=8, goods={**HERS, "buying": True}, me="buyer", asked=False))  # and he closed HiveHub before you did it
+    assert "your offer for Moai is out of the Market" in world.words
+    world.click("undo")
+    assert world.title == "Bob wants to sell you this" and world.buttons == ["yes", "no", "later"] and world.words == ""
+    world.says(trade("asked", number=8, offered=True, asks={"signs": 9, "wants": []}))  # to another price you can always say no
+    world.click("no")
+    assert world.letters[1:] == [{"trade": 8, "say": "no"}]
+
+
+def test_it_does_not_ask_that_again(world):
+    """When something else happened, it's not about that anymore."""
+    world.says(trade("yes", left=100, ends=800))
+    world.click("stop")
+    assert world.title == "Are you sure?"
+    world.says(trade("yes", left=-5, ends=700, joined=True))
+    assert world.title == "The trade is on hold"
+    world.says(meeting(ONE, "seller"))
+    assert world.title == "Bob is waiting for you" and world.letters == []
+
+
+def test_are_you_sure_is_about_one_of_them(world):
+    world.says(trade("asked", left=290), trade("asked", number=8, name="Eve", goods={**HERS, "id": 5}, left=280))
+    for number, name in ((0, "Bob"), (1, "Eve"), (0, "Bob")):
+        world.click(f"show:{number}")
+        assert world.title == f"{name} wants to buy this"
+        world.click("no")
+        assert world.title == "Are you sure?" and world.letters == []
+
+
+def test_somebody_else_wants_it_too(world):
+    """You agreed with one of them already, so you don't have to say anything to the other one."""
+    eve = {"number": 8, "name": "Eve"}
+    world.says(trade("yes", left=60, ends=800), trade("asked", **eve))
+    world.click("show:1")
+    assert world.title == "Eve wants to buy this too" and world.buttons == ["later"]
+    assert world.words == "You agreed on this with Bob already. When that doesn't work out, Eve is next."
+    world.click("later")
+    assert world.title == "Trade with Bob now?" and world.lines == ([], 0) and world.letters == []
+    world.says(trade("asked", **eve, left=300))  # Bob didn't come
+    assert world.title == "Eve wants to buy this" and world.buttons == ["yes", "no"]
+    world.says(trade("yes", left=60, ends=800), trade("asked", number=9, name="Eve", offered=True, asks={"signs": 9, "wants": []}))
+    world.click("show:1")
+    assert world.title == "Eve made you an offer" and world.buttons == ["yes", "no", "later"]
+    world.says(trade("yes", left=60, ends=800), trade("asked", number=10, name="Eve", goods={**HERS, "id": 5}))  # you have another one for sale
+    world.click("show:1")
+    assert world.title == "Eve wants to buy this" and world.buttons == ["yes", "no", "later"]
+
+
+def test_what_has_to_be_done_in_time_comes_first(world):
+    world.says(trade("no", "buyer"), trade("asked", number=8, name="Eve", left=200))
+    assert world.title == "Eve wants to buy this"
+    world.says(trade("no", "buyer"), trade("asked", number=8, name="Eve"))
+    assert world.title == "Bob said no"
+
+
+def test_stopping_is_not_for_free(world):
+    out_ = "When you stop now, your Moai is out of the Market for 15 minutes."
+    you = "When you stop now, you can't ask anybody else for 15 minutes."
+    third = "When you stop now, you can't ask anybody else for a day. It's the third time in a row, so that is also warning 2 of 5."
+    for one, words, about in (
+        (trade("yes", left=100, ends=800), out_, {}), (trade("yes", left=90, ends=790, joined=True), out_, {}), (trade("yes", left=-5, ends=700, ready=True), out_, {}),
+        (trade("yes", "buyer", left=100, ends=800), you, {}), (trade("yes", "buyer", left=-5, ends=700), third, {"missed": 2, "warnings": 1}),
+        (meeting(ONE, "seller"), out_, {}), (trade("yes", online=False), out_, {}), (meeting(ONE), third, {"missed": 2, "warnings": 1}),
+    ):  # fmt: skip
+        world.says(one, **about)
+        world.click("stop")
+        assert world.title == "Are you sure?" and world.words == words and world.buttons == ["stop", "undo"] and world.letters == []
+        world.click("undo")
+    # The other one didn't come, you aren't both there yet, it was another price, or you only answered it. Then nothing happens to you
+    fine = trade("yes", left=-5, ends=700, joined=True), trade("yes", "buyer", left=-5, ends=700, joined=True), trade("yes", "buyer", online=False)
+    for i, one in enumerate((*fine, trade("yes", online=False, offered=True, asks={"signs": 9, "wants": []}), meeting(ONE))):
+        world.says(one)
+        world.click("stop")
+        assert len(world.letters) == i + 1 and world.letters[-1] == {"trade": 7, "say": "stop"}
+
+
+def test_trying_it_in_another_server(world):
+    join(world, server=ONE, here=True)
+    assert world.opened == [link(ONE)] and world.title == "Trade with Bob"
+    world.click("again")
+    assert world.letters[-1] == {"trade": 7, "say": "again"}
+    world.says(trade("yes", "buyer", left=119, ends=600, joined=True, again=True))
+    assert world.title == "Waiting for Bob" and world.lines == ([], 0)  # and not whether you want to go back
+    world.says(meeting(again=True))
+    world.settle()
+    assert world.opened == [link(ONE), link(TWO)] and world.title == "Bob is on the way"  # you go there by yourself, and not to the same one
+    world.says(trade("yes", "buyer", left=100, ends=500, ready=True, again=True))  # and now he wants another one
+    assert world.title == "Bob wants to try it again" and world.words == "Click Join, and HiveHub brings you both to another server." and world.buttons == ["join", "stop"]
+
+
+def test_trying_it_again_after_hivehub_started_again(world):
+    world.here = ONE
+    world.says(meeting(ONE, here=True))
+    assert world.title == "Trade with Bob" and world.opened == []
+    world.click("again")
+    world.says(trade("yes", "buyer", left=100, ends=500, joined=True, again=True))
+    world.says(meeting(again=True))  # Bob clicked Join too
+    world.settle()
+    assert world.opened == [link(TWO)]
+
+
+def test_done_without_an_answer(world):
+    """Bob said that it's done, and you didn't say that it isn't."""
+    join(world, server=ONE, here=True)
+    world.says(trade("done", "buyer"))
+    assert world.title == "The trade is done!" and world.words == "Bob says that it's done." and world.buttons == ["seen"]
+    world.click("seen")
+    world.says()
+    assert world.title == "The trade is done!" and world.buttons == ["back", "stay"]
+
+
+def test_is_it_done(world):
+    """You both have to say that. As long as you don't, it isn't sure."""
+    join(world, server=ONE, here=True)
+    world.here = ""  # when Roblox doesn't say where you are, HiveHub still knows it
+    world.says(meeting(ONE, here=True, said="other", left=290))
+    assert world.title == "Is the trade done?" and world.words == "Bob says that it is. Is that right?" and world.buttons == ["done", "not done"]
+    assert "4:50" in written_on(world.trades.popup)
+    world.click("not done")
+    assert world.letters[-1] == {"trade": 7, "say": "not done"}
+    world.says(meeting(ONE, here=True))
+    assert world.title == "Trade with Bob" and world.buttons == ["done", "again", "stop"]
+    world.here = ONE
+    world.click("done")
+    world.says(meeting(ONE, here=True, said="me"), trade("yes", number=8, name="Eve", left=100))
+    assert world.title == "Trade with Eve now?"  # you can go on with somebody else
+    world.says(meeting(ONE, here=True, said="me"))
+    assert world.title == "The trade is done!"
+    for more in ((), (trade("asked", number=8, name="Eve"),)):  # also when something else happens after that
+        world.says(meeting(ONE, here=True), *more)
+        assert world.title == "Trade with Bob" and world.words == "Bob says that it isn't done yet."
+    world.click("done")
+    world.says(meeting(ONE, here=True, said="me"))
+    world.click("back")
+    assert world.opened == [link(ONE), link(HOME)] and world.title is None
+    world.here = HOME
+    world.says(meeting(ONE, here=True))
+    world.settle()
+    assert len(world.opened) == 2 and world.title == "Bob is waiting for you" and world.words == "Bob says that it isn't done yet."  # it doesn't take you away from there
+    world.click("go")
+    assert world.opened[2:] == [link(ONE)] and world.title == "Trade with Bob"
+
+
+ENDS = {  # how it ended, and what it says then: the title, and the words
+    ("seller", "late", "me", 900, 1): ("You missed Bob", "You didn't answer Bob in time. Your Moai is out of the Market for 15 minutes."),
+    ("seller", "missed", "me", None, 0): ("The trade didn't go through", "You didn't click Join in time. Your Moai is out of the Market until you list it again."),
+    ("seller", "missed", "other", 0, 0): ("The trade didn't go through", "Bob didn't click Join in time. Your Moai is still in the Market."),
+    ("seller", "missed", "both", 300, 2): ("The trade didn't go through", "You both didn't click Join in time. Your Moai is out of the Market for 5 minutes."),
+    ("seller", "failed", "nobody", 900, 1): ("The trade didn't go through", "You didn't trade within 15 minutes. Your Moai is out of the Market for 15 minutes. Did you trade after all? Then unlist it."),
+    ("seller", "stopped", "other", 0, 0): ("Bob stopped the trade", "Your Moai is still in the Market."),
+    ("seller", "stopped", "nobody", 0, 0): ("Bob stopped the trade", "Your Moai is still in the Market."),
+    ("seller", "stopped", "me", 900, 1): ("Bob stopped the trade", "You didn't click Join in time. Your Moai is out of the Market for 15 minutes."),
+    ("seller", "stopped", None, 0, 0): ("Bob stopped the trade", "It was about Moai."),
+    ("buyer", "no", "other", 0, 0): ("Bob said no", "Reindeer Antlers is out of the Market now."),
+    ("buyer", "no", None, 0, 0): ("Bob said no", "You can't buy Reindeer Antlers for that now."),
+    ("buyer", "late", "other", 0, 0): ("Bob didn't answer", "Reindeer Antlers is out of the Market now."),
+    ("buyer", "missed", "me", 0, 0): ("The trade didn't go through", "You didn't click Join in time. You can't ask anybody else for 14 minutes."),
+    ("buyer", "missed", "other", 0, 0): ("The trade didn't go through", "Bob didn't click Join in time. Reindeer Antlers is out of the Market now."),
+    ("buyer", "failed", "nobody", 0, 0): ("The trade didn't go through", "You didn't trade within 15 minutes. Reindeer Antlers is out of the Market now."),
+    ("buyer", "stopped", "me", 0, 0): ("Bob stopped the trade", "You didn't click Join in time. You can't ask anybody else for 14 minutes."),
+    ("buyer", "stopped", "nobody", 0, 0): ("Bob stopped the trade", "Reindeer Antlers is out of the Market now."),
+}
+
+
+@pytest.mark.parametrize("me, state, fault, left, times", ENDS)
+def test_what_it_means_that_it_went_wrong(world, me, state, fault, left, times):
+    world.says(trade(state, me, fault=fault), wait=800, out=[out(HERS, left, state, times)] if left != 0 else [])
+    assert (world.title, world.words) == ENDS[me, state, fault, left, times] and world.buttons == ["seen"]
+
+
+def test_somebody_else_logs_in(world):
+    world.says(trade("late", fault="me"), away=True, warnings=2, locked=500, out=[out(HERS)])
+    assert world.window.shop.stall.yours and world.title == "You missed Bob"
+    world.window.account.put(None)
+    world.window._on_left(ME)
+    assert world.window.shop.stall.standing == world.trades.standing == market.Standing() and world.title is None
+
+
+def test_you_see_it_later(world):
+    """Then you don't have to wait anymore."""
+    world.says(trade("missed", "buyer", fault="me"))
+    assert world.words == "You didn't click Join in time."
+
+
+def test_too_many_warnings(world, monkeypatch):
+    """Then you can't sell or buy for a month. Cloudflare says that too, but the app knows it already."""
+    window = world.window
+    until = market.moment(time.time() + 86400)
+    gone = dict(locked=86400, out=[out(HERS, None, "lock", 0)])
+    world.says(trade("late", fault="me"), **gone)
+    assert world.words == f"You didn't answer Bob in time. You had 5 warnings, so you can't sell or buy until {until}."
+    world.have(SIGNS)
+    for part, inside, name in (("offer", 1, "Reindeer Antlers"), ("change", 2, "")):
+        press(world, open_page(world, inside, name), part)
+        assert window.notice.lines == ("You can't sell or buy now", f"You had 5 warnings. You can again on {until}.") and world.letters == []
+    grid = window.shop.pages[2].grid
+    assert grid.bars[0][1].name == f"You had 5 warnings, so you can't sell or buy until {until}" and set(parts_of(grid)) == {"change", "out"}
+    now = time.time()
+    monkeypatch.setattr(trades.time, "time", lambda: now + 90000)
+    window.shop._clock.timeout.emit()
+    assert grid.bars[0][1].name == "Want to sell beequips" and set(parts_of(grid)) == {"again", "change", "out"}
+
+
+def test_why_you_can_not_ask_somebody(world):
+    window, grid = world.window, open_page(world, 1, "Reindeer Antlers")
+    world.have(SIGNS)
+    world.says(wait=600)
+    for why, lines in (("wait", ("You have to wait", "You didn't come to a trade. You can ask again in 10 minutes.")), ("twice", trades.NO["twice"])):
+        world.no = cloud.NoAnswer("no", why)
+        press(world, grid, "buy")
+        assert window.notice.lines == lines
+    world.no = None
+    press(world, grid, "buy")
+    assert window.notice.lines == ("Bob gets a message now", "They have 5 minutes to answer.")
+
+
+def test_you_are_away(world, monkeypatch):
+    """After you missed something, until you click something in HiveHub. A macro only clicks in the game."""
+    world.says(trade("late", fault="me"), away=True, out=[out(HERS, 900, "late")])
+    assert world.words.endswith("Other people see that you're away, until you click something in HiveHub.") and world.letters == []
+    QTest.mouseClick(world.window, Qt.MouseButton.LeftButton, pos=QPoint(3, 3))
+    world.settle()
+    world.trades._clock.timeout.emit()
+    assert world.letters == [{"say": "back"}] and world.words.endswith("for 15 minutes.")
+    QTest.mouseClick(world.window, Qt.MouseButton.LeftButton, pos=QPoint(3, 3))
+    world.settle()
+    assert len(world.letters) == 1
+    world.says(trade("missed", number=8, fault="me"), away=True)
+    world.click("seen")  # that is a click too
+    assert sorted(one["say"] for one in world.letters[1:]) == ["back", "seen"]
+    world.says(trade("no", "buyer", number=9, fault="other"), away=True)
+    assert "you're away" not in world.words  # that is only news when you missed something
+    world.says(away=True)
+    world.window._go()
+    world.settle()
+    assert world.letters[3:] == [{"say": "away"}]
+    QTest.mouseClick(world.window, Qt.MouseButton.LeftButton, pos=QPoint(3, 3))  # you can't see your messages now, so this doesn't count
+    world.says(away=True)
+    world.settle()
+    assert len(world.letters) == 4
+    world.trades.pause(False)
+    world.settle()
+    world.trades.close()
+    QTest.mouseClick(world.window, Qt.MouseButton.LeftButton, pos=QPoint(3, 3))
+    world.window.account.person, sent = None, []  # you logged out
+    monkeypatch.setattr(cloud, "trade", lambda person, letter: sent.append(person))
+    world.trades.pause(True)
+    world.settle()
+    assert world.letters[4:] == [{"say": "back"}] and sent == []  # that is from the end of the macro
+
+
+def test_what_is_out(world, monkeypatch):
+    """It isn't in what everybody sees, but it's still yours."""
+    window, looked, again = world.window, [], []
+    monkeypatch.setattr(cloud, "look", lambda version, tell, key="": looked.append(bool(key)))
+    monkeypatch.setattr(cloud, "list_again", lambda person, number, tell: again.append((person, number)))
+    window._on_market(2, [HIS, HERS, offer(4, "Red X", 3, seller=4815, name="Zoë")], {"99"})
+    grid = open_page(world, 2)
+    looked.clear()
+    world.says(out=[out(HERS, 700, "late", 1), out(offer(5, "Saturn", 1, seller=4815, name="Zoë"), None, "month", 0)])
+    assert looked == [True]  # there is something new for everybody
+    assert [row.offer.item for row in grid.items] == ["Saturn", "Red X", "Moai"]  # it doesn't know that yet, but the Moai is there only once
+    window.notice.lines = ()
+    window._on_market(3, [HIS, offer(4, "Red X", 3, seller=4815, name="Zoë")], {"99"})
+    rows = {row.offer.item: row for row in grid.items}
+    assert window.notice.lines == () and list(rows) == ["Saturn", "Red X", "Moai"]  # they stay where they are
+    assert rows["Moai"].out == ("Back in 12 minutes", "You didn't answer in time (1 of 3)") and rows["Saturn"].out == ("Unlisted", "Nobody wanted it for a month") and not rows["Red X"].out
+    parts = lambda name: set(parts_of(grid, list(rows).index(name)))
+    assert parts("Moai") == {"change", "out"} and parts("Saturn") == {"again", "change", "out"} and parts("Red X") == {"change", "out", "try", "offer"}
+    window.grab()
+    assert window.shop.stall.for_sale("Moai") == 3 and not open_page(world, 0, "Moai").items  # nobody can buy it now
+    open_page(world, 2)
+    for _ in range(2):
+        press(world, grid, "again", 0)
+    assert again == [(ME, 5)]
+    window._on_offered(None, left=300)
+    assert window.notice.lines == ("It's in the Market in 5 minutes", "Because a trade of it went wrong just now.")
+    looked.clear()
+    world.says(out=[out(HERS, 640, "late", 1)])
+    world.says(out=[out(HERS, 639, "late", 1)])
+    assert looked == [True] and grid.items[-1].out[0] == "Back in 11 minutes"
+    now = time.time()
+    monkeypatch.setattr(trades.time, "time", lambda: now + 120)
+    window.shop._clock.timeout.emit()
+    assert grid.items[-1].out[0] == "Back in 9 minutes"  # that goes on by itself
+    removed = []
+    monkeypatch.setattr(cloud, "take_out", lambda person, number, tell: removed.append(number))
+    press(world, grid, "out", len(grid.items) - 1)
+    assert removed == [2] and [row.offer.item for row in grid.items] == ["Red X"]
+    window._on_not_offered(None, "")  # that didn't work
+    window._on_market(4, [HIS], {"99"})
+    assert [row.offer.item for row in grid.items] == ["Moai"]
+
+
+def test_unlisting_while_somebody_waits(world, monkeypatch):
+    """That is the same as saying no, so first you see who it is."""
+    window, removed = world.window, []
+    monkeypatch.setattr(cloud, "take_out", lambda person, number, tell: removed.append(number))
+    window._on_market(2, [HIS, HERS], {"99"})
+    grid = open_page(world, 2)
+    world.says(trade("asked"), trade("asked", number=8, name="Eve", goods={**HERS, "id": 5}))
+    for _ in range(2):
+        world.click("later")
+    assert world.title is None
+    press(world, grid, "out")
+    assert world.title == "Bob wants to buy this" and window.notice.lines == ("First answer Bob", "Unlisting it now is the same as saying no.")
+    world.says(trade("asked", number=10), trade("yes", number=9, name="Kiwi", left=100, goods={**HERS, "id": 5}))
+    assert world.title == "Trade with Kiwi now?"
+    press(world, grid, "out")
+    assert world.title == "Bob wants to buy this"  # that is the one that it's about
+    world.says(trade("yes", online=False))
+    press(world, grid, "out")
+    assert window.notice.lines[0] == "First finish your trade with Bob" and world.title == "Bob isn't online now" and removed == []
+    # To another price you can always say no, when you're together the trade goes on, and what you asked yourself has nothing to do with it
+    for one in (trade("asked", offered=True, asks={"signs": 9, "wants": []}), meeting(ONE, "seller"), trade("yes", "buyer", left=100, goods=HERS)):
+        world.says(one)
+        window._on_market(3, [HIS, HERS], {"99"})
+        press(world, grid, "out")
+        assert removed.pop() == 2 and grid.items == []
+        window._on_not_offered(None, "")
+
+
+@pytest.mark.parametrize("why, times, left, words", [
+    ("no", 2, 100, "You said no to your price (2 of 3)"), ("no", 0, None, "You said no to your price (3 of 3)"), ("silent", 0, None, "You didn't answer for 3 days"),
+    ("gone", 0, 100, "You unlisted it before"), ("something new", 0, 100, ""),
+])  # fmt: skip
+def test_why_it_is_out(world, why, times, left, words):
+    world.says(out=[out(HERS, left, why, times)], warnings=2)
+    grid = open_page(world, 2)
+    assert grid.items[0].out[1] == words and grid.bars[0][1].name == "You have 2 of 5 warnings this month"
+    world.says(out=[{"id": 3}])  # from a newer version, for example
+    assert len(grid.items) == 1 and not grid.items[0].out
+
+
 def test_making_an_offer(world):
     """You offer something else than what they ask."""
     window = world.window
@@ -883,7 +1235,8 @@ def test_making_an_offer(world):
     click("sell")
     gives = {"signs": 7, "wants": [["Kazoo", 1, [1, 1]], ["Moai", 1]]}
     assert world.letters[-1] == {"offer": 1, "amount": 1, "signs": 12, "wants": [], "gives": gives}
-    assert not form.isVisible() and grid.isVisible() and window.notice.lines[0] == "Bob gets a message now"
+    assert not form.isVisible() and grid.isVisible()
+    assert window.notice.lines == ("Bob gets a message now", "You hear it when there is an answer.")  # for another price there is no clock
     mine = {**HIS, "signs": 7, "wants": [["Kazoo", 1, on(wear(1, "Kazoo", 3, "+Ability: Melody"))]]}
     world.says(trade("asked", "buyer", goods=mine, offered=True))
     assert set(parts_of(grid)) == {"stop", "profile"}
@@ -970,7 +1323,7 @@ def test_somebody_sells_you_what_you_want(world):
     assert words.index("You give:") < words.index("You get:") < words.index("Reindeer Antlers") < words.index("8 Star Signs") and {"+13% Convert Amount", "+Ability: Focus"} < set(words)
     world.says(trade("yes", "buyer", goods=wanted, asked=False, left=100))
     assert world.title == "Trade with Bob now?"
-    for state, words in (("no", "You can't sell Reindeer Antlers for that now."), ("gone", "Bob doesn't want it anymore.")):
+    for state, words in (("no", "You can't sell Reindeer Antlers for that now."), ("gone", "Bob doesn't want it now.")):
         world.says(trade(state, "seller", goods=wanted, asked=True))
         assert words in world.trades.popup.says.words
 
@@ -1077,36 +1430,30 @@ def phone(monkeypatch):
     here.line = line.Line(lambda name, **about: here.told.append((name, about)))
     here.call = lambda person: FOLLOW(here.line, person)
 
-    def wait(true):
-        end = time.monotonic() + 10
-        while not true():
-            assert time.monotonic() < end, here.told
-            time.sleep(0.005)
-
-    here.wait = wait
     yield here
     here.after.set()
     here.line.hang_up()
-    here.wait(lambda: not any(one.name == "line" for one in threading.enumerate()))
+    until(lambda: over("line"))
 
 
 def test_the_line(phone):
     late = websocket.WebSocketTimeoutException("quiet")
-    first = Wire(['{"trades": []}', late, "pong", '{"something": "from later"}', json.dumps({"trades": [trade("asked")]}), late, late], phone.after)
+    first = Wire(['{"trades": []}', late, "pong", '{"something": "from later"}', json.dumps({"trades": [trade("asked")], "you": {"away": True}}), late, late], phone.after)
     second = Wire(['{"trades": []}', "", '{"trades": [1]}'], phone.after)
     phone.wires = [first, OSError("no internet"), second]
     phone.call(ME)
     phone.call(ME._replace(picture=b"new"))  # that's the same line
-    phone.wait(lambda: len(phone.told) == 3 and len(phone.asked) > 3)
+    until(lambda: len(phone.told) == 3 and len(phone.asked) > 3)
     assert phone.asked[0] == (f"https://hivehub.test/line?version={files.version()[0]}", "my key")
     assert [(name, len(about["trades"])) for name, about in phone.told] == [("trades", 0), ("trades", 1), ("trades", 0)] and phone.told[0][1]["person"] == ME
+    assert [about["you"] for _, about in phone.told] == [{}, {"away": True}, {}]
     assert first.sent == ["ping", "ping", "bye"] and first.closed.is_set() and second.closed.is_set()  # after the second one nobody answered
 
 
 def test_the_line_says_that_there_is_a_new_version(phone):
     phone.wires = [Wire(['{"trades": []}', '{"newest": {"version": "0.40"}}', '{"trades": []}'], phone.after)]
     phone.call(ME)
-    phone.wait(lambda: len(phone.told) == 3)
+    until(lambda: len(phone.told) == 3)
     assert phone.told[1] == ("newest", {"said": {"version": "0.40"}}) and [name for name, _ in phone.told[::2]] == ["trades", "trades"]
 
 
@@ -1114,18 +1461,18 @@ def test_the_line_after_you_logged_out(phone):
     wire = Wire(['{"trades": []}'], phone.after)
     phone.wires = [wire]
     phone.call(ME)
-    phone.wait(lambda: phone.told)
+    until(lambda: phone.told)
     phone.call(None)
     assert wire.sent == ["bye"] and wire.closed.is_set()
     phone.after.set()
-    phone.wait(lambda: not any(one.name == "line" for one in threading.enumerate()))
+    until(lambda: over("line"))
     assert len(phone.asked) == 1
 
 
 def test_the_line_does_not_take_your_key(phone):
     phone.wires = [websocket.WebSocketBadStatusException("no", 500), websocket.WebSocketBadStatusException("no", 401)]
     phone.call(ME)
-    phone.wait(lambda: phone.told)
+    until(lambda: phone.told)
     assert phone.told == [("key_ended", {"person": ME})] and len(phone.asked) == 2
 
 
@@ -1162,8 +1509,8 @@ def test_where_you_are(logs):
     assert visit == (ONE, 1798144245, False, False) and servers.here() == ONE
     logs("20261224T203130Z_Player_AAAA3", LOG.format(TWO, servers.GAME).replace("T20:30", "T19:10"))  # that was before
     assert servers.here() == ONE
-    for over in (LEFT, LEFT.replace("[FLog::SingleSurfaceApp] leaveUGCGameInternal", "[FLog::Network] Time to disconnect replication data: 0.2")):
-        logs("20261224T190000Z_Player_AAAA1", LOG.format(ONE, servers.GAME), over)
+    for left in (LEFT, LEFT.replace("[FLog::SingleSurfaceApp] leaveUGCGameInternal", "[FLog::Network] Time to disconnect replication data: 0.2")):
+        logs("20261224T190000Z_Player_AAAA1", LOG.format(ONE, servers.GAME), left)
         assert servers.here() == "" and servers.last_visit().over
     logs("20261224T210000Z_Player_AAAA4", LOG.format(TWO, 920587237).replace("T20:30", "T21:10"))  # another game
     assert servers.last_visit() is None and servers.here() == ""
@@ -1190,7 +1537,7 @@ def test_a_server_with_room(monkeypatch):
     said = {"data": [server("full", 6), server("four", 4), server("three", 3), server("one", 1), {"id": "empty", "maxPlayers": 6}]}
     monkeypatch.setattr(servers, "AGAIN", (0, 0))
     monkeypatch.setattr(servers, "ask", lambda address: io.BytesIO(json.dumps(said).encode()))
-    assert {servers.quiet() for _ in range(200)} == {"three", "one", "empty"}
+    assert {servers.quiet() for _ in range(200)} == {"three", "one", "empty"} and {servers.quiet("one") for _ in range(100)} == {"three", "empty"}
     for wrong in ({"data": []}, {}, [], {"data": [server("full", 6)]}, {"errors": [{"code": 0}]}):
         said = wrong
         with pytest.raises(servers.NoServer):

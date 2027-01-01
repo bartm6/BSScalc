@@ -8,6 +8,8 @@ const ROBLOX = 'https://roblox.test/oauth/';
 const RELEASES = 'https://github.test/releases';
 export const DAY = 24 * 3600;
 export const now = () => Math.floor(Date.now() / 1000);
+let clock = Date.now(); // this one stands still, until a test says how much later it is. So it doesn't matter how fast a computer is
+Date.now = () => clock;
 
 class Statement {
   constructor(statement, values = []) {
@@ -102,11 +104,16 @@ globalThis.Response = class extends Answer {
     if (more?.status === 101) Object.assign(this, { webSocket: more.webSocket });
   }
 };
-/** The switchboard as it is at Cloudflare: there is one, and it knows its lines and what it wrote down. */
+/** The switchboard as it is at Cloudflare: there is one, and it knows its lines, what it wrote down and when its alarm goes. */
 class Lines {
   all = [];
   written = new Map();
-  storage = { get: async (name) => this.written.get(name), put: async (name, what) => void this.written.set(name, structuredClone(what)) };
+  alarm = null;
+  storage = {
+    get: async (name) => this.written.get(name),
+    put: async (name, what) => void this.written.set(name, structuredClone(what)),
+    setAlarm: async (at) => void (this.alarm = at),
+  };
   setWebSocketAutoResponse() {}
   acceptWebSocket(line, tags) {
     this.all.push(Object.assign(line, { tags }));
@@ -127,6 +134,18 @@ export function place(more = {}) {
   const board = new Switchboard(new Lines(), env);
   env.SWITCHBOARD = { idFromName: (name) => name, get: (name) => (assert.equal(name, 'everybody'), board) };
   return Object.assign(env, { board });
+}
+/** So many seconds from now. In the meantime every app says ping, and the alarm goes when it has to. */
+export async function later(env, seconds) {
+  const { state } = env.board;
+  for (const end = Date.now() + seconds * 1000; ; ) {
+    const next = Math.min(state.alarm ?? Infinity, end);
+    clock = Math.max(clock, next);
+    for (const line of state.all) line.pinged = new Date(Date.now());
+    if (next === end) return;
+    state.alarm = null;
+    await env.board.alarm();
+  }
 }
 /** Opens HiveHub on a computer. Gives the end of the line that is there. Old versions don't say which one they are. */
 export async function open(env, key, version) {

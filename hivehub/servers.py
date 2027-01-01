@@ -35,13 +35,13 @@ class NoServer(Exception):
     """There is none, or Roblox didn't give its list."""
 
 
-def quiet() -> str:
-    """The number of a public server with almost nobody in it. There are always a lot of those."""
+def quiet(besides: str = "") -> str:
+    """The number of a public server with almost nobody in it, but not this one. There are always a lot of those."""
     for wait in (*AGAIN, None):
         try:
             with ask(LIST) as page:
                 found = [one["id"] for one in json.loads(page.read(1_000_000))["data"] if one["maxPlayers"] - one.get("playing", 0) >= ROOM]
-            return random.choice(found)
+            return random.choice([one for one in found if one != besides])
         except (OSError, ValueError, LookupError, TypeError) as problem:
             if wait is None:
                 raise NoServer(repr(problem)) from None

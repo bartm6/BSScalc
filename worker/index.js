@@ -6,11 +6,13 @@
  *   GET    /mine?after=1798570000               What you collected the last time
  *   PUT    /mine     {age, hive, book ...}      What you collected just now, or `age` seconds ago
  *   GET    /market?version=12                   What everybody sells and wants, when that changed since version 12
- *   POST   /market   {item, amount, signs ...}  Sell or want something, or change that (worker/market.js). Gives {id}
+ *   POST   /market   {item, amount, signs ...}  Sell or want something, or change that (worker/market.js). Gives {id, left}
+ *   POST   /market   {again}                    Something of yours that is out comes back in the Market
  *   DELETE /market?id=12                        Unlist it
  *   GET    /prices?item=Moai                    What people really paid for something (worker/prices.js)
  *   POST   /trades   {offer, signs, wants ...}  You buy or sell that, for this price (worker/trades.js). Gives {id}
- *   POST   /trades   {trade, say, server}       Say yes, no, join, meet, here, done, stop or seen. Gives {server}
+ *   POST   /trades   {trade, say, server}       Say yes, no, join, again, meet, here, done, not done, stop or seen. Gives {server}
+ *   POST   /trades   {say}                      Say that you're away or back
  *   GET    /account                             Since when you are here, and everything that you sold and bought
  *   GET    /line?version=0.33                   A line over which the app hears about its trades (worker/switchboard.js)
  *   POST   /newest   {version}                  GitHub published this version of the app (worker/updates.js)
@@ -22,10 +24,11 @@
  * People can have an older app for a while. So this always has to work with those too.
  */
 import { forgetOldLogins, logIn, logOut, now, personOf } from './logins.js';
-import { forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut } from './market.js';
+import { forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut, unlistOld } from './market.js';
 import { prices } from './prices.js';
 import { whoIs } from './roblox.js';
-import { answer, isObject, no, sent, switchboard, tooOften } from './talk.js';
+import { forgetOldFaults } from './rules.js';
+import { answer, isObject, no, sent, switchboard, tell, tooOften } from './talk.js';
 import { forgetOldTrades, history, offersGone, trade } from './trades.js';
 import { published } from './updates.js';
 
@@ -89,13 +92,16 @@ async function take(request, env, person) {
     .bind(person, collected, mine)
     .run();
   if (!saved.meta.changes) return newest(env, person, 0, mine); // it's the same, or another computer has something newer
-  await extra(onlyWhatIsThere(env, person, letter).then(() => offersGone(env)));
+  await extra(onlyWhatIsThere(env, person, letter).then(() => tellGone(env, person)));
   return answer({ collected });
 }
 
+/** Some listings of this person can be gone now. */
+const tellGone = async (env, person) => tell(env, [person, ...(await offersGone(env))]);
+
 async function without(request, env, person) {
   const said = await takeOut(request, env, person);
-  await extra(offersGone(env));
+  await extra(tellGone(env, person));
   return said;
 }
 
@@ -161,7 +167,9 @@ export default {
   async scheduled(_, env) {
     await forgetOldLogins(env);
     await forgetOldSellers(env);
-    await offersGone(env);
+    await tell(env, await offersGone(env, false));
     await forgetOldTrades(env);
+    await forgetOldFaults(env);
+    await unlistOld(env);
   },
 };

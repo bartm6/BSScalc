@@ -6,7 +6,9 @@ import time
 import urllib.parse
 
 import pytest
+import waiting
 from PySide6.QtWidgets import QApplication
+from waiting import until
 
 from hivehub import cloud, files, roblox
 from hivehub import window as window_file
@@ -102,18 +104,9 @@ def computer(there, make_window, monkeypatch):
     return turn_on
 
 
-def until(true, seconds=10):
-    end = time.monotonic() + seconds
-    while not true():
-        assert time.monotonic() < end, "it took too long"
-        QApplication.processEvents()
-        time.sleep(0.01)
-
-
 def settle():
     """Until your account answered, and the window did something with that."""
-    until(lambda: not any(one.name in ("account", "log out") for one in threading.enumerate()))
-    QApplication.processEvents()
+    waiting.settle("account", "log out")
 
 
 def log_in(window, person=ME):

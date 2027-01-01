@@ -7,6 +7,7 @@ import threading
 import time
 
 import pytest
+from waiting import over, until
 
 from hivehub import update
 
@@ -47,13 +48,6 @@ def program(tmp_path, monkeypatch):
     here.write_bytes(b"the old program")
     monkeypatch.setattr(update, "program", lambda: here)
     return here
-
-
-def until(true, seconds=10):
-    end = time.monotonic() + seconds
-    while not true():
-        assert time.monotonic() < end, "it took too long"
-        time.sleep(0.02)
 
 
 def test_which_version_is_newer():
@@ -127,7 +121,7 @@ def test_it_looks_when_you_come_back(releases, program, monkeypatch):
     updates.look_now()
     until(lambda: got)
     updates.stop()
-    until(lambda: not any(thread.name == "updates" for thread in threading.enumerate()))
+    until(lambda: over("updates"))
     assert got == ["0.03"] and len(looks) == 2
 
 

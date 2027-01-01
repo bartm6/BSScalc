@@ -1,7 +1,9 @@
 /* The scripts behind npm run deploy and npm run return. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { withNewEntry } from '../scripts/release/activity-log.mjs';
@@ -63,6 +65,28 @@ test('the tests that open HiveHub only run on GitHub', () => {
     assert.equal(status, 0);
     assert.match(stdout, new RegExp(`GitHub does "${task}"`));
   }
+});
+
+test('a test that goes wrong gets one more try', { skip: process.platform === 'win32' && 'GitHub does this on Linux' }, async () => {
+  const file = fileURLToPath(new URL('../scripts/release/python.mjs', import.meta.url));
+  const folder = await mkdtemp(join(tmpdir(), 'hivehub-'));
+  /** With a pretend Python that ends with these numbers. Gives with what the script ends, and how often it asked for what went wrong. */
+  const check = async (task, ...ends) => {
+    await writeFile(join(folder, 'ends'), `${ends.join('\n')}\n`);
+    await writeFile(join(folder, 'asked'), '');
+    const env = { ...process.env, GITHUB_ACTIONS: 'true', PATH: `${folder}:${process.env.PATH}` };
+    const { status } = spawnSync(process.execPath, [file, task], { env, encoding: 'utf8' });
+    const asked = (await readFile(join(folder, 'asked'), 'utf8')).trim().split('\n');
+    return [status, asked.length, asked.filter((words) => words.includes('--last-failed')).length];
+  };
+  const words = `#!/bin/sh\ncd '${folder}'\necho "$@" >> asked\nend=$(head -n 1 ends)\ntail -n +2 ends > rest\nmv rest ends\nexit $end\n`;
+  await writeFile(join(folder, 'python'), words, { mode: 0o755 });
+  assert.deepEqual(await check('test', 0), [0, 1, 0]);
+  assert.deepEqual(await check('test', 1, 0), [0, 2, 1]);
+  assert.deepEqual(await check('test', 1, 1), [1, 2, 1]); // that is really wrong
+  assert.deepEqual(await check('test', 2), [2, 1, 0]); // and here it couldn't even start
+  assert.deepEqual(await check('lint', 1), [1, 1, 0]);
+  await rm(folder, { recursive: true });
 });
 
 test('nothing happens when nothing changed', () => {

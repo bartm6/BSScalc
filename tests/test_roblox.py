@@ -1,6 +1,7 @@
 """Logging in, with a pretend Roblox on this computer that is as strict as the real one, and a pretend browser."""
 import base64
 import hashlib
+import http.client
 import http.server
 import json
 import socket
@@ -11,6 +12,7 @@ import urllib.parse
 import urllib.request
 
 import pytest
+from waiting import over, until
 
 from hivehub import cloud, roblox
 
@@ -109,13 +111,6 @@ def login(there, told):
     until(place_is_free)
 
 
-def until(true, seconds=10):
-    end = time.monotonic() + seconds
-    while not true():
-        assert time.monotonic() < end, "it took too long"
-        time.sleep(0.02)
-
-
 def browse(address: str) -> str:
     with urllib.request.urlopen(address, timeout=10) as page:
         return page.read().decode()
@@ -154,14 +149,15 @@ def test_only_your_own_page_counts(there, told, login):
 
 
 def test_opening_it_twice_uses_the_code_once(there, told, login):
-    back, seen = there.page(login.open()), []
-    both = [threading.Thread(target=lambda: seen.append(browse(back))) for _ in range(2)]
+    back = urllib.parse.urlsplit(there.page(login.open()))
+    both = [http.client.HTTPConnection(back.hostname, back.port, timeout=10) for _ in range(2)]
     for one in both:
-        one.start()
+        one.connect()
+    until(lambda: sum("process_request" in one.name for one in threading.enumerate()) == 2)  # they're both inside before one of them is done
     for one in both:
-        one.join()
+        one.request("GET", f"{back.path}?{back.query}")
+    assert all("You're logged in" in one.getresponse().read().decode() for one in both)
     assert len(told) == 1 and there.asked.count("/v1/token") == 1
-    assert len(seen) == 2 and all("You're logged in" in page for page in seen)
 
 
 def test_every_login_has_its_own_secret(there):
@@ -268,5 +264,5 @@ def test_only_one_of_your_pictures_works(there, told):
 def test_no_news_when_it_looks_the_same_or_there_is_no_internet(there, told, broken):
     there.broken = broken
     roblox.look_again(roblox.Person("4815", "Zoë", "zoe_bees", PNG, avatar=WHOLE), lambda *_, **__: told.append("something"))
-    until(lambda: not any(one.name == "picture" for one in threading.enumerate()))
+    until(lambda: over("picture"))
     assert told == []

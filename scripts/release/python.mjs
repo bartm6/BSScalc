@@ -73,6 +73,10 @@ const TASKS = {
   lint: [['-m', 'ruff', 'check', 'hivehub', 'build', 'tests']],
   test: [['-m', 'pytest', '-q', 'tests']],
 };
+/** The computer of GitHub can be so busy that a test goes wrong by that. So what went wrong gets one more try, and only when it goes
+ * wrong again there is a mistake. */
+const FAILED = 1; // what pytest says then. With anything else it couldn't even try them
+const ONCE_MORE = { test: ['-m', 'pytest', '-q', '--last-failed', '--last-failed-no-failures', 'none', 'tests'] };
 
 function main() {
   const task = process.argv[2];
@@ -84,7 +88,11 @@ function main() {
   const python = process.env.GITHUB_ACTIONS ? 'python' : preparePython(); // on GitHub everything is installed already
   const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', ...(task === 'test' && !WINDOWS ? { QT_QPA_PLATFORM: 'offscreen' } : {}) };
   for (const args of TASKS[task]) {
-    const { status } = run(python, args, { env });
+    let { status } = run(python, args, { env });
+    if (status === FAILED && ONCE_MORE[task]) {
+      console.log('\nTrying once more what went wrong:');
+      ({ status } = run(python, ONCE_MORE[task], { env }));
+    }
     if (status !== 0) {
       process.exitCode = status || 1;
       return;

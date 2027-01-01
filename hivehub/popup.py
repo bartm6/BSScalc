@@ -32,7 +32,8 @@ class Says(NamedTuple):
     online: bool = False
     rep: int = 0
     instead_of: tuple[Part, ...] = ()  # the price that it was, when they offer another one
-    until: float | None = None  # when you have to do something in time
+    until: float | None = None  # when something has to be done in time
+    whole: float = 1.0  # and how many seconds there are for that, so that it's known how full the bar is
 
 
 class Line(NamedTuple):
@@ -61,7 +62,7 @@ class Popup(Card):
     WORDS, HEAD, LINE, BONUS = 24, 36, 34, 25  # from line to line, the top of a box, one thing of the price, and one bonus
     OLD, GONE, THROUGH = "#8796A1", 0.55, "#E2382C"  # the words, the icons and the line through a price that isn't it anymore
     TOP, ROW, SHOWS, MORE = 52, 56, 5, 26  # of the list: its title, one of the messages, so many of those, and that there are more
-    TIME, HURRY = 120, 20  # seconds: with so many the bar is full (see TOGETHER in worker/trades.js), and with so many it's red
+    HURRY = 20  # with so many seconds left the time is red
 
     def __init__(self, game) -> None:
         super().__init__(None)
@@ -245,18 +246,18 @@ class Popup(Card):
             draw_who(p, box.left() + 14, box.center().y() + 0.5, says, 20, 421 - 28, says.who)
             y += 56
         if says.until:
-            self._draw_time(p, QRectF(20, y, 421, 36), says.until)
+            self._draw_time(p, QRectF(20, y, 421, 36), says.until, says.whole)
             y += 48
         busy, many = self.values.get("Busy"), len(says.buttons)
         each = (421 - 10 * (many - 1)) / max(1, many)
         for i, (part, text, look) in enumerate(says.buttons):
             self.deep_button(p, QRectF(20 + (each + 10) * i, y, each, 54), part, text, 23, look, not busy)
 
-    def _draw_time(self, p: QPainter, bar: QRectF, until: float) -> None:
+    def _draw_time(self, p: QPainter, bar: QRectF, until: float, whole: float) -> None:
         """A bar like in the game, that gets empty."""
         left = _left(until)
         framed(p, bar, "#2C4A38", "#476846", 4)
-        part = QRectF(bar.x() + 4, bar.y() + 4, (bar.width() - 8) * min(1, left / self.TIME), bar.height() - 8)
+        part = QRectF(bar.x() + 4, bar.y() + 4, (bar.width() - 8) * min(1, left / whole), bar.height() - 8)
         fill_box(p, part, RED if left < self.HURRY else "#3CFF55")
         write(p, _clock(until), bar.center().x(), bar.center().y(), 23, "white", "bold", edge="#E0303540", thick=4)
 
