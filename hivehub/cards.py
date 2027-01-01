@@ -14,21 +14,12 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixm
 from PySide6.QtWidgets import QLineEdit, QScrollBar, QWidget
 
 from .draw import as_list, combo_box, draw_star, draw_tag, lines_of, paper, picture, put_picture, round_pen, write
-from .facts import BEEQUIPS, Bonus, changed, kinds_of_bees, known_mutation
+from .facts import BEEQUIPS, Bonus, changed, kinds_of_bees, known_mutation, part_of
 from .theme import BOX, EDGE, INK, MENU, OLIVE, OLIVE_OVER, YELLOW, game_font
 from .widgets import Button, Glide, wide_of
 
 BEHIND = "#75808C", "#8B98A0"  # what is behind a picture, from the top to the bottom
 RED, RED_OVER, DARK_RED = Button.LOOKS["red"][:3]  # the X in the corner, and every other button that takes something away
-
-
-def part_of(text: str) -> float:
-    """How full a bar is: '39.8M / 120M' gives 0.33."""
-    if text == "Unlimited":
-        return 1.0
-    size = {"": 1, "K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12, "Q": 1e15}
-    found = [float(n.replace(",", "")) * size[unit] for n, unit in re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*([KMBTQ]?)", text)]
-    return min(1.0, found[0] / found[1]) if len(found) == 2 and found[1] else 0.0
 
 
 def blend(box: QRectF, *colours: str, down: bool = False) -> QLinearGradient:
@@ -486,7 +477,7 @@ class BeeCard(Card):
         write(p, "Bond:", row.x() + 10, row.center().y(), 23.5, INK, side="left")
         bar = row.adjusted(77, 5, -5, -5)
         framed(p, bar, "#2C4A38", "#674C66", 2)
-        fill_box(p, QRectF(bar.x() + 2, bar.y() + 2, (bar.width() - 4) * part_of(self.get("Bond")), bar.height() - 4), "#EF9BF9")
+        fill_box(p, QRectF(bar.x() + 2, bar.y() + 2, (bar.width() - 4) * (self.get("Bond") == "Unlimited" or part_of(self.get("Bond")) or 0), bar.height() - 4), "#EF9BF9")
         text = self.get("Bond") or "\u2013"  # only the macro knows it
         write(p, text, bar.center().x(), bar.center().y(), 26, "white", "bold", room=bar.width() - 16, edge="#E0303540", thick=4)
 

@@ -18,10 +18,6 @@ from . import theme
 from .draw import paper, round_pen, write
 from .widgets import Glide, Panel, Search
 
-BETWEEN = 40  # the room between two groups
-BAR = 38  # how high the bar with the name of a group is
-BELOW, SLIGHT = 10, 8  # the room between that and its cards, and between two bars when the first one has no cards
-
 
 class Group(NamedTuple):
     """Cards that belong together. With a name there is a bar above them, also when there are no cards."""
@@ -43,6 +39,9 @@ class Grid(QAbstractScrollArea):
     with an ! behind it as long as you hold that button down
     """
 
+    BETWEEN = 40  # the room between two groups
+    BAR = 38  # how high the bar with the name of a group is
+    BELOW, SLIGHT = 10, 8  # the room between that and its cards, and between two bars when the first one has no cards
     WORDS = 90  # the room for the words when there are no cards
     EDGE = 4  # the room around cards that you can click, for the white line around the chosen one
     AHEAD = 300  # so many cards are drawn before you see them. Of a full Market all of them would need a lot of memory
@@ -104,10 +103,10 @@ class Grid(QAbstractScrollArea):
         top, self.places, self.bars, self._over = float(edge), [], [], (-1, "")
         for above, group in zip([None, *self._groups], self._groups):
             if above:
-                top += BETWEEN - gap if above.items else SLIGHT - BELOW
+                top += self.BETWEEN - gap if above.items else self.SLIGHT - self.BELOW
             if group.name:
-                self.bars.append((self._snap(QRectF(edge, top, whole, BAR)), group))
-                top += BAR + BELOW
+                self.bars.append((self._snap(QRectF(edge, top, whole, self.BAR)), group))
+                top += self.BAR + self.BELOW
             narrow = hasattr(self.cards, "narrow") and group.items
             across, wide = self._fit(self.cards.narrow(group.items[0], self.wide) if narrow else self.wide, whole)
             lefts = [edge + i * (whole + gap) / across for i in range(across)]
@@ -293,9 +292,9 @@ class Grid(QAbstractScrollArea):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(theme.GROUP))
         p.drawRoundedRect(QRectF(0, 0, place.width(), place.height()), 6, 6)
-        x, y, room = place.width() / 2, place.height() / 2, place.width() - 40
-        write(p, group.name, x, y + 1.5, 24, theme.INK, room=room, edge=theme.INK, thick=5.5)  # its shadow
-        write(p, group.name, x, y, 24, "white", room=room, edge=theme.INK, thick=5)
+        x, y, room, size = place.width() / 2, place.height() / 2, place.width() - 40, place.height() * 24 / 38
+        write(p, group.name, x, y + size / 16, size, theme.INK, room=room, edge=theme.INK, thick=size * 5.5 / 24)  # its shadow
+        write(p, group.name, x, y, size, "white", room=room, edge=theme.INK, thick=size * 5 / 24)
 
 
 class Page(QWidget):

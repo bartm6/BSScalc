@@ -14,6 +14,7 @@ from .account import Account
 from .beequips import Beequips
 from .combos import Combos
 from .draw import write
+from .equipment import Equipment
 from .game import STOP_KEY, colour_title
 from .hive import NOTHING, SHAPE, Contents, Hive
 from .honey import Diary, Watch
@@ -28,7 +29,7 @@ from .side import Side
 from .stickers import Stickers
 from .tools import Tools
 from .user import YourBeequips, YourStickers
-from .widgets import LINE, Button, Empty, Notice, Panel, Prompt, Search, Section, Tabs, wide_of
+from .widgets import LINE, Button, Notice, Panel, Prompt, Search, Section, Tabs, wide_of
 
 log = logging.getLogger(__name__)
 HIVE, COLLECTABLES, CHARACTER, MARKET, USER = range(5)
@@ -52,7 +53,7 @@ class _Board(Panel):
     ROOM, BETWEEN = 16, 8
 
     def __init__(self, hive: Hive, side: Side, *buttons: Button) -> None:
-        super().__init__(None, self.ROOM, theme.BOARD)
+        super().__init__(None, self.ROOM, theme.INSIDE)
         self._hive, self._side, self._buttons = hive, side, buttons
         for one in (hive, side, *buttons):
             one.setParent(self)
@@ -162,7 +163,7 @@ class Window(QWidget):
         one, two, three = theme.IN_COLLECTABLES
         self.combos, self.stickers, self.beequips = Combos(one), Stickers(self.mine.album, two), Beequips(three)
         one, two = theme.IN_CHARACTER
-        equipment, self.honey = Empty("Your equipment comes here.", one), HoneyTab(self._diary.readings, two)
+        self.honey, self.equipment = HoneyTab(self._diary.readings, one), Equipment(two)
         self.overlay = Overlay(game)
         self.collectables = Section(
             ("Hive combos", self.combos, self.combos.search),
@@ -170,10 +171,9 @@ class Window(QWidget):
             ("Beequips", self.beequips, self.beequips.search),
         )
         self.character = Section(
-            ("Equipment", equipment, None),
             ("Honey", self.honey, self.honey.head),
+            ("Equipment", self.equipment, self.equipment.search),
         )
-        self.character.tabs.go(1)  # as long as there is nothing in Equipment
         self.shop = Shop(self.account, self.mine, game, tell, self._sync)
         self.shop.says.connect(lambda title, detail, good: self.notice.say(title, detail, colour=theme.BLUE if good else theme.RED))
         self.shop.opened.connect(lambda: self.tabs.go(MARKET))
@@ -294,7 +294,7 @@ class Window(QWidget):
     def _prepare(self) -> None:
         """Draws the first cards of the tabs that you haven't opened, so that they are there right away when you do."""
         if not self._playing:
-            for section in (self.collectables, self.user, self.shop.section):
+            for section in (self.collectables, self.character, self.user, self.shop.section):
                 for page in section.lay_out(self.pages.size()):
                     page.prepare()
 
@@ -505,6 +505,7 @@ class Window(QWidget):
 
     def _show_mine(self) -> None:
         self.your_beequips.put(self.mine.hive.cells, self.mine.kept)
+        self.equipment.put(self.mine.gear)
         self.stickers.renew()
         self.your_stickers.renew()
         self._show_buttons()
@@ -654,7 +655,7 @@ class Window(QWidget):
                     field.entry.setFocus(Qt.FocusReason.ShortcutFocusReason)
                     field.entry.selectAll()  # so that what you type comes in its place
         elif event.key() == Qt.Key.Key_Escape:
-            for page in (self.stickers, self.beequips, *self.shop.pages, self.your_beequips, self.your_stickers):
+            for page in (self.stickers, self.beequips, self.equipment, *self.shop.pages, self.your_beequips, self.your_stickers):
                 if page.isVisible():
                     page.close_one()
 

@@ -19,6 +19,10 @@ ME, OTHER = roblox.Person("4815", "Zoë", "zoe_bees", b"", "my key"), roblox.Per
 SPICY = {"Column": 1, "Row": 1, "Bee": "Spicy", "Level": 16, "Gifted": "yes", "Bond": "1M / 5M", "Beequip": "Beret"}
 RAGE = {"Column": 2, "Row": 9, "Bee": "Rage", "Level": 12, "Beequip": "", "Combo": []}
 BOOK = {"Book": {"Moai": 2, "Red X": 1}, "Stack": {"Red X": True, "Saturn": True, "Moai": False}}
+WORN = {
+    "Buffs": {"Polar Power": 316}, "Items": [["Demon Mask", "+25% Pollen"]], "Vouchers": [["x2 Bee Gather"]], "Stats": [["Convert Rate", "6938%"]],
+    "Badges": [["Quest", 4, "Capacity", "x2.0", "1,263 / 5,000 Quests", 0.2526]],
+}  # fmt: skip
 
 
 class Cloudflare:
@@ -54,7 +58,7 @@ class Cloudflare:
         if asked.path == "/account":
             return 200, json.dumps({"since": 1_797_000_000, "done": len(self.trades), "trades": self.trades}).encode()
         if way == "PUT":
-            assert set(letter) == {"age", "hive", "book", "stack", "case", "storage"} and letter["age"] >= 0
+            assert set(letter) == {"age", "hive", "book", "stack", "case", "storage", *(name.lower() for name in WORN)} and letter["age"] >= 0
             collected = round(time.time() - letter.pop("age"))
             if letter == self.accounts.get(person, (0, None))[1]:  # it's the same as what is there
                 return 200, json.dumps({"collected": self.accounts[person][0]}).encode()
@@ -255,6 +259,25 @@ def test_the_beequips_that_no_bee_wears(there, computer):
     third = computer()
     log_in(third)
     assert yours(third)[1] == ["Beret"] and third.mine.kept == {}
+
+
+def test_what_you_wear(there, computer):
+    """That is on your other computer too, in the tab Equipment. An app that doesn't know about it takes nothing away."""
+    window = computer()
+    log_in(window)
+    collect(window, SPICY, WORN)
+    assert {name: there.accounts["4815"][1][name.lower()] for name in WORN} == WORN
+    other = computer()
+    log_in(other)
+    assert other.mine.gear == window.mine.gear and [one.name for one in other.mine.gear.items] == ["Demon Mask"]
+    collect(window, {"Vouchers": []})  # the rest isn't there the next time, so that stays like it was
+    assert there.accounts["4815"][1]["vouchers"] == [] and there.accounts["4815"][1]["items"] == WORN["Items"]
+    there.accounts["4815"] = round(time.time()) + 60, {"hive": [RAGE], "book": None, "stack": None}
+    other._sync()
+    settle()
+    assert yours(other)[0] == ["Rage"] and other.mine.gear.buffs == WORN["Buffs"]
+    log_in(other, OTHER)  # and he has nothing yet
+    assert other.mine.gear.items is None
 
 
 def test_the_same_hive_again(there, computer):

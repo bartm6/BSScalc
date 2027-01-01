@@ -1,0 +1,41 @@
+{
+  "buffs": {"Science Enhancement": "Convert Rate", "Tabby Love": "Tabby Bee", "Polar Power": "Bee Energy"},
+  "worn": [
+    "Basic Boots", "Hiking Boots", "Beekeeper's Boots", "Coconut Clogs", "Gummy Boots",
+    "Belt Pocket", "Belt Bag", "Mondo Belt Bag", "Honeycomb Belt", "Petal Belt", "Coconut Belt",
+    "Helmet", "Strange Goggles", "Propeller Hat", "Beekeeper's Mask", "Honey Mask", "Fire Mask", "Bubble Mask", "Demon Mask", "Diamond Mask",
+    "Gummy Mask", "B.B.M. Mask", "Mondo B.B.M. Mask",
+    "Brave Guard", "Hasty Guard", "Bomber Guard", "Looker Guard", "Blue Guard", "Elite Blue Guard", "Bucko Guard", "Cobalt Guard",
+    "Red Guard", "Elite Red Guard", "Riley Guard", "Crimson Guard"
+  ],
+  "amulets": ["Ant Amulet", "Cog Amulet", "King Beetle Amulet", "Moon Amulet", "Shell Amulet", "Star Amulet", "Stick Bug Amulet"],
+  "tiers": ["Bronze", "Silver", "Gold", "Diamond", "Supreme"],
+  "badges": [
+    "Honey", "Quest", "Battle", "Ability", "Goo", "Playtime", "Sticker Stack", "Hive Combo",
+    "Sunflower", "Dandelion", "Mushroom", "Blue Flower", "Clover", "Spider", "Strawberry", "Bamboo", "Pineapple", "Pumpkin", "Cactus", "Rose",
+    "Pine Tree", "Stump", "Coconut", "Pepper", "Mountain Top", "Hive Hub"
+  ],
+  "others": ["Movement Collection", "Ticket Chance", "Convert Amount", "Instant Bubble Conversion"],
+  "goals": ["Quests", "Battle Points", "Ability Tokens", "Stickers in Stack", "Hive Combos Discovered"],
+  "stats": {
+    "Conversion": ["Convert Rate", "Convert Rate At Hive", "Bonus Convert Amount"],
+    "Criticals": ["Critical Chance", "Critical Power", "Super-Crit Chance", "Super-Crit Power"],
+    "Abilities": ["Bee Ability Rate", "Ability Token Lifespan"],
+    "Pollen By Color": ["Pollen", "White Pollen", "Red Pollen", "Blue Pollen"],
+    "Pollen By Source": [
+      "Tool Pollen", "Bee Gather Pollen", "Bee Ability Pollen", "Bomb Pollen", "Buzz Bomb Pollen", "Red Bomb Pollen", "Blue Bomb Pollen",
+      "Bubble Pollen", "Flame Pollen", "Lob Pollen"
+    ],
+    "Instant Conversion": [
+      "Instant Conversion", "Instant White Conv", "Instant Red Conv", "Instant Blue Conv", "Instant Bomb Conv", "Instant Flame Conv",
+      "Unique Instant Conv", "Effective Instant Conv"
+    ],
+    "Honey": ["Honey Per Pollen", "Honey At Hive", "Honey From Tokens"],
+    "Player": ["Movespeed", "Jump Power", "Defense", "Loot Luck"],
+    "Bees": ["Bee Movespeed", "Bond From Treats", "Bond From Battle"],
+    "Attack": ["Bee Attack", "Red Attack", "Blue Attack", "Colorless Attack", "Attack Multiplier", "Bee Attack Speed"],
+    "Goo": ["Goo", "Goo Conversion", "Honey Per Goo"],
+    "Capacity": ["Base Capacity", "Capacity Multiplier", "White Field Capacity", "Red Field Capacity", "Blue Field Capacity"],
+    "Hive Totals": ["Convert Total", "Gather Total", "Attack Total"]
+  }
+}

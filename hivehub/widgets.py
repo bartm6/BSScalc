@@ -608,18 +608,3 @@ class Section(QWidget):
         for i, one in enumerate(self._beside):
             if one:
                 one.setVisible(i == number)
-
-
-class Empty(Panel):
-    """A page where nothing is yet. It says what will be there."""
-
-    def __init__(self, words: str, fill: str) -> None:
-        super().__init__(fill=fill, back=theme.INSIDE)
-        self._words = words
-        self.setAccessibleName(words)
-
-    def paintEvent(self, event) -> None:
-        super().paintEvent(event)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        write(p, self._words, self.width() / 2, self.height() / 2, 21, theme.SOFT, room=self.width() - 40)

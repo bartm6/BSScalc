@@ -1,0 +1,335 @@
+"""The tab Equipment in Character: the buffs that stay, what you wear, your vouchers, your badges, and next to those your Character Stats.
+A click on something that you wear shows what it gives, in place of the stats.
+
+All of it comes from your game, see "your badges" and what comes after that in the macro. The pictures are in pictures/equipment and
+pictures/badges, with the name that the game gives it: "Demon Mask.png". Without one it shows the first letters of that name.
+"""
+from __future__ import annotations
+
+import math
+from difflib import get_close_matches
+from typing import NamedTuple
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtWidgets import QWidget
+
+from . import icons, theme
+from .beequips import Pictures
+from .cards import BEHIND, Card, blend, draw_menu, fill_box, written
+from .draw import lines_of, picture, put_picture, write
+from .facts import gear_names, stickers
+from .gear import RANKS, Badge, Gear, Item, Stat, sections
+from .grid import Grid, Group, Page
+from .shelf import Shelf, show
+from .theme import BOX, INK
+from .widgets import wide_of
+
+AMULET, WORN, VOUCHER = "#BEBEC0", "#F39419", "#3BDD45"  # the ring around it, like next to the hotbar in the game
+RANK = "#FED091", "#E2A06A", "#DFDFDF", "#FAC200", "#5DFAF0", "#64DD51"  # behind a badge, from Junior to Grandmaster
+LIME, TO_GO = "#6EFF60", "#F46C55"  # how far you are with it, and the rest
+BUFFS = {"Science Enhancement": ("#F4A90D", "flask"), "Tabby Love": ("#F99D27", "cat"), "Polar Power": ("#86EBFF", "fork")}
+
+
+class Buff(NamedTuple):
+    name: str
+    amount: int  # 0 when you don't have it yet
+
+    @property
+    def gives(self) -> str:
+        what = gear_names().buffs[self.name]
+        return f"+{self.amount:,}% {what}" if self.name == "Tabby Love" else what  # every one of those is 1%
+
+
+class Worn(NamedTuple):
+    """Something next to the hotbar."""
+
+    item: Item
+    voucher: bool
+
+    @property
+    def name(self) -> str:
+        return self.item.name
+
+    @property
+    def colour(self) -> str:
+        return VOUCHER if self.voucher else AMULET if self.name.endswith("Amulet") else WORN
+
+    def picture(self) -> QPixmap | None:
+        """Its own one. All amulets of a kind can have the same, and the vouchers are in the Sticker Book too."""
+        kind = next((one for one in gear_names().amulets if self.name.endswith(one)), "")
+        found = picture("equipment", self.name) or kind and picture("equipment", kind)
+        if not found and self.voucher:
+            close = get_close_matches(self.name, [one.name for one in stickers() if one.kind == "Voucher"], 1, 0.5)
+            found = picture("stickers", close[0]) if close else None
+        return found or None
+
+
+def _initials(name: str) -> str:
+    return "".join(word[0] for word in name.removesuffix(" Amulet").split())[:3].upper()
+
+
+def _put(p: QPainter, found: QPixmap | None, middle: QPointF, size: float) -> bool:
+    """Draws a picture as big as it can be in a square of this size. Gives whether there is one."""
+    return put_picture(p, found, middle, size * min(1, found.width() / found.height()) if found else size)
+
+
+def draw_ring(p: QPainter, one: Worn, middle: QPointF, size: float) -> None:
+    """The round icon of something that you wear."""
+    for part, colour in ((1, theme.INK), (0.95, one.colour), (0.78, "#3A4048")):
+        fill_box(p, QRectF(middle.x() - size * part / 2, middle.y() - size * part / 2, size * part, size * part), colour, size * part / 2)
+    if not _put(p, one.picture(), middle, size * 0.72):
+        write(p, _initials(one.name), middle.x(), middle.y(), size * 0.34, "white", room=size * 0.66)
+
+
+# ---------------------------------------------------------- at the left
+
+
+class Things:
+    """How all of that looks. What you wear are small pictures, and the rest are cards with everything on them."""
+
+    WIDE, GAP = 232, 8
+    BUFF, BADGE = 70, 92  # how high those are
+
+    @classmethod
+    def narrow(cls, one: Buff | Worn | Badge, wide: float) -> float:
+        return Pictures.WIDE if isinstance(one, Worn) else wide
+
+    @classmethod
+    def height(cls, one: Buff | Worn | Badge, wide: float) -> float:
+        return Pictures.height(one, wide) if isinstance(one, Worn) else cls.BUFF if isinstance(one, Buff) else cls.BADGE
+
+    @classmethod
+    def size(cls, one: Buff | Worn | Badge, wide: float) -> tuple[float, float]:
+        return wide, cls.height(one, wide)
+
+    @staticmethod
+    def parts(one: Buff | Worn | Badge, wide: float, high: float) -> list[tuple[str, QRectF]]:
+        """Only what you wear can be clicked."""
+        return [("open", QRectF(0, 0, wide, high))] if isinstance(one, Worn) else []
+
+    @classmethod
+    def draw(cls, p: QPainter, one: Buff | Worn | Badge, wide: float, high: float, over: str) -> None:
+        if isinstance(one, Worn):
+            view = Pictures.draw_card(p, one.name, wide, high, bool(over))
+            draw_ring(p, one, view.center(), view.height() * 0.92)
+        elif isinstance(one, Buff):
+            cls._draw_buff(p, one, wide, high)
+        else:
+            cls._draw_badge(p, one, wide, high)
+
+    @staticmethod
+    def _draw_buff(p: QPainter, one: Buff, wide: float, high: float) -> None:
+        colour, icon = BUFFS[one.name]
+        if not one.amount:
+            p.setOpacity(0.5)
+        fill_box(p, QRectF(0, 0, wide, high), theme.CARD, 7)
+        square = QRectF(5, 5, high - 10, high - 10)
+        fill_box(p, square, colour if one.amount else "#C3CDD3", 5)
+        if not _put(p, picture("equipment", one.name), square.center(), square.width()):
+            icons.paint(p, icon, square.adjusted(6, 6, -6, -6), "#17130A", 1.9)
+        left, amount = square.right() + 10, f"x{one.amount:,}" if one.amount else ""
+        room = wide - left - 10
+        write(p, one.name, left, 18, 17.5, INK, side="left", room=room)
+        if amount:
+            write(p, amount, left, high - 23, 27, "white", "bold", "left", edge=INK, thick=4)
+            left += wide_of(amount, 27, "bold") + 9
+            room = wide - left - 10
+        write(p, one.gives if amount else "Not unlocked yet", left, high - 22, 14.5, theme.SOFT, side="left", room=room)
+
+    @staticmethod
+    def _draw_badge(p: QPainter, one: Badge, wide: float, high: float) -> None:
+        fill_box(p, QRectF(0, 0, wide, high), theme.CARD, 7)
+        square = QRectF(5, 5, 62, high - 10)
+        fill_box(p, square, RANK[one.rank], 5)
+        if not _put(p, picture("badges", one.name), square.center(), 54):
+            for size, colour in ((50, "#40000000"), (44, "#FFFFFF")):
+                fill_box(p, QRectF(square.center().x() - size / 2, square.center().y() - size / 2, size, size), colour, size / 2)
+            write(p, _initials(one.name), square.center().x(), square.center().y(), 20, INK, room=36)
+        left, right = square.right() + 9, wide - 8
+        tag = wide_of(RANKS[one.rank], 13.5) + 12
+        fill_box(p, QRectF(right - tag, 7, tag, 20), RANK[one.rank], 4)
+        write(p, RANKS[one.rank], right - tag / 2, 17.5, 13.5, INK)
+        write(p, one.name, left, 17.5, 18, INK, side="left", room=right - tag - 6 - left)
+        amount = wide_of(one.amount, 15.5, "bold") + 10 if one.amount else 0
+        write(p, one.gives, left, 42, 14.5, theme.SOFT, side="left", room=right - left - amount - 4)
+        if one.amount:
+            fill_box(p, QRectF(right - amount, 32, amount, 20), LIME, 4)
+            write(p, one.amount, right - amount / 2, 42, 15.5, INK, "bold")
+        bar = QRectF(left, high - 32, right - left, 24)
+        fill_box(p, bar, LIME if one.done else TO_GO, 4)
+        if not one.done and one.part:
+            p.save()
+            p.setClipRect(QRectF(bar.left(), bar.top(), bar.width() * one.part, bar.height()), Qt.ClipOperation.IntersectClip)
+            fill_box(p, bar, LIME, 4)
+            p.restore()
+        write(p, one.goal, bar.center().x(), bar.center().y() + 0.5, 13.5, INK, room=bar.width() - 10)
+
+
+# ---------------------------------------------------------- at the right
+
+
+class StatRows:
+    """Your Character Stats, like in the game."""
+
+    WIDE, GAP, HIGH = 200, 3, 27
+
+    @classmethod
+    def height(cls, _, wide: float) -> float:
+        return cls.HIGH
+
+    @classmethod
+    def size(cls, _, wide: float) -> tuple[float, float]:
+        return wide, cls.HIGH
+
+    @staticmethod
+    def draw(p: QPainter, one: Stat, wide: float, high: float, over: str) -> None:
+        fill_box(p, QRectF(0, 0, wide, high), theme.CARD, 4)
+        value = wide_of(one.value, 17, "bold")
+        write(p, one.name, 9, high / 2, 15.5, INK, side="left", room=wide - 28 - value)
+        write(p, one.value, wide - 9, high / 2, 17, INK, "bold", "right", room=wide / 2)
+
+
+class StatGrid(Grid):
+    """That is a long list, so the names above them are smaller than in other lists."""
+
+    BETWEEN, BAR, BELOW = 14, 28, 5
+
+
+class ItemCard(Card):
+    """What something that you wear gives. It looks like the card of a beequip."""
+
+    WIDE, VIEW, LINE = 461, 130, 37  # how wide it is, how high its picture is, and a line below that
+
+    def _lines(self) -> list[list[str]]:
+        """Every line of it, and a long one on more than one."""
+        return [lines_of(text, written(text)[2] * 0.93, 374) for text in self.values["Worn"].item.gives]
+
+    def room(self, most: float = math.inf) -> tuple[float, float]:
+        rows = self._lines()
+        high = sum(self.LINE + 6 + 25 * (len(lines) - 1) for lines in rows)
+        return self.WIDE, 86 + self.VIEW + 24 + (high + 20 if rows else 0) + 23
+
+    def draw(self, p: QPainter) -> None:
+        one: Worn = self.values["Worn"]
+        wide, high = self.room()
+        draw_menu(p, wide, high, one.name)
+        self.cross(p, 400)
+        fill_box(p, QRectF(20, 86, wide - 40, high - 86 - 21), BOX, 18)
+        view = QRectF(33, 99, wide - 66, self.VIEW)
+        fill_box(p, view, blend(view, *BEHIND, down=True), 10)
+        draw_ring(p, one, view.center(), 112)
+        y = view.bottom() + 14
+        for text, lines in zip(one.item.gives, self._lines()):
+            colour, edge, size, _, _ = written(text)
+            box = QRectF(35, y, 391, self.LINE + 25 * (len(lines) - 1))
+            fill_box(p, box, "#96A5AD", 7)
+            for i, line in enumerate(lines):
+                write(p, line, 46, box.center().y() + 25 * (i - (len(lines) - 1) / 2), size * 0.93, colour, "bold", "left", room=374, edge=edge, thick=3)
+            y = box.bottom() + 6
+
+
+# ---------------------------------------------------------- the page
+
+
+class _Inside(QWidget):
+    """What you have at the left, with a scroll bar next to it. At the right are your stats, or the card of what you clicked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.grid, self.stats, self.card = Grid(Things, choosing=True), StatGrid(StatRows), ItemCard(None)
+        self.grid.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # it's also the line between the two
+        for one in (self.grid, self.stats, self.card):
+            one.setParent(self)
+
+    def open(self, one: Worn | None) -> None:
+        self.grid.choose(one)
+        if one:
+            self.card.put({"Worn": one})
+            self._arrange()
+        show(self.card, one is not None, self)
+        self.stats.setVisible(one is None)
+        self.update()
+
+    def _title(self) -> QRectF:
+        """The bar above your stats, as high as the one next to it."""
+        return QRectF(self.width() - Shelf.CARD, Grid.EDGE, Shelf.CARD, Grid.BAR)
+
+    def resizeEvent(self, _) -> None:
+        left, top = self.width() - Shelf.CARD, round(self._title().bottom()) + 8
+        self.grid.setGeometry(0, 0, left - Shelf.ROOM, self.height())
+        self.stats.setGeometry(left, top, Shelf.CARD, self.height() - top)
+        self._arrange()
+
+    def _arrange(self) -> None:
+        if self.grid.chosen:
+            wide, high = self.card.room()
+            self.card.fit(min(Shelf.CARD / wide, (self.height() - 1) / high), self.width() - Shelf.CARD, 0)
+
+    def paintEvent(self, _) -> None:
+        if not self.grid.chosen:
+            p, title = QPainter(self), self._title()
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            fill_box(p, title, theme.YELLOW, 6)
+            write(p, "Character Stats", title.center().x(), title.center().y() + 1, 21, INK)
+
+
+class Equipment(Page):
+    NOTHING = "Press Inspect hive to see your equipment here."
+
+    def __init__(self, fill: str) -> None:
+        self._inside = _Inside()
+        super().__init__("Search your equipment", self._inside.grid, fill, self._inside)
+        self._gear = Gear()
+        self.stats, self.card = self._inside.stats, self._inside.card
+        self.grid.pressed.connect(lambda one, _: self.open(one))
+        self.card.clicked.connect(lambda part: self.open(None))
+
+    def put(self, gear: Gear) -> None:
+        """What Inspect hive found the last time."""
+        if gear != self._gear:
+            self._gear = gear
+            self.renew()
+
+    def open(self, one: Worn | None) -> None:
+        self._inside.open(one)
+
+    def close_one(self) -> None:
+        self.open(None)
+
+    @property
+    def _all(self) -> dict[str, list]:
+        """Everything at the left. A buff that you don't have yet is there too, but of the rest nobody knows that."""
+        if self._gear == Gear():
+            return {}
+        gear, have = self._gear, self._gear.buffs or {}
+        found = {
+            "Permanent Buffs": [Buff(name, have.get(name, 0)) for name in gear_names().buffs],
+            "Items": gear.items and [Worn(one, False) for one in gear.items],
+            "Vouchers": gear.vouchers and [Worn(one, True) for one in gear.vouchers],
+            "Badges": gear.badges and list(gear.badges),
+        }
+        return {name: all_ for name, all_ in found.items() if all_}
+
+    @staticmethod
+    def _about(one: Buff | Worn | Badge) -> str:
+        """All that you can find it by."""
+        if isinstance(one, Worn):
+            return " ".join([one.name, *one.item.gives])
+        return " ".join([one.name, one.gives, *([RANKS[one.rank]] if isinstance(one, Badge) else [])])
+
+    def groups(self, words: list[str]) -> list[Group]:
+        fits = lambda text: all(word in text.lower() for word in words)
+        return [Group([one for one in all_ if fits(f"{name} {self._about(one)}")], name) for name, all_ in self._all.items()]
+
+    def refresh(self) -> None:
+        words = self.search.entry.text().lower().split()
+        found = {name: [one for one in all_ if all(word in f"{name} {one.name}".lower() for word in words)] for name, all_ in sections(self._gear.stats or ()).items()}
+        self.stats.put([Group(all_, name) for name, all_ in found.items() if all_], "Nothing found." if words else "Your stats come here.")
+        super().refresh()
+        self.open(self.grid.chosen if self.grid.chosen in self.grid.items else None)
+
+    def prepare(self) -> None:
+        if self._old:
+            super().prepare()
+            self.stats.forget()

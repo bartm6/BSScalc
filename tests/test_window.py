@@ -51,7 +51,7 @@ def test_the_first_time(window):
 def test_the_tabs(window):
     assert window.tabs.names == ["Hive", "Collectables", "Character", "Market", "User"]
     assert window.collectables.tabs.names == ["Hive combos", "Stickers", "Beequips"]
-    assert window.character.tabs.names == ["Equipment", "Honey"] and window.user.tabs.names == ["Beequips", "Stickers", "Account"]
+    assert window.character.tabs.names == ["Honey", "Equipment"] and window.user.tabs.names == ["Beequips", "Stickers", "Account"]
     for number in range(5):
         window.tabs.go(number)
         window.grab()
@@ -63,6 +63,13 @@ def test_the_tabs(window):
             window.grab()
             assert section.pages.currentIndex() == part
             assert [one.isVisible() for one in section._beside if one] == [i == part for i, one in enumerate(section._beside) if one]
+
+
+def test_behind_the_hive(window):
+    """It has the same light blue as all other pages."""
+    seen = window._board.grab().toImage()
+    ratio = seen.devicePixelRatio()
+    assert seen.pixelColor(round(8 * ratio), round(60 * ratio)).name() == theme.INSIDE.lower()
 
 
 def test_a_page_has_the_colour_of_its_tab(window):
@@ -800,7 +807,6 @@ def test_the_honey_graph(window, monkeypatch):
     for i, one in enumerate(honey):
         assert window._diary.add(one, now - 99 * 30 + i * 30)
     window.tabs.go(2)
-    window.character.tabs.go(1)
     head, graph = window.honey.head.all, window.honey.graph
     assert list(head) == ["Total honey"] and head["Total honey"].value == f"{honey[-1]:,}"
     for period in range(4):
@@ -868,7 +874,6 @@ def test_the_line_goes_on_while_you_look(window, monkeypatch):
     tab._readings[:] = [(now[0] - 3700 + i * 30, 10**9 + i * 10**6) for i in range(120)]
     window.resize(1360, 1000)
     window.tabs.go(2)
-    tab.parent().parent().tabs.go(1)
     tab.periods.go(0)
     QApplication.processEvents()
     assert tab._clock.isActive() and tab._clock.interval() == 3000 and graph.now == now[0]

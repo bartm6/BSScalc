@@ -6,8 +6,9 @@ shows its card, with its hive bonus, bond and abilities. You can also change it:
 of a bee. **Undo** takes back the last 20 things that you changed, one by one. **Clear** empties the hive, and **Load hive**
 shows your own hive again. Collectables has all hive combos, stickers and beequips of the game, with a check on the stickers
 in your Sticker Stack. User has all your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
-Character > Honey shows your total honey over time. With **Log in** it knows who you are on Roblox. Then what you collected
-is also on your other computers, and you can sell it. User > Account shows your avatar and everything that you sold and bought.
+Character > Honey shows your total honey over time, and Character > Equipment the buffs that stay, what you wear, your vouchers, your
+badges and all of your Character Stats. With **Log in** it knows who you are on Roblox. Then what you collected is also on your other
+computers, and you can sell it. User > Account shows your avatar and everything that you sold and bought.
 
 [Download the newest version](https://github.com/bartm6/HiveHub/releases/latest/download/HiveHub.zip),
 open the zip and start HiveHub.exe. After that it finds new versions by itself.
@@ -58,9 +59,9 @@ You log in on Roblox's own page in your browser, so HiveHub never sees your pass
 number, your name, your username and how your character looks.
 
 With that you also have an account of HiveHub. What Inspect hive finds is kept there: your hive, the beequips in your Beequip
-Case and in the Beequip Storage, your Sticker Book and your Sticker Stack. On another computer you only have to log in to have it
-there too. The newest always counts, so it doesn't matter on which computer you collected it. Without internet, or when you don't
-log in, everything stays on your own computer.
+Case and in the Beequip Storage, your Sticker Book and your Sticker Stack, and what is in the tab Equipment. On another computer you
+only have to log in to have it there too. The newest always counts, so it doesn't matter on which computer you collected it. Without
+internet, or when you don't log in, everything stays on your own computer.
 
 Roblox knows HiveHub as [one of your apps](https://create.roblox.com/dashboard/credentials?activeTab=OAuthTab). The settings
 there have to be the same as in hivehub/roblox.py:
@@ -212,10 +213,11 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/window.py | The window: the tabs, the messages and Inspect hive |
 | hivehub/theme.py | The colours and fonts, measured on the menus of the game |
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
-| hivehub/icons.py | The small pictures on the buttons |
+| hivehub/icons.py | The small pictures on the buttons, and the ones of the buffs that stay |
 | hivehub/account.py | Log in, and the head of your character, at the top right |
 | hivehub/roblox.py | Asks Roblox who you are |
 | hivehub/mine.py | What is really yours: the hive, beequips and stickers that Inspect hive found the last time |
+| hivehub/gear.py | The same for the buffs that stay, what you wear, your vouchers, your badges and your stats |
 | hivehub/cloud.py | Your account and the Market: brings something to Cloudflare, or gets it from there |
 | hivehub/cloud.json | Where that is. `npm run deploy` makes this file |
 | hivehub/safe.py | Locks the key of your account, so that only you can use it |
@@ -250,16 +252,20 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/pictures/stickers/ | The pictures of the stickers. The macro also recognises them with these |
 | hivehub/pictures/combos/ | The icons of the hive combos |
 | hivehub/pictures/rewards/ | The icons of the rewards, and the one for any Star Sign |
+| hivehub/gear.json | The names of everything that you can wear, of the badges, and of the Character Stats |
+| hivehub/pictures/buffs/ | The upper half of the buffs that stay, so that the macro recognises them |
 | hivehub/honey_tab.py | Character > Honey |
+| hivehub/equipment.py | Character > Equipment |
 | hivehub/honey.py | Reads your honey and keeps the readings |
 | hivehub/overlay.py | What you see on top of the game while the macro runs |
-| hivehub/facts.py | What the program knows about bees, mutations, beequips, hive combos and stickers |
+| hivehub/facts.py | What the program knows about bees, mutations, beequips, hive combos, stickers and what you can wear |
 | hivehub/runner.py | Plays the macro in the background |
 | hivehub/macro.py | Checks the macro and runs it |
 | hivehub/tools.py | Every word a macro can use |
 | hivehub/reader.py | Reads text, faces and waxes from the screen |
 | hivehub/comb.py | Finds the hive on the screen, and which slots are unlocked |
 | hivehub/book.py | Recognises the stickers in the Sticker Book and in the Index |
+| hivehub/hover.py | Finds the round icons next to the hotbar and the buffs that stay, and the letters of the text about an icon |
 | hivehub/game.py | The Roblox window, keys and mouse |
 | hivehub/recording.py | Pictures of only the Roblox window, without what is on top of it |
 | hivehub/files.py | Where everything is that the program uses, and what it saves on your computer |
@@ -353,6 +359,23 @@ folder, the macro knows it too. These facts come from the
 [Bee Swarm Simulator Wiki](https://bee-swarm-simulator.fandom.com/wiki/Sticker) (CC BY-SA).
 
 
+## Equipment
+
+What is in this tab comes from your own game. So when the game gets something new to wear, a new badge or a new stat, it shows that too.
+The names in gear.json are to put it in the right place, and to repair a letter that was misread.
+
+Until there is a picture of something, it shows the first letters of its name. A picture is a png file with exactly the name that is on the
+page, as big as you have it and with nothing behind it:
+
+| Of what | Where |
+| --- | --- |
+| Something that you wear, such as `Demon Mask.png` | hivehub/pictures/equipment/ |
+| An amulet: `Cog Amulet.png` for all of that kind, or only for one of them with `Silver Cog Amulet.png` | hivehub/pictures/equipment/ |
+| A badge, such as `Honey.png` | hivehub/pictures/badges/ |
+
+The vouchers use the pictures that they have in the Sticker Book, but there can also be one with its own name in pictures/equipment.
+
+
 ## The macro
 
 `macros/Read my hive.txt` looks like Python, but only has the words from tools.py. It can press keys, move the
@@ -372,8 +395,20 @@ It goes over the hive once. Pointing at a bee shows its name, level, star, mutat
 shows its bond. What didn't work is done once more. After that it reads the Sticker Book and the Index. The green
 checks in the Index say what is in your Sticker Stack. It also does that when something went wrong with the hive.
 
-Last come the beequips that no bee wears. In your Beequip Case it clicks on the icon of each of them, reads it and closes it with
-the red X. In the Beequip Storage it does the same. When one of those two doesn't work out, you keep what was there before.
+Then come the beequips that no bee wears. In your Beequip Case it clicks on the icon of each of them, reads it and closes it with
+the red X. In the Beequip Storage it does the same, and it walks there as the last thing. When one of those two doesn't work out, you
+keep what was there before.
+
+Everything for the tab Equipment comes in between, at moments that cost almost no time:
+
+- The Badge Menu is right after the Beequip Case. When Grid View is on, the macro turns that off, because only then it says everything
+  about a badge. In the end it's on again. It never clicks on anything else there.
+- What you wear and your vouchers are the round icons at the right of the hotbar. Your hive has to be closed for the walk to the storage,
+  and then those are there. The mouse goes to each of them, and the game says what it is. The buffs that stay are always on the screen.
+- For the walk it needs your speed, and that is at the end of the settings tab. So it goes through all Character Stats on the way there.
+
+It reads those pictures while your character walks. What wasn't complete is done once more at the end. You can see the game through the
+Badge Menu and the settings tab, and that moves. So there the macro only compares the rows, to know how far it scrolled.
 
 That storage is straight across from the sixth hive, the last one at the left. So your character goes along the hives to that one,
 and then straight back until the game says that E opens it. The chest is behind that place, so it can't run past it. On the way it

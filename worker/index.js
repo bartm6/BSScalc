@@ -19,7 +19,8 @@
  *
  * Everybody can log in and look at the Market. The rest needs that key: "Authorization: Bearer <key>". The answer to both ways
  * of /mine is {collected, mine}: when the newest of what you collected is from, and that itself when the app doesn't have it yet.
- * That is {hive, book, stack, case, storage}: your bees, your Sticker Book and Sticker Stack, and the beequips that no bee wears.
+ * That is {hive, book, stack, case, storage, buffs, items, vouchers, badges, stats}: your bees, your Sticker Book and Sticker Stack, the
+ * beequips that no bee wears, and what is in the tab Equipment.
  *
  * People can have an older app for a while. So this always has to work with those too.
  */
@@ -36,6 +37,7 @@ export { Switchboard } from './switchboard.js';
 
 const LONG_AGO = 10 * 365 * 24 * 3600;
 const PLACES = ['case', 'storage']; // where the beequips are that no bee wears. Apps before 0.28 don't know those
+const ABOUT_YOU = ['items', 'vouchers', 'badges', 'stats']; // what you wear and so on, as lists of texts and numbers. Apps before 0.41 don't know those
 /** Something extra for the Market. When that has a problem, the rest goes on. */
 const extra = (what) => what.catch((problem) => console.error(problem));
 
@@ -70,6 +72,8 @@ const inOrder = (one) => {
   return isObject(one) ? Object.fromEntries(Object.keys(one).sort().map((name) => [name, inOrder(one[name])])) : one;
 };
 
+const isRow = (one) => Array.isArray(one) && one.length <= 40 && one.every((part) => ['string', 'number'].includes(typeof part));
+
 /** Writing costs a thousand times as much as reading. So when it's the same as what is there already, nothing is written. */
 async function take(request, env, person) {
   const letter = await sent(request);
@@ -80,12 +84,14 @@ async function take(request, env, person) {
     letter.hive.length <= 50 &&
     letter.hive.every(isObject) &&
     [letter.book, letter.stack].every((one) => one === null || isObject(one)) &&
-    PLACES.every((name) => letter[name] == null || (Array.isArray(letter[name]) && letter[name].length <= 250 && letter[name].every(isObject)));
+    PLACES.every((name) => letter[name] == null || (Array.isArray(letter[name]) && letter[name].length <= 250 && letter[name].every(isObject))) &&
+    ABOUT_YOU.every((name) => letter[name] == null || (Array.isArray(letter[name]) && letter[name].length <= 250 && letter[name].every(isRow))) &&
+    (letter.buffs == null || (isObject(letter.buffs) && isRow(Object.values(letter.buffs))));
   if (!right) return no(400, 'this is not a hive');
   // The clock of a computer can be wrong, so the app says how long ago it was.
   const collected = now() - Math.round(Math.min(Math.max(letter.age, 0), LONG_AGO));
   const hive = letter.hive.toSorted((one, other) => one.Column - other.Column || one.Row - other.Row);
-  const kept = Object.fromEntries(PLACES.filter((name) => letter[name]).map((name) => [name, letter[name]]));
+  const kept = Object.fromEntries([...PLACES, 'buffs', ...ABOUT_YOU].filter((name) => letter[name]).map((name) => [name, letter[name]]));
   const mine = JSON.stringify(inOrder({ hive, book: letter.book, stack: letter.stack, ...kept }));
   const saved = await env.USERDATA.prepare(
     'UPDATE people SET collected = ?2, mine = ?3 WHERE id = ?1 AND (collected IS NULL OR collected <= ?2) AND mine IS NOT ?3',

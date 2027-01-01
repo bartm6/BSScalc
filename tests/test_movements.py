@@ -19,7 +19,10 @@ PRETEND = """
 def nothing():
     return None
 
-go_to_hive = nothing
+go_to_hive = look_at_equipment = nothing
+
+def equipment_problems():
+    return []
 
 def honey():
     return 5

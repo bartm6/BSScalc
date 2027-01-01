@@ -14,7 +14,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import book, comb, facts
+from . import book, comb, facts, hover
 from .honey import place as honey_place
 from .honey import read as read_honey
 from .honey import scale_of
@@ -289,6 +289,28 @@ class Tools:
         """How many pixels a list was scrolled between two pictures of it. None when that was too far to tell."""
         return book.moved(before.pixels, after.pixels)
 
+    def stripes(self, picture: Picture, x: float, colour: list[int], reach: int = 10) -> list[list[int]]:
+        """Where this colour is on the line that goes straight down at x, as [[y, height], ...]. For the rows of a menu."""
+        across = min(picture.w - 1, max(0, round(x) - picture.x))
+        there = np.abs(picture.pixels[:, across].astype(np.int16) - np.array(colour[::-1], np.int16)).max(axis=1) <= reach
+        edges = np.flatnonzero(np.diff(np.concatenate(([False], there, [False])).astype(np.int8)))
+        return [[int(top) + picture.y, int(end - top)] for top, end in edges.reshape(-1, 2)]
+
+    def round_icons(self, picture: Picture) -> list[list]:
+        """The round icons at the right of the hotbar that are on this picture, as [[x, y, whether it's a voucher], ...]. Those are of
+        what you wear, and of your vouchers."""
+        found = hover.round_icons(picture.pixels, self.scale(), self.width() / 2 - picture.x, self.height() - picture.y)
+        return [[x + picture.x, y + picture.y, voucher] for x, y, voucher in found]
+
+    def white_text(self, picture: Picture) -> Picture:
+        """Only the white letters in a dark box that you can see through, as dark ones on white. Then read() doesn't see what is
+        behind that box."""
+        return Picture(hover.white_text(picture.pixels, self.scale()), picture.x, picture.y)
+
+    def buff(self, picture: Picture) -> str:
+        """The name of the permanent buff on a picture of its square. Empty when it's none of those."""
+        return hover.buff(picture.pixels)
+
     def find_hive(self, seconds: float = 3) -> list | None:
         """Where your open hive is: [a picture of the whole game, size, right, down, slots], or None when it isn't there. The game
         comes closer to a hive with fewer slots, so that is different for everybody. It can still be busy with that, so the hive
@@ -328,6 +350,14 @@ class Tools:
     def combos_in(self, bees: dict) -> list:
         """The hive combos that bees make: {(column, row): "Riley"} gives [[name, places], ...]. For when the name can't be read."""
         return [[combo.name, places] for combo, places in facts.combos_in(bees)]
+
+    def how_full(self, text: str) -> float | None:
+        """How much "1,263 / 5,000 Quests" is, from 0 to 1. None when it doesn't say that."""
+        return facts.part_of(text)
+
+    def spelled(self, text: str) -> str:
+        """The text like the game writes it, for when a letter was misread or a space got lost."""
+        return facts.spelled(text)
 
     # ---------------------------------------------------------- text
 

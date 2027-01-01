@@ -1,4 +1,4 @@
-"""What the program knows about the game: its bees, mutations, beequips, hive combos and stickers.
+"""What the program knows about the game: its bees, mutations, beequips, hive combos, stickers, and what you can wear.
 
 What a bee gives and does comes from the game itself, and the other lists from the Bee Swarm Simulator wiki (December
 2026). What the macro reads in your own game always goes first.
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from difflib import get_close_matches
 from functools import lru_cache
@@ -409,6 +410,25 @@ def without_gaps(values: dict, before: dict) -> dict:
     return values | {"OnlyFor": list(known.bees) if known else [bee for bee in bees if isinstance(bee, str) and bee != "?"]}
 
 
+_HAVE_AND_NEED = re.compile(r"(\d[\d.,:]*) ?([KMBTQ]?)(?: ?/ ?| )(\d[\d.,:]*) ?([KMBTQ]?)(?![A-Za-z])")
+
+
+def _how_much(number: str, size: str) -> float:
+    """"1.49" with an "M" is 1490000, and a time such as "27:19:56" is in seconds."""
+    parts = [float(part.replace(",", "") or 0) for part in number.split(":")]
+    return sum(part * 60**i for i, part in enumerate(reversed(parts))) * 1000 ** " KMBTQ".index(size or " ")
+
+
+def part_of(text: str) -> float | None:
+    """How full a bar is: "39.8M / 120M" gives 0.33, and "1,263 / 5,000 Quests" 0.25. None when it doesn't say that."""
+    found = _HAVE_AND_NEED.search(text)
+    try:
+        have, need = _how_much(*found.groups()[:2]), _how_much(*found.groups()[2:])
+        return min(1.0, have / need)
+    except (AttributeError, ValueError, ZeroDivisionError):
+        return None
+
+
 # ---------------------------------------------------------- hive combos
 
 
@@ -483,3 +503,75 @@ def combos_in(bees: dict[tuple[int, int], str]) -> list[tuple[HiveCombo, dict[tu
                 if all(bees.get(cell) == name.split()[-1] for cell, name in cells.items()) and (combo, cells) not in found:
                     found.append((combo, cells))
     return found
+
+
+# ---------------------------------------------------------- what you wear, your badges and your stats
+
+
+@dataclass(frozen=True)
+class GearNames:
+    """The names of all that is in the tab Equipment. All of them are in gear.json."""
+
+    buffs: dict[str, str]  # the ones that stay, in the order of the game, and what each of them makes better
+    worn: tuple[str, ...]
+    amulets: tuple[str, ...]  # in the game there is a tier in front of it, such as "Silver Cog Amulet"
+    tiers: tuple[str, ...]
+    badges: tuple[str, ...]
+    others: tuple[str, ...]  # what an item can give, but isn't one of the stats
+    goals: tuple[str, ...]  # what you need some of for the next rank of a badge
+    stats: dict[str, tuple[str, ...]]  # the Character Stats, with the names above them
+
+
+@lru_cache(maxsize=1)
+def gear_names() -> GearNames:
+    known = json.loads(Path(__file__).with_name("gear.json").read_text(encoding="utf-8"))
+    known["stats"] = {name: tuple(ones) for name, ones in known["stats"].items()}
+    return GearNames(**{name: tuple(one) if isinstance(one, list) else one for name, one in known.items()})
+
+
+def _plain(text: str) -> str:
+    """Without accents. Those are easily seen on a letter that has none."""
+    return "".join(one for one in unicodedata.normalize("NFKD", text) if not unicodedata.combining(one))
+
+
+def _shapes(text: str) -> str:
+    """Only the letters and numbers, with the ones that look the same made equal."""
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"[l1|!]", "i", _plain(text).lower()).replace("0", "o"))
+
+
+_GIVES = re.compile(r"([-+x]? ?\d[\d,.]*%?(?= |[A-Z][a-z]|$) *|[-+] *)?(.*)")  # "+5% " and "Pollen"
+
+
+@lru_cache(maxsize=1)
+def _spellings() -> tuple[dict[str, str], dict[str, str]]:
+    """How the game writes its names and what something gives, and all the words in that."""
+    known = gear_names()
+    names = [*known.buffs, *known.worn, *known.badges, *known.others, *known.goals, *(name for ones in known.stats.values() for name in ones)]
+    names += [*(f"{tier} {amulet}" for tier in known.tiers for amulet in known.amulets), *(one.name for one in stickers())]
+    gives = [*(one.bonus for one in kinds_of_bees().values()), *(text for one in hive_combos() for text in one.does), *(one.boost for one in stickers())]
+    gives += [bonus.what for one in BEEQUIPS.values() for bonus in one.bonuses if bonus.for_all]
+    names = [_GIVES.fullmatch(text)[2] for text in (*gives, *names)]
+    words = sorted({word for text in names for word in re.findall(r"[A-Za-z]{4,}", text)}, reverse=True)  # the one with a capital counts
+    return {_shapes(one): one for one in names}, {_shapes(one): one for one in words}
+
+
+def _name(text: str) -> str | None:
+    """The name that this is. In a long one a whole letter can be wrong, or not there."""
+    names, shapes = _spellings()[0], _shapes(text)
+    if shapes not in names and len(shapes) > 7:
+        shapes = next(iter(get_close_matches(shapes, names, 1, 0.93)), shapes)
+    return names[shapes] + "+" * (text.endswith("+") and not names[shapes].endswith("+")) if shapes in names else None
+
+
+def _word(found: re.Match) -> str:
+    known = _spellings()[1].get(_shapes(found[0]), found[0])
+    return found[0] if known.lower() == found[0].lower() else known
+
+
+def spelled(text: str) -> str:
+    """The text like the game writes it, for when a letter was misread or a space got lost: "+5%Poilen" is "+5% Pollen", and "+45.500"
+    is "+45,500"."""
+    text = re.sub(r"(?<![\dx.])\d{1,3}(?:[.,]\d{3})+(?![\d.,])", lambda amount: amount[0].replace(".", ","), " ".join(_plain(text).split()))
+    amount, what = _GIVES.fullmatch(text).groups("")
+    amount, what = amount.replace(" ", ""), _name(what) or re.sub(r"[A-Za-z|!1]{4,}", _word, what)
+    return f"{amount} {what}".strip() if amount[-1:].isdigit() or amount.endswith("%") else amount + what

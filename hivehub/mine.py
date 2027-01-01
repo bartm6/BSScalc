@@ -1,4 +1,5 @@
-"""What is really yours: the hive, the Sticker Book, the Sticker Stack and the other beequips that Inspect hive found the last time.
+"""What is really yours: the hive, the Sticker Book, the Sticker Stack, the other beequips and what you wear, as Inspect hive found them
+the last time.
 
 It's on this computer, and when you are logged in it's in your account too (cloud.py).
 """
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Iterable, NamedTuple
 
 from . import files
 from .facts import BEEQUIPS
+from .gear import Gear
 from .hive import NOTHING, Contents
 from .stickers import Album
 
@@ -115,6 +117,7 @@ class Mine:
         self.hive = NOTHING  # without what you changed in it after that
         self.kept: dict[str, list[dict]] = {}  # the beequips that no bee wears, for every place in KEPT where it looked
         self.album = Album()
+        self.gear = Gear()  # what is in the tab Equipment
         self.owner = ""  # the number of who was logged in when it was collected, or nothing when that was nobody
         self.when = 0.0  # when it was collected, by the clock of this computer. 0 when nothing was collected yet
         self.saved = 0  # the same by the clock of your account. 0 when it isn't in there yet
@@ -125,11 +128,12 @@ class Mine:
         self.owner, self.when, self.saved = owner, time.time(), 0
 
     def keep(self, values: dict) -> bool:
-        """The macro looked in your Beequip Case or in the Beequip Storage. Gives whether something changed."""
-        found = {name: _only_shown(values[name]) for name in KEPT if isinstance(values.get(name), list)}
-        if self.kept | found == self.kept:
+        """The macro looked in your Beequip Case or in the Beequip Storage, or at what you wear. Gives whether something changed."""
+        kept = self.kept | {name: _only_shown(values[name]) for name in KEPT if isinstance(values.get(name), list)}
+        gear = self.gear.with_({name.lower(): value for name, value in values.items()})
+        if (kept, gear) == (self.kept, self.gear):
             return False
-        self.kept = self.kept | found
+        self.kept, self.gear = self.kept if kept == self.kept else kept, gear
         return True
 
     # ---------------------------------------------------------- and your account
@@ -157,18 +161,21 @@ class Mine:
         if things is None and self.is_of(person):
             self.owner, self.saved = person, collected
             return False
+        gear = self.gear if self.is_of(person) else Gear()
         self._put(things or {})  # without something newer, what is here is from somebody else
+        self.gear = gear.with_(things or {})  # an app before 0.41 doesn't know about that, and then it stays like it was
         self.owner, self.when, self.saved = person, time.time() if things else 0.0, collected
         return True
 
     # ---------------------------------------------------------- on this computer
 
     def _things(self) -> dict:
-        return {"hive": self.hive.bees(), "book": self.album.book, "stack": self.album.stack, **{name.lower(): self.kept.get(name) for name in KEPT}}
+        kept = {name.lower(): self.kept.get(name) for name in KEPT}
+        return {"hive": self.hive.bees(), "book": self.album.book, "stack": self.album.stack, **kept, **self.gear.things()}
 
     def _put(self, things: dict) -> None:
         self.hive = Contents.of(things.get("hive") or [])
-        self.kept = {}
+        self.kept, self.gear = {}, Gear().with_(things)
         self.keep({name: things.get(name.lower()) for name in KEPT})
         self.album.book = self.album.stack = None
         self.album.put({"Book": things.get("book"), "Stack": things.get("stack")})

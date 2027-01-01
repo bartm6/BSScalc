@@ -40,8 +40,8 @@ def _try_everything(window) -> None:
     for text in ("Spicy Bee (Lvl 15)", "+22% Gather Amount"):
         found = reader.line(_drawn(text))
         assert found.replace(" ", "") == text.replace(" ", ""), f"{text!r} was read as {found!r}"
-    for name in ("Spicy", "Photon", "Tadpole"):
-        assert picture("bees", name), f"the picture of {name} is missing"
+    for kind, name in (("bees", "Spicy"), ("bees", "Photon"), ("bees", "Tadpole"), ("buffs", "Tabby Love")):
+        assert picture(kind, name), f"the picture of {name} is missing"
     for kind, family in theme.GAME.items():
         assert QFontInfo(theme.game_font(kind, 20)).family().startswith(family), f"the font {family} is missing"
     ssl.create_default_context()
@@ -53,6 +53,9 @@ def _try_everything(window) -> None:
     for tab in range(len(window.tabs.names)):  # they all need files of their own
         window.tabs.go(tab)
         window.grab()
+    window.tabs.go(2)
+    window.character.tabs.go(1)
+    window.grab()
 
 
 def run(app, window) -> int:

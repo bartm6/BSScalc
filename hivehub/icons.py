@@ -1,4 +1,4 @@
-"""The small pictures on the buttons and in the field to search in, drawn on a square of 24 by 24."""
+"""The small pictures on the buttons, in the field to search in and on the buffs that stay, drawn on a square of 24 by 24."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -77,9 +77,50 @@ def _lock(p: QPainter) -> None:
     p.drawRoundedRect(QRectF(5, 11, 14, 9.5), 1.5, 1.5)
 
 
+def _flask(p: QPainter) -> None:
+    path = QPainterPath(QPointF(9.4, 2.5))
+    for x, y in ((9.4, 8.5), (3.6, 18.8)):
+        path.lineTo(x, y)
+    path.quadTo(QPointF(2.6, 21.5), QPointF(5.4, 21.5))
+    path.lineTo(18.6, 21.5)
+    path.quadTo(QPointF(21.4, 21.5), QPointF(20.4, 18.8))
+    for x, y in ((14.6, 8.5), (14.6, 2.5)):
+        path.lineTo(x, y)
+    p.drawPath(path)
+    p.drawLine(QPointF(7.8, 2.5), QPointF(16.2, 2.5))
+    p.setBrush(p.pen().color())
+    p.drawPolygon([QPointF(7.9, 14), QPointF(16.1, 14), QPointF(18.6, 19.4), QPointF(5.4, 19.4)])
+
+
+def _cat(p: QPainter) -> None:
+    for side in (-1, 1):
+        at = lambda x, y: QPointF(12 + side * x, y)
+        for y, end in ((13.6, 12.6), (16, 16.4)):
+            p.drawLine(at(5.2, y), at(11, end))  # its whiskers
+        p.drawLine(at(2.4, 2), at(2.1, 5.2))  # the stripes on its head
+        mouth = QPainterPath(QPointF(12, 16.4))
+        mouth.quadTo(at(1.6, 19.6), at(4.4, 18))
+        p.drawPath(mouth)
+    p.drawLine(QPointF(12, 2), QPointF(12, 6))
+    p.setBrush(p.pen().color())
+    for side in (-1, 1):
+        p.drawEllipse(QPointF(12 + side * 5, 9.8), 1.7, 1.3)
+    p.drawPolygon([QPointF(10.6, 14), QPointF(13.4, 14), QPointF(12, 15.6)])
+
+
+def _fork(p: QPainter) -> None:
+    for x in (8.6, 12, 15.4):
+        p.drawLine(QPointF(x, 2.5), QPointF(x, 8.5))
+    path = QPainterPath(QPointF(8.6, 8))
+    path.cubicTo(QPointF(8.6, 13), QPointF(15.4, 13), QPointF(15.4, 8))
+    p.setBrush(p.pen().color())
+    p.drawPath(path)
+    p.drawLine(QPointF(12, 11.5), QPointF(12, 21.5))
+
+
 _DRAW = {
     "trash": _trash, "undo": _undo, "search": _search, "cross": _cross, "play": _play, "stop": _stop, "down": _down, "person": _person,
-    "leave": _leave, "plus": _plus, "lock": _lock,
+    "leave": _leave, "plus": _plus, "lock": _lock, "flask": _flask, "cat": _cat, "fork": _fork,
 }  # fmt: skip
 
 

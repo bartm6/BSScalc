@@ -32,9 +32,15 @@ def case_beequips():
     add(Did="case")
     return True
 
+def look_at_equipment():
+    add(Did="equipment")
+
 def storage_beequips():
     add(Did="storage")
     return True
+
+def equipment_problems():
+    return []
 
 def find_hive():
     return [look(), 1, 0, 0, [2] * 5]
@@ -138,7 +144,7 @@ def test_one_round_and_then_what_went_wrong():
     first = [f"{what} {column} {row}" for column, row in [(0, 8), (0, 9), (1, 8), *list(bees)[2:]] for what in ("point", "open")]
     first.remove("open 1 8")
     assert did[: len(first)] == first
-    assert did[len(first) :] == ["point 3 9", "open 3 9", "point 1 9", "open 1 9", "stickers", "case", "storage"]
+    assert did[len(first) :] == ["point 3 9", "open 3 9", "point 1 9", "open 1 9", "stickers", "case", "equipment", "storage"]
     assert {place: cell.get("Bee") for place, cell in cells.items()} == {place: bee[0] for place, bee in bees.items()} | {(3, 9): "?"}
     assert {place for place, cell in cells.items() if cell.get("Bond")} == set(bees) - {(3, 9)}
     assert {place: cell["Beequip"] for place, cell in cells.items() if cell.get("Beequip")} == {(2, 8): "Beret", (2, 9): "Kazoo"}
@@ -164,9 +170,9 @@ def test_the_tags_of_the_last_bee_do_not_count():
     assert "Modifiers" not in cells[0, 9] and (end.ok, end.detail) == (True, "")
 
 
-@pytest.mark.parametrize("part, words", [("collect_stickers", "not all stickers could be read"), ("case_beequips", "your Beequip Case couldn't be read"), ("storage_beequips", "the Beequip Storage couldn't be read")])
+@pytest.mark.parametrize("part, words", [("collect_stickers", "not all stickers could be read"), ("case_beequips", "your Beequip Case couldn't be read"), ("storage_beequips", "the Beequip Storage couldn't be read"), ("equipment_problems", "not all stats could be read")])
 def test_what_it_says_when_a_part_did_not_work(part, words):
-    did, cells, end = collect({(0, 8): ["Rad", [], [], 0]}, f"book_opened = True\ndef {part}():\n    return False")
+    did, cells, end = collect({(0, 8): ["Rad", [], [], 0]}, f"book_opened = True\ndef {part}():\n    return {[words] if part == 'equipment_problems' else False}")
     assert (end.ok, end.title, end.detail) == (True, "Finished inspecting your hive", words) and cells[0, 8]["Bee"] == "Rad"
 
 
@@ -175,7 +181,7 @@ def test_what_it_says_when_a_part_did_not_work(part, words):
     ("", "Couldn't read your bees."),
 ])  # fmt: skip
 def test_the_stickers_do_not_need_the_hive(different, title):
-    """When the hive doesn't work out, it goes through the Sticker Book and the Beequip Case anyway, and then it says what went wrong."""
+    """When the hive doesn't work out, it does everything that doesn't need that anyway, and then it says what went wrong."""
     did, cells, end = collect({}, different)
-    assert did[-2:] == ["stickers", "case"] and (end.ok, end.title) == (False, title)
+    assert did[-3:] == ["stickers", "case", "equipment"] and (end.ok, end.title) == (False, title)
     assert not any(cell.get("Bee") for cell in cells.values())

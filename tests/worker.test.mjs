@@ -141,6 +141,34 @@ test('the beequips that no bee wears', async () => {
   }
 });
 
+test('what you wear, your badges and your stats', async () => {
+  const env = place();
+  const key = await logIn(env);
+  const worn = {
+    buffs: { 'Science Enhancement': 31 },
+    items: [['Demon Mask', '+25% Pollen', '+35% Defense'], ['Petal Belt']],
+    vouchers: [],
+    badges: [['Quest', 4, 'Capacity', 'x2.0', '1,263 / 5,000 Quests', 0.2526]],
+    stats: [['Convert Rate', '6938%']],
+  };
+  const none = { buffs: null, items: null, vouchers: null, badges: null, stats: null }; // it never looked at that
+  for (const [more, kept] of [[worn, worn], [{ ...none, stats: worn.stats }, { stats: worn.stats }], [{}, {}]]) {
+    const [status, { collected }] = await ask(env, 'PUT /mine', { key, body: { ...found(0), ...more } });
+    assert.equal(status, 200);
+    const [, back] = await ask(env, 'GET /mine?after=0', { key });
+    assert.deepEqual(back, { collected, mine: { hive: HIVE, book: { Bee: 2 }, stack: { Bee: true }, ...kept } });
+  }
+  const long = (one) => [Array(251).fill([one]), [Array(41).fill(one)]];
+  for (const name of ['items', 'vouchers', 'badges', 'stats']) {
+    for (const wrong of ['x', 5, {}, ['Demon Mask'], [null], [{}], [['Demon Mask', null]], [['Demon Mask', ['x']]], ...long('x')]) {
+      assert.equal((await ask(env, 'PUT /mine', { key, body: { ...found(0), [name]: wrong } }))[0], 400);
+    }
+  }
+  for (const wrong of ['x', [], { a: null }, { a: {} }, Object.fromEntries(Array.from({ length: 41 }, (_, i) => [`buff ${i}`, i]))]) {
+    assert.equal((await ask(env, 'PUT /mine', { key, body: { ...found(0), buffs: wrong } }))[0], 400);
+  }
+});
+
 test('you only see and change your own things', async () => {
   const env = place();
   const [me, other] = [await logIn(env), await logIn(env, { sub: '99', name: 'B', preferred_username: 'b' })];

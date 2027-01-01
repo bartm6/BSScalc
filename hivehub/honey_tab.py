@@ -326,6 +326,9 @@ class HoneyTab(QWidget):
     def hideEvent(self, _) -> None:
         self._clock.stop()
 
+    def prepare(self) -> None:
+        """Before you open it. It draws the graph when you do."""
+
     def _go_on(self) -> None:
         """The time goes on, also when there is no new reading. It's only drawn again when you can see that."""
         if time.time() - self.graph.now > (self.graph.end - self.graph.start) / max(1, self.graph.width()):

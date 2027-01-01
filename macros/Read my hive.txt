@@ -4,9 +4,9 @@
 # Closes the side panel, opens your hive and goes from bee to bee. It points at a bee, which shows its name, level, star,
 # mutation, beequip and hive combo next to the hive. Then it clicks on it for its bond, and opens its beequip. The mouse goes
 # to every place once and stands still there: the bee, its beequip and the red X. Every picture is read right away while it
-# goes on, and is gone after that. After that it goes through your Sticker Book and the Index in there. As the last thing it reads
-# the beequips that no bee wears: in your Beequip Case, and in the Beequip Storage, where it walks to. In the end it closes
-# everything that it opened.
+# goes on, and is gone after that. After that it goes through your Sticker Book and the Index in there, and through your Beequip Case
+# and your Badge Menu. Then it closes your hive, points at the icons of what you wear, and goes through your Character Stats. As the
+# last thing it walks to the Beequip Storage. In the end it closes everything that it opened.
 
 s = scale()  # 1.5 when Windows is set to 150%
 u = s / 1.5  # one pixel of a screen with 150%, for sizes that were measured on such a screen
@@ -165,6 +165,7 @@ def settings(wanted):
 
 speed = None
 speed_line = None  # where the speed is on the screen, while the tab is open
+at_the_end = False  # whether it went to the end of that tab just now, because Movespeed is on the screen there
 
 def read_speed():
     # the number behind Movespeed, when two looks agree about it
@@ -189,18 +190,17 @@ def find_speed():
 
 def walking_speed():
     # opens the settings tab and reads your walking speed. The tab stays open.
+    global at_the_end
     if not settings(True):
         return None
     mouse(150 * s, 300 * s)
-    for tries in range(3):
-        scroll(-30)  # to the end, because Movespeed is not far above it
-        wait(0.15)
-        found = find_speed()
-        if found:
-            return found
-    for tries in range(25):
-        scroll(2)
-        wait(0.3)
+    # It's not far above the end. So it looks there, and then a bit higher again and again.
+    ways = ([0, 2, 2, 2, 2] if at_the_end else []) + [-30, -30, -30] + [2] * 25
+    at_the_end = False
+    for notches in ways:
+        if notches:
+            scroll(notches)
+            wait(0.15 if notches < 0 else 0.3)
         found = find_speed()
         if found:
             return found
@@ -1295,10 +1295,40 @@ def open_book():
 def the_list():
     return look(0, 169 * s, 306 * s, list_bottom - 169 * s)
 
+# In the Badge Menu and in the settings tab you can see the game between the rows, and that moves. So there it only looks at the rows
+# themselves. That is for when one of those is open: where to look for its rows, which colour they have there, and how much of a
+# picture has to be on the next one too, so that there always is a row that is on both.
+see_through = None
+
+def rows_in(p, kind):
+    # the rows that are completely on a picture of such a menu, as [how high it starts, how high it is]
+    return [row for row in stripes(p, kind[0], kind[1]) if row[1] > 12 * s and row[0] > p.y and row[0] + row[1] < p.y + p.h]
+
+def same_row(a, row, b, other):
+    # how much a row on one picture looks like a row on another one, from 0 to 1
+    if abs(row[1] - other[1]) > 2 * s:
+        return 0
+    high = min(row[1], other[1])
+    return alike(part(a, 0, row[0], a.w, high), part(b, 0, other[0], b.w, high), 16)
+
 def not_moved(a, b):
     # whether two pictures of the list are the same. A strip of it is enough to see that
+    if see_through:
+        rows, others = rows_in(a, see_through), rows_in(b, see_through)
+        return len(rows) == len(others) and all(abs(row[0] - other[0]) < 2 and same_row(a, row, b, other) > 0.9 for row, other in zip(rows, others))
     one, other = [part(p, 40 * s, p.y, 60 * s, p.h) for p in [a, b]]
     return alike(one, other, 6) > 0.999
+
+def went_down(a, b):
+    # how many pixels the list went down between two pictures of it, or None when that was too far to tell
+    if not see_through:
+        return moved(a, b)
+    for row in list(reversed(rows_in(a, see_through)))[:2]:  # the lowest ones are the last to go
+        found = sorted([[same_row(a, row, b, other), row[0] - other[0]] for other in rows_in(b, see_through)])
+        # with other words in it a row still looks almost the same, so the one that it is has to look more like it than all others
+        if found and found[-1][0] > 0.9 and (len(found) == 1 or found[-1][0] - found[-2][0] > 0.01):
+            return found[-1][1]
+    return None
 
 reaction = 0.2  # seconds between a turn of the mouse wheel and what it does to the list. A slow computer needs more time
 
@@ -1339,27 +1369,30 @@ def to_the_top(sure=False):
         p, notches = new, 15
     return p
 
-def go_through(job, second):
+def go_through(job, second, is_end=None):
     # From the top to the bottom of the list. Every picture of it goes to job(), with how far it was scrolled by then. It works
     # out how far one notch of the mouse wheel goes. The second time it first makes sure that it's at the top, and takes
-    # smaller steps.
+    # smaller steps. When is_end() knows from a picture that it's the last one, it doesn't have to try whether there is more.
     global came_down, wheel
-    most = 0.3 if second else 0.6  # which part of the list it goes at once
     on_the_list()
     p = to_the_top(True) if second else settled()
     later(lambda p=p: job(p, 0))
+    most = p.h * (0.3 if second else 0.6)  # how far it goes at once
     far = ends = lost = step_size = 0
     notches = 1
+    if see_through and not second:
+        most = max(0.3 * p.h, p.h - see_through[2])
+        notches = max(1, int(most / wheel)) if wheel else 1  # that one is the same in every list
     while ends < 2 and lost < 5:
         scroll(-notches)
         came_down += notches
         new = settled(p)
-        gone = moved(p, new)
+        gone = went_down(p, new)
         if gone is None:  # too far to know what comes after what
             lost += 1
             scroll(notches)
             back = settled(new)
-            above = moved(back, p)
+            above = went_down(back, p)
             if above is None:
                 return False
             far -= above
@@ -1368,12 +1401,18 @@ def go_through(job, second):
         elif gone < 3:
             ends += 1  # it's at the bottom, or the game missed it
         else:
-            ends = 1 if gone < 0.8 * notches * step_size else 0  # not as far as it should, so it's almost sure that this is the bottom
-            step_size = wheel = step_size or gone / notches
+            # not as far as it should, so it's almost sure that this is the bottom
+            expected = notches * (step_size or (wheel if see_through else 0))
+            short = gone < expected - 4 * s if see_through else gone < 0.8 * expected
+            ends = 1 if short else 0
+            step_size = step_size or (wheel if see_through and short else gone / notches)
+            wheel = wheel if see_through and wheel else step_size
             far += gone
-            notches = max(1, int(most * new.h / step_size))
+            notches = max(1, int(most / step_size))
             p = new
             later(lambda p=p, far=far: job(p, far))
+            if short and is_end and is_end(p, far):
+                ends = 2
     return lost < 5
 
 def remember(found, p, far):
@@ -1696,6 +1735,356 @@ def case_beequips():
     return complete
 
 
+# ---------- your badges
+
+# Without the check at Grid View, the Badge Menu says everything about every badge. So when there is one, this takes it away, and puts it
+# back in the end. It only clicks there when it can read those words beside it, and never on anything else in that menu.
+
+cream = [255, 244, 223]  # behind what it says about a badge
+lime = [110, 255, 96]  # behind what you have of it
+badge_rows = [297 * s, cream, 228 * s]  # for see_through. A badge is 107 high, and the next one starts 114 below it
+badges = []  # [how far it is from the top of the menu, name, rank, what it gives, how much of that, how far you are, and that from 0 to 1]
+ranks = ["Junior", "Cadet", "Hotshot", "Ace", "Master", "Grandmaster"]  # the first one is for who doesn't have it yet
+badges_told = None  # "110 / 130 Badges" at the top of the menu is [110, 130]. Every badge has 5 ranks, and that counts all that you have
+badges_seen = False  # whether it went through all of the menu
+
+def grid_view():
+    # The check at Grid View: [how high it is, whether it's there], or None when that isn't on the screen
+    global badges_told
+    found = None
+    for l in read(look(0, 212 * s, 306 * s, 34 * s)):
+        told_there = match("([0-9O]+) ?/ ?([0-9O]+) ?Badges", l.text)
+        if told_there:
+            badges_told = [int(one.replace("O", "0")) for one in told_there]
+        if has("Grid View", l.text):
+            y = l.y + l.h / 2
+            found = [y, share(look(9 * s, y - 7 * s, 14 * s, 14 * s), [255, 255, 255], 90) > 0.04]
+    return found
+
+def set_grid_view(wanted):
+    # gives whether that worked
+    for tries in range(4):
+        there = grid_view()
+        if there and there[1] == wanted:
+            return True
+        if not there:
+            to_the_top(True)
+            continue
+        click(15.7 * s, there[0], quick=quick and not tries)
+        on_the_list()
+        start = clock()
+        while clock() - start < 0.5:
+            wait(0.03)
+            there = grid_view()
+            if there and there[1] == wanted:
+                return True
+    return False
+
+def open_badges():
+    for tries in range(4):
+        click(icons[3] * s, icons_y, quick=quick and not tries)
+        on_the_list()
+        start = clock()
+        while clock() - start < 0.6:
+            if open_tab() == icons[3]:
+                return True
+            wait(0.02)
+        close_side_panel()
+    return False
+
+def goal(text):
+    # the same text as the game writes it: "1,263 / 5,000 Quests". At the right of it is a ticket, and "x40" on that doesn't count
+    found = match("^(.*?[A-Za-z0-9!)])[^A-Za-z0-9!)]*x ?[0-9]+$", text)
+    text = found[0] if found else text
+    found = match("^([0-9.,:]+[A-Z]?)[^0-9.,:A-Za-z]{1,4}([0-9.,:]+[A-Z]?)(?: ?([A-Z][a-z].*))?$", text)
+    return f"{spelled(found[0])} / {spelled(found[1])} {spelled(found[2] or '')}".strip() if found else spelled(text)
+
+def how_far(p, lines, done):
+    # How far you are with a badge, from the lines on its bar. When that was found in two pieces, it reads it once more in one piece.
+    # `done` is how much of the bar is green, so that shows whether a number in it was misread.
+    pieces = [l for l in lines if l.x < 245 * s]
+    if not pieces:
+        return ""
+    left, top = min(l.x for l in pieces), min(l.y for l in pieces)
+    whole = part(p, left, top, max(l.x + l.w for l in pieces) - left, max(l.y + l.h for l in pieces) - top)
+    best = ""
+    for tries in range(3):
+        if tries == 0:
+            text = pieces[0].text if len(pieces) == 1 else line(whole, sure=True)
+        elif tries == 1:
+            text = line(whole)
+        else:
+            text = " ".join(l.text for l in sorted(pieces, key=lambda l: l.x))
+        best = best or goal(text)
+        full = how_full(goal(text))
+        if done > 0.99 or full is not None and abs(full - done) < 0.06:
+            return goal(text) or best
+    return best
+
+def badges_on(p, far):
+    # What a picture of that menu says about the badges that are completely on it. In a badge there are four lines: its name and your
+    # rank, what it gives, how much of that at every rank, and how far you are.
+    tops = [top for top, high in rows_in(p, badge_rows) if abs(high - 107 * s) < 4 * s]
+    tops = [top for top in tops if not any(abs(top + far - one[0]) < 20 * s for one in badges)]
+    if not tops:
+        return
+    lines = read(part(p, 84 * s, tops[0], 216 * s, tops[-1] + 107 * s - tops[0]))
+    for top in tops:
+        here = [[l.x, (l.y + l.h / 2 - top) / s, l.text] for l in lines if 0 < l.y + l.h / 2 - top < 107 * s]
+        name = [text for x, y, text in sorted(here) if y < 29 and text not in ranks and match("[A-Za-z]{3}", text)]
+        gives = [text.split(":")[-1] for x, y, text in here if has("Badge Bonus", text)]
+        bar = [l for l in lines if 75 * s < l.y + l.h / 2 - top < 107 * s]
+        rank, amount = 0, ""
+        for i in range(5):
+            box = part(p, (91 + 41 * i) * s, top + 50 * s, 37 * s, 17 * s)
+            if share(box, lime) > 0.25:
+                rank, amount = i + 1, line(box, sure=True) or line(box)
+        if name:
+            done = share(part(p, 94 * s, top + 73.5 * s, 196 * s, 1), lime, 40)
+            about = [spelled(tidy(gives[0])) if gives else "", amount, how_far(p, bar, done), round(done, 3)]
+            badges.append([top + far, spelled(tidy(name[0])), rank] + about)
+
+def last_badge(p, far):
+    # whether the last one is on this picture. The first one starts 81.7 below the top of the menu
+    tops = [row[0] for row in rows_in(p, badge_rows)]
+    return badges_told is not None and tops != [] and 5 * (round((tops[-1] + far - 250.7 * s) / (114 * s)) + 1) == badges_told[1]
+
+def badges_complete():
+    # whether it has all of them, from the first one to the last one
+    far = sorted([one[0] for one in badges])
+    return badges_seen and len(far) > 9 and far[0] < 270 * s and all(after - before < 120 * s for before, after in zip(far, far[1:]))
+
+def show_badges():
+    if badges:
+        add(Badges=[one[1:] for one in sorted(badges)])
+
+def collect_badges(second=False):
+    # Goes through the whole Badge Menu. Reading it happens while the macro goes on.
+    global list_bottom, see_through, came_down, badges, badges_seen
+    start = clock()
+    badges = []
+    badges_seen = False
+    there = None
+    if open_badges():
+        list_bottom = height() - 70 * s
+        came_down = 0
+        while not there and clock() - start < 0.9:
+            there = grid_view()
+        see_through = badge_rows
+        if not there:  # it isn't at the top yet
+            to_the_top(True)
+            there = grid_view()
+    if there and set_grid_view(False):
+        ready = clock()
+        while not rows_in(the_list(), badge_rows) and clock() - ready < 1:
+            wait(0.02)
+        badges_seen = go_through(badges_on, second, last_badge)
+        scroll(came_down + 2)
+        came_down = 0
+        if there[1]:
+            settled()
+            note(f"Grid View is on again: {set_grid_view(True)}")
+    see_through = None
+    later(show_badges)
+    note(f"the Badge Menu: {there}, the game says {badges_told}, went through it: {badges_seen}, took {clock() - start:.1f} s")
+    close_side_panel()
+
+
+# ---------- what you wear, your vouchers and the buffs that stay
+
+# What you wear and your vouchers are round icons at the right of the hotbar. When the mouse is on one of them, the game says what it is
+# and what it gives, in a dark box. The bottom right corner of that is at the mouse. So this points at all of them, and doesn't click.
+
+worn = []  # those icons, as [x, y, whether it's a voucher]
+says = {}  # what the game says about each of them: {its number in that list: the lines}
+buffs = {}  # {"Science Enhancement": 31}
+buffs_there = 0  # how many of those there are
+ring = [[2.2, 12], [2.9, 11.85], [3.6, 11.65], [8.6, 8.6]]  # places on the ring around an icon: so far to the left and up from its middle
+last_letters = None  # the ones of the icon before it
+corners = []  # how far the last line of those texts was from the bottom of its picture, for the log
+
+def says_about(x, y, second):
+    # Points at an icon, and gives a picture of what the game says about it, or None. That box covers a part of the ring around the
+    # icon, so then that gets dark. And its letters have to look the same twice. When they also look almost the same as the ones of the
+    # icon before it, they probably still are about that one.
+    global last_letters
+    patience = 1 if second else 0.6
+    mouse(x, y)
+    start = pushed = clock()
+    tries = 0
+    before = None
+    while True:
+        wait(0.01)
+        p = look(x - 330 * s, y - 420 * s, 347 * s, 435 * s)
+        there = any(share(part(p, x - a * s - 1, y - b * s - 1, 3, 3), [0, 0, 0], 100) == 1 for a, b in ring)
+        letters = white_text(part(p, x - round(130 * s), y - round(60 * s), 130 * s, 75 * s)) if there else None
+        if letters and share(letters, [0, 0, 0], 120) > 0.005:
+            new = clock() - start > 0.4 or not last_letters or alike(last_letters, letters, 100) < 0.95
+            if new and before and alike(before, letters, 100) > 0.99:
+                last_letters = letters
+                return p
+            before = letters
+        if clock() - start > patience:
+            return p if there or second else None
+        if not there and clock() - pushed > 0.25:  # the game didn't notice the mouse
+            pushed = clock()
+            tries += 1
+            mouse(round(x) + nudge * (tries % 2), y)
+
+def lines_about(p, voucher, second):
+    # The lines on such a picture, from the name to the last one. They are in the middle of the box, 16 from each other. Gives nothing
+    # when it isn't sure that it has all of them.
+    for picture in [white_text(p), p] if second else [white_text(p)]:
+        lines = read(picture)
+        best = []
+        for one in lines:
+            same_middle = [l for l in lines if abs(l.x + l.w / 2 - one.x - one.w / 2) < 5 * s]
+            if sum(l.w for l in same_middle) > sum(l.w for l in best):
+                best = same_middle
+        lowest = max([l.y + l.h / 2 for l in best] or [0])
+        found = {}
+        for l in best:
+            up = (lowest - l.y - l.h / 2) / 16 / s
+            if abs(up - round(up)) < 0.25:
+                found[round(up)] = spelled(tidy(l.text))
+        high = 0
+        while high in found:
+            high += 1
+        lines = [found[i] for i in reversed(range(high))]
+        # the first one is a name, and not something like "+25% Pollen"
+        if lines and (second or high == len(found)) and not match("^[-+]" if voucher else "^[-+]|^x ?[0-9]", lines[0]):
+            corners.append(round((p.y + p.h - lowest) / s, 1))
+            return lines
+    return []
+
+def read_about(i, p):
+    lines = lines_about(p, worn[i][2], False)
+    if lines and lines not in says.values():  # otherwise it can still be about the one before it
+        says[i] = lines
+
+def read_again(i):
+    # The same with more patience, and it reads it right away. Gives whether that worked.
+    for tries in range(3):
+        p = says_about(worn[i][0], worn[i][1], True)
+        lines = lines_about(p, worn[i][2], True) if p else []
+        if not lines:
+            return False
+        if tries == 2 or lines not in says.values():  # you can also have two of the same
+            says[i] = lines
+            return True
+        wait(0.3)
+
+def read_buff(name, p):
+    amount = number(line(p, sure=True).strip("xX "))
+    if amount:
+        buffs[name] = int(amount)
+
+def show_items():
+    if says:
+        read_now = [i for i in range(len(worn)) if i in says]
+        add(Items=[says[i] for i in read_now if not worn[i][2]], Vouchers=[says[i] for i in read_now if worn[i][2]])
+    if buffs and len(buffs) == buffs_there:
+        add(Buffs=buffs)
+
+def look_at_buffs():
+    # The buffs that stay are the first squares in the top left corner, always in the same order. You don't have to have all of them yet.
+    global buffs_there
+    found = []
+    while len(found) < 3:
+        x = 38 * s * len(found)
+        p = look(x, 58 * s, 38 * s, 38 * s)
+        name = buff(p)
+        if not name or name in found:
+            break
+        found.append(name)
+        later(lambda name=name, p=p: read_buff(name, part(p, p.x, p.y + 20 * s, p.w, 18 * s)))
+    buffs_there = len(found)
+
+def find_worn():
+    off_the_hive()  # when the mouse is on one of them, its text is in front of the others
+    found = []
+    for tries in range(8):  # they can still be coming back, because there are none while you look at your hive
+        wait(0.05)
+        before, found = found, round_icons(look(middle + 250 * s, height() - 240 * s, 160 * s, 240 * s))
+        if found and len(found) == len(before):
+            break
+    return found
+
+def collect_items(second=False):
+    # Everything that isn't known yet. The second time it waits longer.
+    global worn
+    start = clock()
+    look_at_buffs()
+    if not worn:
+        worn = find_worn()
+    silent = 0
+    for i in range(len(worn)):
+        if i not in says and silent < 3:
+            there = read_again(i) if second else says_about(worn[i][0], worn[i][1], False)
+            silent = 0 if there else silent + 1  # after three of them it's clear that the game says nothing
+            if there and not second:
+                later(lambda i=i, p=there: read_about(i, p))
+    off_the_hive()
+    later(show_items)
+    note(f"{len(worn)} icons of what you wear and vouchers, and {buffs_there} buffs, took {clock() - start:.1f} s")
+
+
+# ---------- your Character Stats
+
+# Those are at the end of the settings tab. It only scrolls there, and never clicks.
+
+pale_blue = [203, 218, 241]  # the rows
+stat_rows = [4 * s, pale_blue, 160 * s]  # for see_through. A stat is 26 high, and the next one starts 36 or 72 below it
+stats = []  # [how far it is from the top of the tab, name, what it says behind it]
+stats_seen = False  # whether it went to the end of the tab
+
+def stats_in(p):
+    return [row for row in rows_in(p, stat_rows) if abs(row[1] - 26 * s) < 2 * s]
+
+def name_of_stat(p, row):
+    return spelled(tidy(line(part(p, 5 * s, row[0], 205 * s, row[1])).strip(": ")))
+
+def stats_on(p, far):
+    for row in stats_in(p):
+        if not any(abs(row[0] + far - one[0]) < 10 * s for one in stats):
+            value = part(p, 210 * s, row[0], 90 * s, row[1])
+            stats.append([row[0] + far, name_of_stat(p, row), line(value, sure=True) or line(value)])
+
+def last_stat(p, far):
+    rows = stats_in(p)
+    return rows != [] and name_of_stat(p, rows[-1]) == "Attack Total"
+
+def stats_complete():
+    # Whether none was skipped. Below the last one of every part there is room for the name of the next part.
+    far = sorted([one[0] for one in stats])
+    return stats_seen and len(far) > 9 and all(after - before < 80 * s for before, after in zip(far, far[1:])) and all(one[1] and one[2] for one in stats)
+
+def show_stats():
+    if stats:
+        add(Stats=[one[1:] for one in sorted(stats)])
+
+def collect_stats(second=False):
+    # Goes through the whole settings tab, and leaves it open at the end, because your walking speed is there. Reading happens later.
+    global list_bottom, see_through, came_down, stats, stats_seen, at_the_end
+    start = clock()
+    stats = []
+    stats_seen = False
+    if settings(True):
+        list_bottom = height() - 70 * s
+        see_through = stat_rows
+        came_down = 0
+        on_the_list()
+        p = settled()
+        first = stats_in(p)
+        if first and name_of_stat(p, first[0]) != "Convert Rate":  # it isn't at the top yet
+            to_the_top(True)
+        stats_seen = go_through(stats_on, second, last_stat)
+        see_through = None
+        at_the_end = True
+    later(show_stats)
+    note(f"the Character Stats: went through them: {stats_seen}, took {clock() - start:.1f} s")
+
+
 # ---------- walking to the Beequip Storage
 
 # That is a chest in front of the fence, right across from the sixth hive, which is the last one at the left. Before it is a circle,
@@ -1926,13 +2315,58 @@ def storage_beequips():
     return complete
 
 
+def look_at_equipment():
+    # your badges, what you wear and your Character Stats. The settings tab stays open, because that shows how fast you walk
+    step("Inspecting your badges", "Going through your Badge Menu")
+    collect_badges()
+    close_hive()
+    step("Inspecting your items", "Looking at what you wear")
+    collect_items()
+    step("Inspecting your stats", "Going through your Character Stats")
+    collect_stats()
+
+def equipment_problems():
+    # Gives what of that couldn't be read. But first it does everything that isn't complete once more.
+    global badges, badges_seen, stats, stats_seen
+    everything_read()
+    first = [badges, badges_seen, stats, stats_seen]
+    have = sum([one[2] for one in badges])
+    if not badges_complete() or badges_told and have != badges_told[0]:
+        collect_badges(True)
+    if len(says) < len(worn) or not worn or len(buffs) < buffs_there:
+        collect_items(True)
+    if not stats_complete():
+        collect_stats(True)
+        settings(False)
+    everything_read()
+    if len(badges) < len(first[0]):  # the second time was worse
+        badges, badges_seen = first[:2]
+        show_badges()
+    if len(stats) < len(first[2]):
+        stats, stats_seen = first[2:]
+        show_stats()
+    found = []
+    if not badges_complete():
+        found.append("not all badges could be read" if badges else "your badges couldn't be read")
+    if len(says) < len(worn):
+        found.append("not all items could be read" if says else "your items couldn't be read")
+    if len(buffs) < buffs_there:
+        found.append("not all buffs could be read")
+    if not stats_complete():
+        found.append("not all stats could be read" if stats else "your stats couldn't be read")
+    note(f"badges: {len(badges)} with {sum([one[2] for one in badges])} ranks, and the game says {badges_told}. Items: {len(says)} of {len(worn)}, buffs: {buffs}, stats: {len(stats)}, corners: {corners}")
+    return found
+
 def give_up(title, detail):
-    # The hive didn't work out. The stickers and the Beequip Case don't need that, so it does get those before it says so.
+    # The hive didn't work out. The rest doesn't need that, so it does get that before it says so.
     step("Inspecting your stickers", "Going through your Sticker Book")
     collect_stickers()
     step("Inspecting your beequips", "Looking in your Beequip Case")
     case_beequips()
+    look_at_equipment()
+    settings(False)
     close_side_panel()
+    equipment_problems()
     fail(title, detail)
 
 
@@ -2153,9 +2587,11 @@ step("Inspecting your stickers", "Going through your Sticker Book")
 stickers_read = collect_stickers()
 step("Inspecting your beequips", "Looking in your Beequip Case")
 case_read = case_beequips()
+look_at_equipment()
 step("Inspecting your beequips", "Walking to the Beequip Storage")
 storage_read = storage_beequips()
 close_side_panel()
+not_found = equipment_problems()
 off_the_hive()
 free()  # from here on it only reads the last pictures
 waiting = clock()
@@ -2175,5 +2611,6 @@ if not case_read:
     problems.append("your Beequip Case couldn't be read")
 if not storage_read:
     problems.append("the Beequip Storage couldn't be read")
+problems.extend(not_found)
 note(f"{len(seen)} bees read, {beequips} of them have a beequip")
 done("Finished inspecting your hive", ", ".join(problems))
