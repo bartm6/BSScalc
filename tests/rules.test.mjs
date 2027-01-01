@@ -137,6 +137,7 @@ test('unlisting it in place of saying no does not help', async () => {
 
 test('changing the price does not help either', async () => {
   const { env, zoe, bob, moai, buys, does, sell, hers } = await everybody();
+  await later(env, 5 * MINUTE);
   const id = await buys(bob, moai);
   const change = { item: 'Moai', amount: 1, signs: 50, wants: [], instead: moai };
   assert.equal((await ask(env, 'POST /market', { key: zoe, body: change }))[0], 200);

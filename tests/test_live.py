@@ -240,6 +240,17 @@ def test_it_is_still_there_the_next_time(start, asked):
     assert grid.words == "Click a sticker to see its listings." and asked == [(1012, False)]
 
 
+def test_your_price_stays_also_the_next_time(start, asked):
+    window = start(1010, offers=[offer(8, "Moai", 4, seller="4815", name="Zoë") | {"fixed": 290}], gone=[])
+    window.close()
+    again = start()
+    page = show(again, 3, 2)
+    page.asked.emit("locked", page.grid.items[0].offer)
+    assert page.grid.items[0].locked and said(again)[0] == "You can change it in 5 minutes"
+    change(again, {"version": 1011, "from": 1010, "offers": [offer(8, "Moai", 4, seller="4815", name="Zoë")], "gone": []})
+    assert not page.grid.items[0].locked
+
+
 def test_what_was_yours_the_last_time(start, asked):
     """It can be gone because of another computer, or because you were away for weeks. So that isn't news when it starts."""
     mine = offer(8, "Moai", 4, seller="4815", name="Zoë")

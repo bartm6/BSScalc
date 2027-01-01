@@ -33,6 +33,7 @@ class Pictures:
 
     WIDE, GAP = 96, 8
     NAME = 34  # how high the part with the name is
+    LETTERS, LINE = 14.5, 15 / 14.5  # how big the letters of a name are, and how far apart two lines are compared to that
 
     @classmethod
     def height(cls, _, wide: float) -> float:
@@ -53,10 +54,18 @@ class Pictures:
         fill_box(p, QRectF(0, 0, wide, high), theme.CARD_OVER if over else theme.CARD, 7)
         view = QRectF(4, 4, wide - 8, high - cls.NAME - 4)
         fill_box(p, view, blend(view, *BEHIND, down=True), 5)
-        lines = lines_of(name, 14.5, wide - 8, "title")
+        lines, size = cls.lines(name, wide)
         for i, text in enumerate(lines):
-            write(p, text, wide / 2, high - cls.NAME / 2 + 15 * (i - (len(lines) - 1) / 2), 14.5, INK, room=wide - 6)
+            write(p, text, wide / 2, high - cls.NAME / 2 + cls.LINE * size * (i - (len(lines) - 1) / 2), size, INK, room=wide - 8)
         return view
+
+    @classmethod
+    def lines(cls, name: str, wide: float) -> tuple[list[str], float]:
+        """There is room for two lines. So a long name gets smaller letters, as big as possible. Gives the lines and that size."""
+        size = cls.LETTERS
+        while len(found := lines_of(name, size, wide - 8, "title")) > 2:
+            size -= 0.1
+        return found, size
 
 
 class Row(NamedTuple):

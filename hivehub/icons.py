@@ -67,9 +67,19 @@ def _leave(p: QPainter) -> None:
     p.drawPolyline([QPointF(16.5, 8), QPointF(20.5, 12), QPointF(16.5, 16)])
 
 
+def _lock(p: QPainter) -> None:
+    shackle = QPainterPath(QPointF(7.5, 11))
+    shackle.lineTo(7.5, 8)
+    shackle.arcTo(QRectF(7.5, 3.5, 9, 9), 180, -180)
+    shackle.lineTo(16.5, 11)
+    p.drawPath(shackle)
+    p.setBrush(p.pen().color())
+    p.drawRoundedRect(QRectF(5, 11, 14, 9.5), 1.5, 1.5)
+
+
 _DRAW = {
     "trash": _trash, "undo": _undo, "search": _search, "cross": _cross, "play": _play, "stop": _stop, "down": _down, "person": _person,
-    "leave": _leave, "plus": _plus,
+    "leave": _leave, "plus": _plus, "lock": _lock,
 }  # fmt: skip
 
 

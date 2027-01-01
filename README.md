@@ -79,10 +79,10 @@ The secret of that app isn't needed. Never put it in this repository.
 Everybody can look in the Market. At the left is every sticker or beequip, and a click on it shows its listings. A beequip becomes
 a card then, where you choose how many stars it needs to have, which bonuses, and how much of those at least. It starts with the
 lowest that every one has, and you only see the listings that are at least that good. With the red X you go back. You can also
-search for a player, and then you see everything of that one. There are two kinds: **Want to sell** and **Want to buy**. Above the
-listings of one item is a graph of its completed trades, in Star Signs. When somebody paid with other items, those count for what
-they are worth: that comes from the trades where they were sold themselves. As long as something in a price was never sold, that
-trade isn't in the graph yet.
+search for a player, and then you see everything of that one. There are two kinds: **Want to sell** and **Want to buy**, and those are
+apart in Your offers too. Above the listings of one item is a graph of its completed trades, in Star Signs. When somebody paid with
+other items, those count for what they are worth: that comes from the trades where they were sold themselves. As long as something in a
+price was never sold, that trade isn't in the graph yet.
 
 To put something there, log in and click **New offer**. First you choose whether you want to sell or to buy, then what, and then
 the price. For your own things you can also click **Sell** on their card in the tab User. A price is a number of Star Signs, up to
@@ -93,6 +93,8 @@ you have HiveHub open.
   find that anymore, your listing goes out by itself.
 - Of a beequip that you want, you can say what it needs to have: how many stars, which bonuses and how much of those at least. The
   bonuses that every one of them has are always there. Of your own beequips it's always what is really on them.
+- A price that you set stays for 5 minutes, and until then **Change** is gray with a lock on it. You can unlist it, but when you put the
+  same thing there again, that one waits until those 5 minutes are over.
 - **Buy** only works when you have what they ask. What you don't have is red. With **Make an offer** you offer something else.
 - One person can have 60 listings, and they go away after two weeks without using HiveHub. What nobody wanted for a month is out until
   you click **List again**.
@@ -168,7 +170,7 @@ them. The app asks that code, and shows it the key that it got when you logged i
 | Database | What is in it |
 | --- | --- |
 | hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
-| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changed`: the last changes of the offers, so that an app only gets what is different since the last time |
+| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changed`: the last changes of the offers, so that an app only gets what is different since the last time. `unlisted`: what somebody unlisted within 5 minutes after setting its price |
 
 Every HiveHub that is open has a line to the Durable Object `Switchboard`, and everything that is new comes over that one line at once:
 what happens with a trade, what changes in the Market, who comes and goes, and that there is a new version. So nobody has to ask again

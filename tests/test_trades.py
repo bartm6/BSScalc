@@ -736,9 +736,9 @@ def open_page(world, inside, name="", buying=False):
     window.tabs.go(3)
     window.shop.section.tabs.go(inside)
     page = window.shop.pages[inside]
+    page.listings.kinds.go(int(buying))
     if inside == 2:  # your own
         return page.grid
-    page.listings.kinds.go(int(buying))
     page.open(next((one for one in page.grid.items if getattr(one, "sticker", one).name == name), None))
     return page.listings.grid
 
@@ -1069,7 +1069,7 @@ def test_too_many_warnings(world, monkeypatch):
     now = time.time()
     monkeypatch.setattr(trades.time, "time", lambda: now + 90000)
     window.shop._clock.timeout.emit()
-    assert grid.bars[0][1].name == "Want to sell beequips" and set(parts_of(grid)) == {"again", "change", "out"}
+    assert grid.bars[0][1].name == "Beequips" and set(parts_of(grid)) == {"again", "change", "out"}
 
 
 def test_why_you_can_not_ask_somebody(world):
@@ -1146,6 +1146,12 @@ def test_what_is_out(world, monkeypatch):
     assert again == [(ME, 5)]
     window._on_offered(None, left=300)
     assert window.notice.lines == ("It's in the Market in 5 minutes", "Because a trade of it went wrong just now.")
+    window._on_offered(None, left=300, why="unlisted")
+    assert window.notice.lines == ("It's in the Market in 5 minutes", "Because you unlisted it just now.")
+    world.says(out=[out(HERS, 200, "unlisted", 1) | {"fixed": 200}])  # another price for the same thing
+    at = [row.offer.item for row in grid.items].index("Moai")
+    assert grid.items[at].out == ("Back in 4 minutes", "You unlisted it just now") and set(parts_of(grid, at)) == {"locked", "out"}
+    assert [text for _, text, _ in grid.cards.buttons(grid.items[at])[0]] == ["Change", "Remove"]
     looked.clear()
     world.says(out=[out(HERS, 640, "late", 1)])
     world.says(out=[out(HERS, 639, "late", 1)])
@@ -1338,13 +1344,13 @@ def test_trying_it_with_yourself(world):
     window = world.window
     put(window, 2, [HIS, HERS, offer(3, "Moai", 4, seller=4815, name="Zoë", buying=True)], {"99"})
     grid = open_page(world, 2)
-    assert set(parts_of(grid)) == {"change", "out", "try", "offer"} and set(parts_of(grid, 1)) == {"change", "out", "try"}
+    assert set(parts_of(open_page(world, 2, buying=True))) == {"change", "out", "try"} and set(parts_of(open_page(world, 2))) == {"change", "out", "try", "offer"}
     world.have({"Book": {"Red X": 1}, "Stack": {}})
     press(world, grid, "try")  # for this you don't have to have the price
     assert window.notice.lines[0] == "Zoë gets a message now"  # you are there
-    press(world, grid, "try", 1)
+    press(world, open_page(world, 2, buying=True), "try")
     assert window.notice.lines[0] == "You don't have that"
-    press(world, grid, "offer")
+    press(world, open_page(world, 2), "offer")
     form = window.shop._selling[window.shop.pages[2]]
     assert form.isVisible() and form.sale.offer.number == 2
     form.leave()

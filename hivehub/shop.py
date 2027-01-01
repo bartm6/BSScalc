@@ -3,6 +3,7 @@ there, and keeps the line for your trades (trades.py)."""
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import TYPE_CHECKING, Callable, Iterable
 
@@ -33,6 +34,7 @@ NO = {  # what Cloudflare says, and what that means
     "already": ("You want exactly that already", "It's in Your offers."),
     "too many": ("You have 60 offers already", "Unlist something first."),
     "unknown": NO_TRADE["unknown"],
+    "too soon": ("You can't change it yet", "A price stays for at least 5 minutes."),
     "too often": NO_TRADE["too often"],
     "key": ("You're not logged in anymore", "Log in and try it again."),
 }
@@ -80,6 +82,8 @@ class Shop(QObject):
         self._clock.start()
         self._late = QTimer(self, interval=self.LATE * 1000, singleShot=True)  # for when something of your own doesn't come over the line
         self._late.timeout.connect(lambda: self.look(yours=True))
+        self._unlock = QTimer(self, singleShot=True)  # until you can change one of your prices
+        self._unlock.timeout.connect(self._renew)
         self.stall.load()
         for page in self.pages:
             page.asked.connect(lambda part, one, page=page: self._on_offer(page, part, one))
@@ -254,10 +258,13 @@ class Shop(QObject):
         for page in (*self.pages, self._beequips, self._stickers):
             if page:
                 page.renew()
+        if fixed := [until for one in self.stall.yours if (until := self.stall.fixed(one))]:
+            self._unlock.start(max(0, math.ceil(1000 * (min(fixed) - time.time()))))
 
     def close(self) -> None:
         self._clock.stop()
         self._late.stop()
+        self._unlock.stop()
         self._line.hang_up()
         self.trades.close()
         if self.stall.version:
@@ -303,7 +310,7 @@ class Shop(QObject):
             cloud.take_out(self._account.person, offer.number, self._tell)
             self.stall.take_out(offer.number)
             self._renew()
-        elif part == "change":
+        elif part in ("change", "locked"):
             self._change(page, offer)
         elif part == "again" and self._account.person and offer.number not in self._again:
             self._again.add(offer.number)
@@ -339,7 +346,10 @@ class Shop(QObject):
     # ---------------------------------------------------------- what you put there
 
     def _change(self, page: Covered, offer: Offer) -> None:
-        """You want something else for it, or you give something else."""
+        """You want something else for it, or you give something else. That is possible 5 minutes after the last time."""
+        if fixed := self.stall.fixed(offer):
+            self.says.emit(f"You can change it in {lasting(fixed)}", "A price stays for at least 5 minutes.", False)
+            return
         if not self._ready():
             return
         about = dict(about=offer.about, number=offer.number, amount=offer.amount, signs=offer.signs, buying=offer.buying)
@@ -398,13 +408,15 @@ class Shop(QObject):
         page.cover(self._choosing[page], "Search a bonus or a bee")
 
     def _sell(self, page: Covered, one: Icon | Yours) -> None:
-        """You clicked on Sell, on one of your own cards."""
-        left = self._left(one.sticker.name) if isinstance(one, Icon) else self._beequips.to_sell(one)
+        """You clicked on Sell, on one of your own cards. When there is nothing left to sell, you see that it's in the Market already."""
+        name = one.sticker.name if isinstance(one, Icon) else one.name
+        left = self._left(name) if isinstance(one, Icon) else self._beequips.to_sell(one)
         if self._account.person and left <= 0:
+            self.pages[self.YOURS].show_yours(name, buying=False)
             self.section.tabs.go(self.YOURS)
             self.opened.emit()
         elif self._ready():
-            self._start(page, Sale(one.sticker.name) if isinstance(one, Icon) else Sale(one.name, bee=one.place, about=one.sold))
+            self._start(page, Sale(name) if isinstance(one, Icon) else Sale(name, bee=one.place, about=one.sold))
 
     def _start(self, page: Covered, sale: Sale) -> None:
         if page not in self._selling:
@@ -418,11 +430,19 @@ class Shop(QObject):
     def _send(self, page: Covered, sale: Sale) -> None:
         if not self._account.person:
             return
+        if sale.number and self._is_there(sale):
+            page.cover(None)  # you didn't change anything, so nobody has to hear that
+            return
         self._selling[page].wait(True)
         if sale.offer:
             self.trades.answer(sale.offer, gives=sale.price)
         else:
             cloud.sell(self._account.person, sale, self._tell)
+
+    def _is_there(self, sale: Sale) -> bool:
+        """Whether it's in the Market like this already."""
+        wants = tuple(part._replace(bee=None) for part in sale.wants)
+        return any((one.number, one.about, one.amount, one.signs, one.wants) == (sale.number, sale.about, sale.amount, sale.signs, wants) for one in self.stall.yours)
 
     def _answered(self, right: Callable[[Sale], bool]) -> Covered | None:
         """The page where you still see this sale. By now you can have closed it."""
@@ -439,18 +459,19 @@ class Shop(QObject):
         if not good:  # it can have another price by now, or be gone
             self.look(yours=True)
 
-    def on_offered(self, sale: Sale | None, left: int = 0, out: int = 0) -> None:
-        """Cloudflare did it. Without a sale you unlisted something, or listed it again. With `left` it isn't there yet, and that is
-        how many seconds it still takes."""
+    def on_offered(self, sale: Sale | None, left: int = 0, why: str = "", out: int = 0) -> None:
+        """Cloudflare did it. Without a sale you unlisted something, or listed it again. With `left` it isn't there yet: that is how many
+        seconds it still takes, and `why` says what that is for."""
         self._again.clear()
         if sale:
             page = self._answered(lambda one: one is sale)
             if page:
                 page.cover(None)
-                if isinstance(page, Goods) and not sale.number:
-                    page.show_new(sale.item, sale.buying)
+                if page in self.pages and not sale.number:
+                    page.show_yours(sale.item, sale.buying)
         if left:
-            self.says.emit(f"It's in the Market in {lasting(time.time() + left)}", "Because a trade of it went wrong just now.", True)
+            because = "you unlisted it" if why == "unlisted" else "a trade of it went wrong"
+            self.says.emit(f"It's in the Market in {lasting(time.time() + left)}", f"Because {because} just now.", True)
         elif sale:
             self.says.emit("Your offer is changed" if sale.number else f"{sale.item} is in the Market", "", True)
         self._look_at_yours()

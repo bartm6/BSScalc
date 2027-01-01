@@ -1,6 +1,7 @@
 """How the Market looks. At the left is everything that exists, just like in the tab Collectables. At the right are the listings
 of what you clicked there: for every one a row with what it is, what is on it, its price and who that is. There are two kinds of
-them, in two tabs: what people want to sell, and what they want to buy.
+them, in two tabs: what people want to sell, and what they want to buy. Your own listings are on a page of their own, with the same
+two tabs.
 
 A beequip that you click becomes a card at the left. On that you choose what it needs to have, and then you only see those.
 """
@@ -13,7 +14,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QWidget
 
-from . import theme
+from . import icons, theme
 from .beequips import Pictures, by_event
 from .cards import BEHIND, blend, draw_button, draw_mark, fill_box, written
 from .draw import picture, put_picture, write
@@ -29,12 +30,12 @@ from .stickers import Pictures as StickerPictures
 from .widgets import Button, Choices, wide_of
 from .wish import FindCard
 
-KINDS = "Want to sell", "Want to buy"
 OUT = {  # why a listing of yours isn't in the Market now, see worker/rules.js
     "no": "You said no to your price", "late": "You didn't answer in time", "missed": "You didn't click Join in time", "failed": "You didn't trade in time",
     "stopped": "The trade was stopped", "gone": "You unlisted it before", "month": "Nobody wanted it for a month", "silent": "You didn't answer for 3 days",
-    "lock": "You had 5 warnings",
+    "lock": "You had 5 warnings", "unlisted": "You unlisted it just now",
 }  # fmt: skip
+NOT_WRONG = "month", "silent", "lock", "unlisted"  # with those, no trade went wrong
 
 
 class Row(NamedTuple):
@@ -47,6 +48,7 @@ class Row(NamedTuple):
     lacks: tuple[int, ...] = ()  # the parts of the price that you don't have. Or something, when you don't have what they want
     out: tuple[str, str] | None = None  # two lines about when it's in the Market again and why it isn't now. Only for one of your own
     again: bool = False  # you can list it again
+    locked: bool = False  # you just set its price, so you can't change that yet
 
 
 class Rows:
@@ -72,8 +74,7 @@ class Rows:
     MEET = (("go", "Go to the server", "green"), ("stop", "Stop", "red"))
     TOLD = (("", "You said it's done", "light"),)
     CHECK = (("", "They say it's done", "light"),)  # and the message asks whether that is right
-    OWN = (("change", "Change", "light"), ("out", "Unlist", "red"))
-    IS_OUT = (("change", "Change", "light"), ("out", "Remove", "red"))
+    CHANGE, LOCKED = ("change", "Change", "light"), ("locked", "Change", "light")
     AGAIN = (("again", "List again", "green"),)
     TRY = (("offer", "Test an offer", "light"), ("try", "Test Buy", "light"))  # with yourself
     TRY_SELLING = (("try", "Test Sell yours", "light"),)
@@ -86,10 +87,11 @@ class Rows:
         be clicked."""
         before = {"asked": cls.ASKED, "apart": cls.AGREED, "join": cls.JOIN, "joined": cls.JOINED, "hold": cls.HOLD}
         trade = {**before, "meeting": cls.MEET, "told": cls.TOLD, "check": cls.CHECK}.get(row.trade)
+        own = cls.LOCKED if row.locked else cls.CHANGE, ("out", "Remove" if row.out else "Unlist", "red")
         if row.out:
-            return [cls.AGAIN, cls.IS_OUT] if row.again else [cls.IS_OUT]
+            return [cls.AGAIN, own] if row.again else [own]
         if row.own:
-            return [cls.OWN, *([trade or (cls.TRY_SELLING if row.offer.buying else cls.TRY)] if TESTING else [])]
+            return [own, *([trade or (cls.TRY_SELLING if row.offer.buying else cls.TRY)] if TESTING else [])]
         if row.offer.buying:
             return [trade or (cls.NOTHING if row.lacks else cls.SELL)]
         return [trade or (("offer", "Make an offer", "light"), ("" if row.lacks else "buy", "Buy", "green"))]
@@ -172,7 +174,17 @@ class Rows:
             cls._draw_bonuses(p, offer, cls._middle(row, wide))
         cls._draw_right(p, row, right, over)
         for part, text, look, box in cls._places(row, wide, high):
-            draw_button(p, box, text, 16, look, bool(part) and part == over.rstrip("!"), bool(part), bool(part) and over == f"{part}!")
+            works = part not in ("", "locked")
+            draw_button(p, box, text, 16, look, works and part == over.rstrip("!"), works, works and over == f"{part}!")
+            if part == "locked":
+                cls._draw_lock(p, box.center() - QPointF(0, 2))
+
+    @staticmethod
+    def _draw_lock(p: QPainter, middle: QPointF) -> None:
+        """On top of a button that doesn't work for a while. A click on it says for how long."""
+        box = QRectF(middle - QPointF(13, 13), middle + QPointF(13, 13))
+        icons.paint(p, "lock", box, "#EEF5F5", 6)
+        icons.paint(p, "lock", box, theme.INK, 2.4)
 
     @classmethod
     def _draw_beequip(cls, p: QPainter, offer: Offer) -> None:
@@ -306,20 +318,19 @@ class OwnRows(Rows):
 
 
 class Listings(QWidget):
-    """The rows, with above them the button to add your own, and the tabs for what people want to sell and to buy. Of one item there
-    is also a graph of what it sold for."""
+    """The rows, with above them the tabs for what people want to sell and to buy, and the button to add your own. Of one item there is
+    also a graph of what it sold for."""
 
     HEAD, TABS = 48, 330  # how high the part above the rows is, and how wide the tabs are when there is room
     GRAPH = 0.27, 118, 200  # how high the graph is, as a part of all this, and at least and at most
 
-    def __init__(self, rows: type[Rows], tabs: bool = True) -> None:
+    def __init__(self, rows: type[Rows]) -> None:
         super().__init__()
-        self.kinds, self.grid = Choices(list(KINDS), 18, 36), Grid(rows, choosing=True)
+        self.kinds, self.grid = Choices(["Want to sell", "Want to buy"], 18, 36), Grid(rows, choosing=True)
         self.add, self.graph = Button("New offer", "green", "plus"), PriceGraph()
         for one in (self.kinds, self.add, self.graph, self.grid):
             one.setParent(self)
         self.kinds.move(Grid.EDGE, 0)
-        self.kinds.setVisible(tabs)
         self.graph.hide()
 
     @property
@@ -439,7 +450,7 @@ class Goods(Covered):
         if one:
             self.looked.emit(self.chosen.name)
 
-    def show_new(self, item: str, buying: bool) -> None:
+    def show_yours(self, item: str, buying: bool) -> None:
         """You just put this in the Market, so open it. On this page there can also be something else than what it's about."""
         self.search.entry.clear()  # with what you searched before, you may not see it
         one = next((one for one in self.grid.items if getattr(one, "sticker", one).name == item), None)
@@ -532,11 +543,11 @@ class BeequipGoods(Goods):
         self.stand.arrange()
         self._fill()
 
-    def show_new(self, item: str, buying: bool) -> None:
+    def show_yours(self, item: str, buying: bool) -> None:
         if self.chosen and self.chosen.name == item:
             self._ask(())  # otherwise you may not see it
         self._asks.pop(item, None)
-        super().show_new(item, buying)
+        super().show_yours(item, buying)
 
     def belongs(self, one: Offer) -> bool:
         return one.beequip is not None
@@ -552,7 +563,7 @@ class BeequipGoods(Goods):
 
 def _about_out(out: Out) -> tuple[str, str]:
     """The third time that it goes wrong, it doesn't come back by itself."""
-    times = out.times if out.back else 3 * (out.why not in ("month", "silent", "lock"))
+    times = 0 if out.why in NOT_WRONG else out.times if out.back else 3
     return f"Back in {lasting(out.back)}" if out.back else "Unlisted", OUT.get(out.why, "") + f" ({times} of 3)" * bool(times)
 
 
@@ -561,9 +572,10 @@ def rows_of(stall: Stall, offers: list[Offer]) -> list[Row]:
 
     def row(one: Offer) -> Row:
         own, out = one.number in yours, standing.about(one.number)
+        locked = own and stall.fixed(one) > 0
         if own and out:
-            return Row(one, own=True, out=_about_out(out), again=not out.back and standing.locked < time.time())
-        return Row(one, stall.ago(one), own, getattr(stall.asking(one), "stage", ""), () if own else stall.lacking(one))
+            return Row(one, own=True, out=_about_out(out), again=not out.back and standing.locked < time.time(), locked=locked)
+        return Row(one, stall.ago(one), own, getattr(stall.asking(one), "stage", ""), () if own else stall.lacking(one), locked=locked)
 
     return [row(one) for one in offers]
 
@@ -585,23 +597,30 @@ class _Only(Inside):
 
 
 class YourOffers(Covered):
-    """Your own listings."""
+    """Your own listings: what you sell, or what you want to buy."""
 
     asked = Signal(str, object)  # you clicked this on a listing
-    added = Signal(object, bool)  # you want to add another one
+    added = Signal(object, bool)  # you want to add another one, and whether that is something that you want to buy
 
     def __init__(self, stall: Stall, fill: str) -> None:
-        self.stall, self.listings = stall, Listings(Rows, tabs=False)
+        self.stall, self.listings = stall, Listings(Rows)
         super().__init__("Search in your offers", self.listings.grid, fill, _Only(self.listings))
+        self.listings.kinds.changed.connect(lambda _: self.refresh())
         self.grid.pressed.connect(lambda row, part: self.asked.emit(part, row.offer))
-        self.listings.add.clicked.connect(lambda: self.added.emit(None, False))
+        self.listings.add.clicked.connect(lambda: self.added.emit(None, self.listings.buying))
 
     def open(self, _) -> None:
         pass  # there is nothing to open
 
+    def show_yours(self, _: str, buying: bool) -> None:
+        """Go to where this one of yours is."""
+        self.search.entry.clear()  # with what you searched before, you may not see it
+        self.listings.kinds.go(int(buying))
+
     @property
     def NOTHING(self) -> str:
-        return self.stall.words or ("You have nothing in the Market." if self.stall.me else "Log in to sell and buy stickers and beequips.")
+        nothing = f"You don't {'want to buy' if self.listings.buying else 'sell'} anything now."
+        return self.stall.words or (nothing if self.stall.me else "Log in to sell and buy stickers and beequips.")
 
     def _about_you(self) -> list[Group]:
         """How you stand in the Market, when that isn't as it should be."""
@@ -612,12 +631,9 @@ class YourOffers(Covered):
 
     def groups(self, words: list[str]) -> list[Group]:
         """The beequips apart from the stickers."""
-        found = [one for one in self.stall.yours if all(word in one.words for word in words)]
-        return self._about_you() + [
-            Group(rows_of(self.stall, [one for one in found if one.buying == buying and bool(one.beequip) == beequips]), f"{kind} {what}")
-            for buying, kind in enumerate(KINDS)
-            for beequips, what in ((True, "beequips"), (False, "stickers"))
-        ]
+        found = [one for one in self.stall.yours if one.buying == self.listings.buying and all(word in one.words for word in words)]
+        beequips, others = [one for one in found if one.beequip], [one for one in found if not one.beequip]
+        return [*self._about_you(), Group(rows_of(self.stall, beequips), "Beequips"), Group(rows_of(self.stall, others), "Stickers")]
 
 
 class Choosing(QWidget):

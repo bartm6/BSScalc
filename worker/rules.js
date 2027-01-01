@@ -9,6 +9,8 @@
  *   - Five warnings in a month: you can't use the Market for a month.
  *   - Who answers a listing and then doesn't come, can't ask anybody for 15 minutes. The third time in a row that is a day, and
  *     a warning too.
+ *   - After you set a price you can't change it for 5 minutes. You can unlist it, but a new listing of the same thing waits until those
+ *     are over.
  *
  * Why you can't get around that, and why nobody can use it against somebody else:
  *
@@ -26,7 +28,7 @@
  * What went wrong is in the table faults, see migrations/market/0006_rules.sql.
  */
 import { DAY, now } from './logins.js';
-import { MONTH, OUT, THING, different, thingOf, unlist } from './market.js';
+import { FIXED, MONTH, OUT, THING, different, thingOf, unlist } from './market.js';
 import { IN } from './talk.js';
 
 /** Seconds: to say yes or no, to click Join, and for the whole trade after a yes. */
@@ -122,8 +124,8 @@ export function whyNot(env, person, offer) {
 /** How these people stand in the Market: whether they have something there (listed) and whether they are away. And under `you` what to say
  * to them about it, when there is something to say: how many warnings they have (without the ones that are too many, but only about one
  * or two people), for how long they can't ask anybody (wait) or can't do anything (locked), how often in a row they didn't come when they
- * asked somebody (missed), and which of their own listings are out. Of those, `left` is when it's back, and `times` is how often in a
- * row it went wrong. This is a question for atOnce(), and the answer is a Map by their numbers. */
+ * asked somebody (missed), and which of their own listings are out. Of those, `left` is when it's back, `fixed` is for how long its price
+ * stays, and `times` is how often in a row it went wrong. This is a question for atOnce(), and the answer is a Map by their numbers. */
 export function standingOf(env, people) {
   const isOut = '(shows IS NULL OR shows > 0)'; // written like in the index, so that it's used
   const ask = env.MARKET.prepare(
@@ -131,8 +133,8 @@ export function standingOf(env, people) {
             MAX(locked - ?2, 0) AS locked, MAX(COALESCE(${waitsOf('sellers.id')}, 0) - ?2, 0) AS wait, MIN(${warningsOf('sellers.id')}, ${WARNINGS - 1}) AS warnings,
             (SELECT COUNT(*) FROM faults WHERE person = sellers.id AND thing IS NULL AND warning IS NULL) AS missed,
             (SELECT json_group_array(json_object('id', offers.id, 'item', item, 'about', json(about), 'amount', amount, 'signs', signs, 'wants', json(wants),
-                      'buying', buying, 'age', ?2 - since, 'left', shows - ?2, 'why', why, 'seller', seller, 'name', name, 'username', username, 'rep', rep,
-                      'times', (SELECT COUNT(*) FROM faults WHERE person = seller AND thing = ${THING('buying')} AND warning IS NULL)))
+                      'buying', buying, 'seller', seller, 'name', name, 'username', username, 'rep', rep, 'age', ?2 - since, 'left', shows - ?2, 'why', why,
+                      'fixed', ${FIXED}, 'times', (SELECT COUNT(*) FROM faults WHERE person = seller AND thing = ${THING('buying')} AND warning IS NULL)))
                FROM offers WHERE seller = sellers.id AND ${isOut} AND (shows IS NULL OR shows > ?2)) AS out
        FROM sellers WHERE id ${IN('?1')}`,
   ).bind(JSON.stringify(people), now());

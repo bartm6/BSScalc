@@ -7,7 +7,7 @@ import { BOB, EVE, MINE, ONE, SCARF, THEIRS, heard, last, market } from './peopl
 const MINUTE = 60;
 const MARKET = (line) => line.heard.flatMap(({ market }) => market ?? []);
 const ofAll = async (env) => (await ask(env, 'GET /market'))[1];
-const without_age = ({ age, online, ...one }) => one;
+const without_age = ({ age, fixed, online, ...one }) => one;
 
 /** What an app does with it: it puts what is new on top of what it has. */
 class App {
@@ -66,7 +66,10 @@ for (const seed of [7, 77, 777]) {
       wants: () => sell(someone(), { item: pick(['Tabby Cub Skin', 'Cub Buddy Voucher']), buying: true, ...price() }),
       changes: async () => {
         const one = pick(env.MARKET.rows('offers'));
-        if (one) await sell(keyOf(one.seller), { item: one.item, buying: Boolean(one.buying), instead: one.id, ...price(), amount: one.amount });
+        for (const seconds of one ? [0, 5 * MINUTE + 7] : []) {
+          await later(env, seconds); // most of the time it's too soon at first
+          await sell(keyOf(one.seller), { item: one.item, buying: Boolean(one.buying), instead: one.id, ...price(), amount: one.amount });
+        }
       },
       unlists: () => ask(env, `DELETE /market?id=${pick(env.MARKET.rows('offers'))?.id ?? 1}`, { key: someone() }),
       again: async () => {
@@ -96,7 +99,7 @@ for (const seed of [7, 77, 777]) {
         const key = pick([bob, eve]);
         await logIn(env, { ...people[key], name: pick(['Bobby', 'Eva', people[key].name]) });
       },
-      waits: () => later(env, pick([1, 3, 6, 16, 60, 24 * 60]) * MINUTE),
+      waits: () => later(env, pick([1, 3, 6, 16, 60, 24 * 60]) * MINUTE + 7), // never right in the second that something comes back
       next_day: () => once_a_day(env),
     };
     const states = new Set();
@@ -123,6 +126,7 @@ for (const seed of [7, 77, 777]) {
 
 test('who has the Market only gets what is different', async () => {
   const { env, zoe, bob, moai, scarf, sell } = await market();
+  await later(env, 5 * MINUTE); // before that she can't change a price
   const his = await open(env, bob, '0.40');
   const { version } = await ofAll(env);
   assert.deepEqual((await ask(env, `GET /market?after=${version}`))[1], { version, online: [] });
@@ -317,7 +321,7 @@ test('a click only takes a few trips to the databases', async () => {
   await most('Done', 3, 5, () => does(bob, id, 'done'));
   await most('and for Zoë', 5, 14, () => does(zoe, id, 'done'));
   assert.deepEqual([last(hers), last(his)], [[], []]);
-  await most('unlisting something', 5, 9, () => ask(env, 'DELETE /market?id=3', { key: zoe }));
+  await most('unlisting something', 5, 10, () => ask(env, 'DELETE /market?id=3', { key: zoe }));
   await most('an offer', 5, 11, () => say(bob, { offer: 2, amount: 1, signs: 5, wants: [['Kazoo', 1, { Potential: '4/5' }], ['Kazoo', 1]], gives: { signs: 9, wants: [] } }));
   await most('nothing newer on another computer', 1, 1, () => ask(env, `GET /mine?after=${now()}`, { key: zoe }));
   await most('the same things again', 3, 3, () => ask(env, 'PUT /mine', { key: zoe, body: MINE }));

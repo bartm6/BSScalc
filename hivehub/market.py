@@ -135,6 +135,7 @@ class Out(NamedTuple):
     back: float | None  # when it's there again by itself, or None when you have to list it again
     why: str  # what happened, see OUT in listings.py
     times: int  # so many times in a row it went wrong
+    fixed: float = 0.0  # until then you can't change its price
 
 
 class Standing(NamedTuple):
@@ -180,7 +181,8 @@ def read_standing(said: dict) -> Standing:
     try:
         after = lambda seconds: time.time() + float(seconds) if seconds else 0.0
         back = lambda one: None if one["left"] is None else time.time() + float(one["left"])
-        out = tuple(Out(offer, back(one), str(one["why"] or ""), int(one["times"])) for one in said.get("out", ()) if (offer := read_offer(one)))
+        more = lambda one: (back(one), str(one["why"] or ""), int(one["times"]), after(one.get("fixed")))
+        out = tuple(Out(offer, *more(one)) for one in said.get("out", ()) if (offer := read_offer(one)))
         many = (int(said.get(name) or 0) for name in ("warnings", "missed"))
         return Standing(bool(said.get("away")), after(said.get("wait")), after(said.get("locked")), *many, out)
     except (LookupError, TypeError, ValueError):
@@ -222,7 +224,7 @@ class Stall:
         self.asking: Callable[[Offer], object | None] = lambda offer: None  # gives your trade when you answered this listing
         self.lacking: Callable[[Offer], tuple[int, ...]] = lambda offer: ()  # what you don't have for it, see Having.lacks()
         self.standing = Standing()
-        self._said: dict[int, dict] = {}  # every listing as Cloudflare gave it, and under `since` when it was put there
+        self._said: dict[int, dict] = {}  # every listing as Cloudflare gave it, with when it was put there (since) and until when its price stays
         self._out: dict[int, Offer | None] = {}  # what you took out just now, and is still in what Cloudflare said before that
         self._online: set[str] = set()  # who has HiveHub open
         self._moves: dict[str, tuple[float, bool]] = {}  # who came or went over the line, and when
@@ -238,7 +240,8 @@ class Stall:
         came, left     or only who came and who went
 
         Gives whether there is something new, or None when that doesn't fit on what is here. Then it missed something."""
-        before, version, whole = (self.offers, self.words), int(said["version"]), "offers" in said and "gone" not in said
+        seen = lambda: (self.offers, self.words, [self.fixed(one) for one in self.yours])
+        before, version, whole = seen(), int(said["version"]), "offers" in said and "gone" not in said
         offers = [dict(one) for one in said.get("offers", ())] + [dict(one, buying=True) for one in said.get("wanted", ())]
         self._look_who_came(said, {str(one["seller"]): bool(one.pop("online")) for one in offers if "online" in one}, asked)
         if not whole and not 0 <= int(said.get("from", -1)) <= self.version:
@@ -248,7 +251,7 @@ class Stall:
             self._take(version, offers, None if whole else said.get("gone", ()))
         self.words = ""
         self.look_who_is_there()
-        return before != (self.offers, self.words)
+        return before != seen()
 
     def _take(self, version: int, offers: list[dict], gone: Iterable[int] | None) -> None:
         """Puts these listings on top of the ones that are here. Or in their place, when it doesn't say what is gone."""
@@ -258,7 +261,8 @@ class Stall:
             known.pop(number, None)
             about.pop(number, None)
         for one in offers:
-            about[one["id"]] = {"since": time.time() - one.pop("age", 0), **one}  # also what this version of the app can't read
+            times = {"since": time.time() - one.pop("age", 0), "until": time.time() + one.pop("fixed", 0)}
+            about[one["id"]] = times | one  # also what this version of the app can't read
             offer = read_offer(one)
             if offer and offer.number not in self._out:
                 known[offer.number] = offer
@@ -334,6 +338,12 @@ class Stall:
         same = [other for other in all_ if other.name == one.name and same_beequip(other.sold, one.sold)]
         for_sale = [offer for offer in self.yours if not offer.buying and offer.item == one.name and same_beequip(offer.about, one.sold)]
         return max(0, len(same) - len(for_sale))
+
+    def fixed(self, offer: Offer) -> float:
+        """Until when you can't change its price, because you just set it. It's 0 when you can. Cloudflare says that, and decides it too."""
+        out = self.standing.about(offer.number)
+        until = out.fixed if out else self._said.get(offer.number, {}).get("until", 0.0)
+        return until if until > time.time() else 0.0
 
     def ago(self, offer: Offer) -> str:
         """How long it's there."""

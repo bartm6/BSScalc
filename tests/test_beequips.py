@@ -9,10 +9,10 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from hivehub import beequips as beequips_file
 from hivehub import cards
-from hivehub.beequips import WIDTH, Everything
+from hivehub.beequips import WIDTH, Everything, Pictures
 from hivehub.cards import BeequipCard, written
 from hivehub.draw import paper, picture
-from hivehub.facts import BEEQUIPS, BEES, as_possible, changed, known_mutation
+from hivehub.facts import BEEQUIPS, BEES, as_possible, changed, known_mutation, stickers
 
 
 @pytest.fixture
@@ -52,6 +52,15 @@ def test_all_beequips_are_complete(app):
             assert bool(bonus.times) == bool(bonus.odds) and (bonus.times or not bonus.caustic), (name, bonus)
             assert bool(bonus.high) == bool(high and bonus.has_amount), (name, bonus)
             assert all(one.bonus(text) is bonus for text in bonus.texts), (name, bonus)
+
+
+def test_a_long_name_fits_below_its_picture(app):
+    """There is room for two lines, so its letters are a bit smaller. But never so small that nobody can read them."""
+    for wide in (96, 100, 130):
+        for name in [*BEEQUIPS, *(one.name for one in stickers())]:
+            lines, size = Pictures.lines(name, wide)
+            assert len(lines) <= 2 and " ".join(lines) == name and 10.5 < size <= Pictures.LETTERS, (wide, name)
+    assert Pictures.lines("Black Crowned Hive Skin", 100)[0] == ["Black Crowned", "Hive Skin"] and Pictures.lines("Moai", 100) == (["Moai"], Pictures.LETTERS)
 
 
 def test_how_a_bonus_is_written():

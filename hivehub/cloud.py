@@ -192,7 +192,7 @@ def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale
             log.info("The Market said no: %s", problem)
             tell("not_offered", sale=sale, why=problem.why, out=out)
         else:
-            tell("offered", sale=sale, left=int(answer.get("left") or 0), out=out)
+            tell("offered", sale=sale, left=int(answer.get("left") or 0), why=str(answer.get("why") or ""), out=out)
 
     threading.Thread(target=go, name="market", daemon=True).start()
 
