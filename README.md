@@ -213,7 +213,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/window.py | The window: the tabs, the messages and Inspect hive |
 | hivehub/theme.py | The colours and fonts, measured on the menus of the game |
 | hivehub/widgets.py | Frames, buttons, tabs, counters and the red and blue messages, like in the game |
-| hivehub/icons.py | The small pictures on the buttons, and the ones of the buffs that stay |
+| hivehub/icons.py | The small pictures on the buttons |
 | hivehub/account.py | Log in, and the head of your character, at the top right |
 | hivehub/roblox.py | Asks Roblox who you are |
 | hivehub/mine.py | What is really yours: the hive, beequips and stickers that Inspect hive found the last time |
@@ -253,7 +253,9 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/pictures/combos/ | The icons of the hive combos |
 | hivehub/pictures/rewards/ | The icons of the rewards, and the one for any Star Sign |
 | hivehub/gear.json | The names of everything that you can wear, of the badges, and of the Character Stats |
-| hivehub/pictures/buffs/ | The upper half of the buffs that stay, so that the macro recognises them |
+| hivehub/pictures/buffs/ | The buffs that stay. The macro also recognises them with these |
+| hivehub/pictures/equipment/ | The round icons of what you can wear |
+| hivehub/pictures/badges/ | The badges, each of them in its 5 ranks |
 | hivehub/honey_tab.py | Character > Honey |
 | hivehub/equipment.py | Character > Equipment |
 | hivehub/honey.py | Reads your honey and keeps the readings |
@@ -364,16 +366,16 @@ folder, the macro knows it too. These facts come from the
 What is in this tab comes from your own game. So when the game gets something new to wear, a new badge or a new stat, it shows that too.
 The names in gear.json are to put it in the right place, and to repair a letter that was misread.
 
-Until there is a picture of something, it shows the first letters of its name. A picture is a png file with exactly the name that is on the
-page, as big as you have it and with nothing behind it:
+The pictures are png files with the name that is on the page. When there is none, it shows the first letters of that name.
 
 | Of what | Where |
 | --- | --- |
-| Something that you wear, such as `Demon Mask.png` | hivehub/pictures/equipment/ |
-| An amulet: `Cog Amulet.png` for all of that kind, or only for one of them with `Silver Cog Amulet.png` | hivehub/pictures/equipment/ |
-| A badge, such as `Honey.png` | hivehub/pictures/badges/ |
+| The round icon of something that you wear, with its ring: `Demon Mask.png`. An amulet that looks the same in every tier only needs `Moon Amulet.png` | hivehub/pictures/equipment/ |
+| A badge in each of its ranks, from `Honey Cadet.png` to `Honey Grandmaster.png` | hivehub/pictures/badges/ |
+| The whole square of a buff that stays: `Tabby Love.png` | hivehub/pictures/buffs/ |
 
-The vouchers use the pictures that they have in the Sticker Book, but there can also be one with its own name in pictures/equipment.
+For other files, such as webp, `python build/make_pictures.py <folder>` makes them as big as they have to be. In that folder are the
+folders equipment, badges and buffs, with files that already have the right name. The vouchers use their pictures of the Sticker Book.
 
 
 ## The macro

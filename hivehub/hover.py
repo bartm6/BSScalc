@@ -18,7 +18,7 @@ RING, WITHIN = 12.2, 9.5  # how big the ring around an icon is, and a circle rig
 EVEN, OTHER = 15, 25  # how much the colours on a ring differ at most, and how much they differ from what is inside of it
 LOOSE = 2.5  # so far all of them can be from where they should be
 
-CLEAR = 20 / 38  # the part of a buff that is above its number
+BUFF, CLEAR = 38, 20  # how big a buff is, and how much of that is above its number
 _BUFFS = Path(__file__).parent / "pictures" / "buffs"
 
 
@@ -63,18 +63,20 @@ def white_text(pixels: np.ndarray, scale: float) -> np.ndarray:
     return np.repeat(letters[:, :, None], 3, axis=2).astype(np.uint8)
 
 
+def _above_its_number(square: np.ndarray) -> np.ndarray:
+    return cv2.resize(square, (BUFF, BUFF), interpolation=cv2.INTER_AREA)[:CLEAR].astype(np.int16)
+
+
 @lru_cache(maxsize=1)
 def _buffs() -> dict[str, np.ndarray]:
-    return {file.stem: cv2.imdecode(np.frombuffer(file.read_bytes(), np.uint8), cv2.IMREAD_COLOR).astype(np.int16) for file in sorted(_BUFFS.glob("*.png"))}
+    return {file.stem: _above_its_number(cv2.imdecode(np.frombuffer(file.read_bytes(), np.uint8), cv2.IMREAD_COLOR)) for file in sorted(_BUFFS.glob("*.png"))}
 
 
 def buff(pixels: np.ndarray) -> str:
     """Which permanent buff this is, from a picture of its square. Empty for anything else, such as a buff that ends."""
-    top = pixels[: round(CLEAR * pixels.shape[0])]
+    square = _above_its_number(pixels)
     for name, known in _buffs().items():
-        high, wide = known.shape[:2]
-        small = cv2.resize(top, (wide, high), interpolation=cv2.INTER_AREA).astype(np.int16)
         inside = known[2:-2, 2:-2]  # it can be a pixel off
-        if min(np.abs(small[down : down + high - 4, right : right + wide - 4] - inside).mean() for down in range(5) for right in range(5)) < 20:
+        if min(np.abs(square[down : down + CLEAR - 4, right : right + BUFF - 4] - inside).mean() for down in range(5) for right in range(5)) < 20:
             return name
     return ""

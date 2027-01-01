@@ -112,8 +112,7 @@ def test_the_buffs_that_stay(scale):
     size = round(38 * scale)
     for name in facts.gear_names().buffs:
         known = cv2.imdecode(np.frombuffer((PICTURES / "buffs" / f"{name}.png").read_bytes(), np.uint8), cv2.IMREAD_COLOR)
-        square = np.full((size, size, 3), known[0, 0], np.uint8)
-        square[: round(20 * scale)] = cv2.resize(known, (size, round(20 * scale)), interpolation=cv2.INTER_CUBIC)
+        square = cv2.resize(known, (size, size), interpolation=cv2.INTER_AREA)
         cv2.putText(square, "x316", (2, size - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.35 * scale, (255, 255, 255), 2)
         assert hover.buff(square) == name
         assert hover.buff(np.roll(square, 1, axis=0)) == name  # a pixel lower
@@ -681,29 +680,58 @@ def test_searching_your_equipment(page):
 
 
 def test_the_pictures(page):
-    """The vouchers are in the Sticker Book too. All amulets of a kind can have the same picture, and without one it shows letters."""
+    """Almost everything has one, with the name that the game gives it. The vouchers use the ones of the Sticker Book."""
+    known = facts.gear_names()
+    missing = lambda kind, names: set(names) - {file.stem for file in (PICTURES / kind).glob("*.png")}
+    assert missing("equipment", known.worn) <= {"Strange Goggles", "Brave Guard", "Hasty Guard", "Bomber Guard", "Looker Guard"}
+    amulets = [f"{tier} {one}" for tier in known.tiers for one in known.amulets]
+    assert all(equipment.Worn(gear.Item(one, ()), False).picture() for one in amulets if one != "Supreme Stick Bug Amulet")  # that one isn't in the game
+    assert not missing("badges", (f"{name} {rank}" for name in known.badges for rank in gear.RANKS[1:])) and not missing("buffs", known.buffs)
     worn = [one for one in page.grid.items if isinstance(one, equipment.Worn)]
-    for one in worn[-2:]:
-        assert one.picture() and one.colour == equipment.VOUCHER
-    assert [one.colour for one in worn[:2]] == [equipment.WORN, equipment.AMULET]
+    assert all(one.picture() and not one.ticket() for one in worn[:-2]) and all(one.ticket() and not one.picture() for one in worn[-2:])
+    assert [one.colours for one in (worn[0], worn[1], worn[-1])] == [equipment.WORN, equipment.AMULET, equipment.VOUCHER]
+    of = lambda name: equipment.Worn(gear.Item(name, ()), False).picture()
+    assert of("Gold Moon Amulet") is of("Moon Amulet") is not of("Gold Cog Amulet") is not of("Silver Cog Amulet") and of("Something New") is None
     assert equipment._initials("Silver Cog Amulet") == "SC" and equipment._initials("Mondo B.B.M. Mask") == "MBM"
-    names = {*facts.gear_names().worn, *facts.gear_names().amulets, *facts.gear_names().buffs, *(f"{tier} {one}" for tier in facts.gear_names().tiers for one in facts.gear_names().amulets)}
-    there = {file.stem for file in (PICTURES / "equipment").glob("*.png")}
-    assert there <= names and {file.stem for file in (PICTURES / "badges").glob("*.png")} <= set(facts.gear_names().badges)
 
 
-@pytest.mark.parametrize("wide, high", [(20, 60), (60, 20), (40, 40)])
-def test_a_picture_fits_in_its_ring(monkeypatch, app, wide, high):
-    """Also when it isn't square."""
-    icon = QPixmap(wide, high)
-    icon.fill(QColor("#FF0000"))
-    monkeypatch.setattr(equipment, "picture", lambda kind, name: icon)
-    drawn = QPixmap(100, 100)
-    drawn.fill(QColor("white"))
-    p = QPainter(drawn)
-    equipment.draw_ring(p, equipment.Worn(gear.Item("Demon Mask", ()), False), QPointF(50, 50), 80)
+def drawn(wide, high, draw):
+    """The colours on a picture of this size, after draw(p)."""
+    paper = QPixmap(wide, high)
+    paper.fill(QColor("white"))
+    p = QPainter(paper)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    draw(p)
     p.end()
-    seen = drawn.toImage()
-    red = [(x, y) for x in range(100) for y in range(100) if seen.pixelColor(x, y).name() == "#ff0000"]
-    size = [max(one[i] for one in red) - min(one[i] for one in red) + 1 for i in (0, 1)]
-    assert all(abs(one - 57.6 * side / max(wide, high)) < 2.5 for one, side in zip(size, (wide, high)))
+    seen = paper.toImage()
+    return lambda x, y: seen.pixelColor(x, y).name().upper()
+
+
+def test_the_ring_of_an_icon(monkeypatch, app):
+    """It isn't the one of the picture, because that isn't sharp. Nothing of the picture is outside of it."""
+    icon = QPixmap(98, 98)
+    icon.fill(QColor("#123456"))
+    for name, found, inside in (("Demon Mask", icon, "#123456"), ("Something New", None, equipment.WORN[1])):
+        monkeypatch.setattr(equipment, "picture", lambda kind, name, found=found: found)
+        at = drawn(200, 200, lambda p: equipment.draw_ring(p, equipment.Worn(gear.Item(name, ()), False), QPointF(100, 100), 200))
+        assert [at(x, 100) for x in (26, 33)] == [equipment.WORN[0], inside] and [at(100, y) for y in (14, 5)] == [equipment.WORN[0], equipment.EDGE]
+        assert at(3, 3) == "#FFFFFF" == at(196, 196)
+
+
+def test_the_medal_of_a_badge(app):
+    """It's the one of your rank. Without one you see the first one, and that is dark."""
+    bright = {}
+    for rank in range(6):
+        one = gear.Badge("Honey", rank, "Convert Rate", "x1.3", "1 / 2", 0.5)
+        at = drawn(232, 92, lambda p: equipment.Things.draw(p, one, 232, 92, ""))
+        bright[rank] = [sum(int(at(36, y)[i : i + 2], 16) for i in (1, 3, 5)) for y in (21, 40)]  # on its ring, and in the middle
+        assert at(8, 12) == equipment.RANK[rank]
+    assert all(dark < 0.7 * light for dark, light in zip(bright[0], bright[1])) and len({tuple(one) for one in bright.values()}) == 6
+
+
+def test_a_buff_that_you_do_not_have(app):
+    """Then it has no colours."""
+    for amount in (0, 5):
+        at = drawn(232, 70, lambda p: equipment.Things.draw(p, equipment.Buff("Tabby Love", amount), 232, 70, ""))
+        colours = [int(at(12, 50)[i : i + 2], 16) for i in (1, 3, 5)]
+        assert max(colours) - min(colours) > 100 if amount else max(colours) - min(colours) < 8

@@ -1,8 +1,8 @@
 """The tab Equipment in Character: the buffs that stay, what you wear, your vouchers, your badges, and next to those your Character Stats.
 A click on something that you wear shows what it gives, in place of the stats.
 
-All of it comes from your game, see "your badges" and what comes after that in the macro. The pictures are in pictures/equipment and
-pictures/badges, with the name that the game gives it: "Demon Mask.png". Without one it shows the first letters of that name.
+All of it comes from your game, see "your badges" and what comes after that in the macro. The pictures are in pictures/equipment,
+pictures/badges and pictures/buffs, with the name that the game gives it. Without one it shows the first letters of that name.
 """
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ from difflib import get_close_matches
 from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QWidget
 
-from . import icons, theme
+from . import theme
 from .beequips import Pictures
 from .cards import BEHIND, Card, blend, draw_menu, fill_box, written
-from .draw import lines_of, picture, put_picture, write
+from .draw import grayed, lines_of, picture, put_picture, write
 from .facts import gear_names, stickers
 from .gear import RANKS, Badge, Gear, Item, Stat, sections
 from .grid import Grid, Group, Page
@@ -25,10 +25,10 @@ from .shelf import Shelf, show
 from .theme import BOX, INK
 from .widgets import wide_of
 
-AMULET, WORN, VOUCHER = "#BEBEC0", "#F39419", "#3BDD45"  # the ring around it, like next to the hotbar in the game
+AMULET, WORN, VOUCHER = ("#C9CBCD", "#2F3031"), ("#FF9000", "#68481D"), ("#40E642", "#2F6E32")  # the ring around it, and what is behind it
+EDGE, RING, INSIDE = "#363636", 0.89, 0.725  # around that ring, and where the ring starts and ends
 RANK = "#FED091", "#E2A06A", "#DFDFDF", "#FAC200", "#5DFAF0", "#64DD51"  # behind a badge, from Junior to Grandmaster
 LIME, TO_GO = "#6EFF60", "#F46C55"  # how far you are with it, and the rest
-BUFFS = {"Science Enhancement": ("#F4A90D", "flask"), "Tabby Love": ("#F99D27", "cat"), "Polar Power": ("#86EBFF", "fork")}
 
 
 class Buff(NamedTuple):
@@ -52,34 +52,52 @@ class Worn(NamedTuple):
         return self.item.name
 
     @property
-    def colour(self) -> str:
+    def colours(self) -> tuple[str, str]:
         return VOUCHER if self.voucher else AMULET if self.name.endswith("Amulet") else WORN
 
     def picture(self) -> QPixmap | None:
-        """Its own one. All amulets of a kind can have the same, and the vouchers are in the Sticker Book too."""
-        kind = next((one for one in gear_names().amulets if self.name.endswith(one)), "")
-        found = picture("equipment", self.name) or kind and picture("equipment", kind)
-        if not found and self.voucher:
-            close = get_close_matches(self.name, [one.name for one in stickers() if one.kind == "Voucher"], 1, 0.5)
-            found = picture("stickers", close[0]) if close else None
-        return found or None
+        """The round icon that it has in the game. Some amulets have the same one in every tier."""
+        kind = next((one for one in gear_names().amulets if self.name.endswith(one)), self.name)
+        return picture("equipment", self.name) or picture("equipment", kind)
+
+    def ticket(self) -> QPixmap | None:
+        """The vouchers are in the Sticker Book too."""
+        close = get_close_matches(self.name, [one.name for one in stickers() if one.kind == "Voucher"], 1, 0.5) if self.voucher else []
+        return picture("stickers", close[0]) if close else None
 
 
 def _initials(name: str) -> str:
     return "".join(word[0] for word in name.removesuffix(" Amulet").split())[:3].upper()
 
 
-def _put(p: QPainter, found: QPixmap | None, middle: QPointF, size: float) -> bool:
-    """Draws a picture as big as it can be in a square of this size. Gives whether there is one."""
-    return put_picture(p, found, middle, size * min(1, found.width() / found.height()) if found else size)
+def _round(middle: QPointF, size: float) -> QRectF:
+    return QRectF(middle.x() - size / 2, middle.y() - size / 2, size, size)
+
+
+def _disc(p: QPainter, middle: QPointF, size: float, colour: str) -> None:
+    fill_box(p, _round(middle, size), colour, size / 2)
+
+
+def _put_in(p: QPainter, shape: QRectF, corners: float, found: QPixmap, size: float) -> None:
+    """Draws a picture in the middle of a box with round corners, and nothing of it outside of that."""
+    inside = QPainterPath()
+    inside.addRoundedRect(shape, corners, corners)
+    p.save()
+    p.setClipPath(inside, Qt.ClipOperation.IntersectClip)
+    put_picture(p, found, shape.center(), size)
+    p.restore()
 
 
 def draw_ring(p: QPainter, one: Worn, middle: QPointF, size: float) -> None:
-    """The round icon of something that you wear."""
-    for part, colour in ((1, theme.INK), (0.95, one.colour), (0.78, "#3A4048")):
-        fill_box(p, QRectF(middle.x() - size * part / 2, middle.y() - size * part / 2, size * part, size * part), colour, size * part / 2)
-    if not _put(p, one.picture(), middle, size * 0.72):
-        write(p, _initials(one.name), middle.x(), middle.y(), size * 0.34, "white", room=size * 0.66)
+    """The round icon of something that you wear, like next to the hotbar. Such a picture has a ring of its own, but that isn't sharp when
+    it's big. So only what is inside of that comes from the picture."""
+    ring, behind = one.colours
+    for part, colour in ((1, EDGE), (RING, ring), (INSIDE, behind)):
+        _disc(p, middle, size * part, colour)
+    if found := one.picture():
+        _put_in(p, _round(middle, size * INSIDE), size * INSIDE / 2, found, size)
+    elif not put_picture(p, one.ticket(), middle, size * 0.72):
+        write(p, _initials(one.name), middle.x(), middle.y(), size * 0.32, "white", room=size * 0.62)
 
 
 # ---------------------------------------------------------- at the left
@@ -120,14 +138,11 @@ class Things:
 
     @staticmethod
     def _draw_buff(p: QPainter, one: Buff, wide: float, high: float) -> None:
-        colour, icon = BUFFS[one.name]
         if not one.amount:
             p.setOpacity(0.5)
         fill_box(p, QRectF(0, 0, wide, high), theme.CARD, 7)
         square = QRectF(5, 5, high - 10, high - 10)
-        fill_box(p, square, colour if one.amount else "#C3CDD3", 5)
-        if not _put(p, picture("equipment", one.name), square.center(), square.width()):
-            icons.paint(p, icon, square.adjusted(6, 6, -6, -6), "#17130A", 1.9)
+        _put_in(p, square, 5, (picture if one.amount else grayed)("buffs", one.name), square.width())
         left, amount = square.right() + 10, f"x{one.amount:,}" if one.amount else ""
         room = wide - left - 10
         write(p, one.name, left, 18, 17.5, INK, side="left", room=room)
@@ -142,10 +157,13 @@ class Things:
         fill_box(p, QRectF(0, 0, wide, high), theme.CARD, 7)
         square = QRectF(5, 5, 62, high - 10)
         fill_box(p, square, RANK[one.rank], 5)
-        if not _put(p, picture("badges", one.name), square.center(), 54):
-            for size, colour in ((50, "#40000000"), (44, "#FFFFFF")):
-                fill_box(p, QRectF(square.center().x() - size / 2, square.center().y() - size / 2, size, size), colour, size / 2)
-            write(p, _initials(one.name), square.center().x(), square.center().y(), 20, INK, room=36)
+        middle = square.center()
+        if not put_picture(p, picture("badges", f"{one.name} {RANKS[max(1, one.rank)]}"), middle, 56):
+            _disc(p, middle, 50, "#40000000")
+            _disc(p, middle, 44, "#FFFFFF")
+            write(p, _initials(one.name), middle.x(), middle.y(), 20, INK, room=36)
+        elif not one.rank:  # the one that you can get now is dark until you have it
+            _disc(p, middle, 55.5, "#80000000")
         left, right = square.right() + 9, wide - 8
         tag = wide_of(RANKS[one.rank], 13.5) + 12
         fill_box(p, QRectF(right - tag, 7, tag, 20), RANK[one.rank], 4)

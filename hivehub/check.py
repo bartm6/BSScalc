@@ -40,7 +40,7 @@ def _try_everything(window) -> None:
     for text in ("Spicy Bee (Lvl 15)", "+22% Gather Amount"):
         found = reader.line(_drawn(text))
         assert found.replace(" ", "") == text.replace(" ", ""), f"{text!r} was read as {found!r}"
-    for kind, name in (("bees", "Spicy"), ("bees", "Photon"), ("bees", "Tadpole"), ("buffs", "Tabby Love")):
+    for kind, name in (("bees", "Spicy"), ("bees", "Photon"), ("bees", "Tadpole"), ("buffs", "Tabby Love"), ("badges", "Hive Hub Cadet"), ("equipment", "Helmet")):
         assert picture(kind, name), f"the picture of {name} is missing"
     for kind, family in theme.GAME.items():
         assert QFontInfo(theme.game_font(kind, 20)).family().startswith(family), f"the font {family} is missing"
