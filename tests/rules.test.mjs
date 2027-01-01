@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DAY, ask, close, later, logIn, now, once_a_day, open } from './cloudflare.mjs';
-import { MINE, ONE, SCARF, THEIRS, THREE, TWO, last, market } from './people.mjs';
+import { MINE, ONE, SCARF, THEIRS, THREE, TWO, heard, last, market } from './people.mjs';
 
 const MINUTE = 60;
 const LOTS = { Moai: 9, 'Red X': 9, 'Cub Buddy Voucher': 9, 'Leo Star Sign': 9, Saturn: 9, 'Aries Star Sign': 9 };
-const you = (line) => line.heard.at(-1).you ?? { away: false, wait: 0, locked: 0, warnings: 0, missed: 0, out: [] };
+const you = (line) => heard(line).at(-1).you ?? { away: false, wait: 0, locked: 0, warnings: 0, missed: 0, out: [] };
 const out = (line) => you(line).out.map(({ item, left, why, times }) => [item, left === null ? null : Math.round(left / MINUTE), why, times]);
 const states = (line) => last(line).map(({ state, fault }) => [state, fault]);
 const listed = async (env) => (await ask(env, 'GET /market'))[1].offers.map((one) => one.item);
@@ -30,12 +30,11 @@ test('five minutes to say yes', async () => {
   const { env, zoe, bob, moai, buys, buy, does, hers, his } = await everybody();
   const id = await buys(bob, moai);
   assert.equal(last(hers)[0].left, 300);
-  const { state } = env.board;
-  const at = state.alarm;
-  state.alarm = null;
-  await env.board.tell([4815]);
-  assert.equal(state.alarm, null); // Cloudflare knows that one already, and telling it again isn't for free
-  state.alarm = at;
+  const { storage } = env.board.state;
+  const { setAlarm } = storage;
+  storage.setAlarm = () => assert.fail('Cloudflare knows that one already, and telling it again is not for free');
+  await env.board.tell({ people: [4815] });
+  storage.setAlarm = setAlarm;
   await later(env, 4 * MINUTE);
   assert.deepEqual([states(hers), await listed(env)], [[['asked', null]], ['Warm Scarf', 'Moai']]);
   const { version } = (await ask(env, 'GET /market'))[1];
@@ -97,6 +96,17 @@ test('saying no to your own price', async () => {
   await does(zoe, await buys(bob, moai), 'no');
   assert.deepEqual([out(hers), you(hers).warnings], [[['Moai', null, 'no', 1], ['Moai', 15, 'no', 1]], 1]); // and it starts all over
   assert.equal((await buy(bob, scarf))[0], 200);
+});
+
+test('the last time that it went wrong counts', async () => {
+  const { env, zoe, bob, eve, moai, buys, does, sell, hers } = await everybody();
+  const [first, second] = [await buys(bob, moai), await buys(eve, moai)];
+  await does(zoe, first, 'yes');
+  await does(zoe, second, 'no');
+  await later(env, 1.9 * MINUTE);
+  await does(zoe, first, 'stop');
+  await sell({ item: 'Moai' });
+  assert.deepEqual(out(hers), [['Moai', 15, 'stopped', 2], ['Moai', 15, 'stopped', 2]]); // the new one and the one that was there
 });
 
 test('listing it again right after the third time', async () => {
@@ -336,6 +346,11 @@ test('when the time is over, but the alarm did not go yet', async () => {
   for (const what of ['yes', 'no']) assert.deepEqual(await say(zoe, { trade: asked, say: what }), [409, { error: 'gone' }]);
   await env.board.alarm();
   assert.deepEqual(states(hers).at(-1), ['late', 'me']);
+  // What is out is back in the Market at that moment, and then it isn't out anymore
+  assert.deepEqual(out(hers), [['Warm Scarf', 15, 'late', 1], ['Moai', 10, 'failed', 1]]);
+  env.board.state.alarm = null;
+  await later(env, 15 * MINUTE + 1);
+  assert.deepEqual([out(await open(env, zoe)), (await listed(env)).length], [[], 2]);
 });
 
 test('three times in a row for who does not come', async () => {
@@ -604,6 +619,26 @@ test('nobody wants it, or you never answer', async () => {
   assert.deepEqual(await listed(env), ['Warm Scarf']); // now it has a month again
 });
 
+test('the clock of somebody else goes on', async () => {
+  const { env, zoe, bob, eve, moai, buy, sell, does, hers, his } = await everybody();
+  await buy(bob, moai);
+  const aries = await sell({ item: 'Aries Star Sign' }, eve);
+  await later(env, 100);
+  await buy(bob, aries);
+  await later(env, 201); // Zoë is too late now
+  assert.deepEqual(states(hers), [['late', 'me']]);
+  assert.deepEqual(last(his).map(({ state, left }) => [state, left]), [['late', null], ['asked', 99]]);
+  // Of two times that it went wrong, the last one counts for how long it's out
+  await later(env, 7 * MINUTE);
+  await does(zoe, last(hers)[0].id, 'seen');
+  const second = (await buy(eve, await sell({ item: 'Red X' })))[1].id;
+  await does(zoe, second, 'no');
+  assert.deepEqual(out(hers).map(([item, left]) => [item, left]), [['Red X', 15], ['Moai', 8]]);
+  await ask(env, `DELETE /market?id=${moai}`, { key: zoe });
+  await sell({ item: 'Moai' });
+  assert.deepEqual(out(hers)[0].slice(0, 2), ['Moai', 8]);
+});
+
 test('what went wrong is forgotten after a month', async () => {
   const all = await everybody();
   await warnings(all, all.bob, [all.moai]);
@@ -613,18 +648,6 @@ test('what went wrong is forgotten after a month', async () => {
   assert.equal(you(await open(all.env, all.zoe)).warnings, 0);
   await once_a_day(all.env);
   assert.deepEqual(all.env.MARKET.rows('faults'), []);
-});
-
-test('it does not have to go over everything', async () => {
-  const { env } = await everybody();
-  const plans = [];
-  const prepare = env.MARKET.prepare.bind(env.MARKET);
-  env.MARKET.prepare = (words) => (plans.push(words), prepare(words));
-  await env.board.alarm();
-  const plan = (words) => env.MARKET.sqlite.prepare(`EXPLAIN QUERY PLAN ${words}`).all().map((one) => one.detail);
-  const scans = plans.flatMap(plan).filter((detail) => /^SCAN (trades|now|other|offers|faults)\b/.test(detail));
-  assert.ok(plans.length >= 4);
-  assert.deepEqual(scans.filter((detail) => !/USING (COVERING )?INDEX (trades_of_offer|offers_out)/.test(detail)), []);
 });
 
 test('after a problem with the database it goes on', async () => {

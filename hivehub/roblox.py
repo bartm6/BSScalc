@@ -48,6 +48,7 @@ class Person(NamedTuple):
     picture: bytes = b""  # the head of your character as a png, or nothing
     key: str = ""  # of your account of HiveHub, see cloud.py
     avatar: bytes = b""  # your whole character
+    shown: tuple[str, str] = "", ""  # where Roblox has those two pictures. It's another place when you look different
 
 
 def _read(page) -> dict:
@@ -77,11 +78,15 @@ def _who(code: str, secret: str) -> Person:
     return Person(number, str(found.get("name") or username), username, picture, key)
 
 
-def picture_of(number: str, kind: tuple[str, int] = HEAD) -> bytes:
-    """Someone's character as it looks now. Everybody can see that on Roblox. Nothing when it isn't ready."""
+def _place_of(number: str, kind: tuple[str, int]) -> str:
+    """Where the picture is of someone's character as it looks now. Everybody can see that on Roblox. Nothing when it isn't ready."""
     name, size = kind
     with ask(f"{PICTURES}/{name}?userIds={int(number)}&size={size}x{size}&format=Png&isCircular=false") as page:
-        return _picture(_read(page)["data"][0].get("imageUrl"))
+        return str(_read(page)["data"][0].get("imageUrl") or "")
+
+
+def picture_of(number: str, kind: tuple[str, int] = HEAD) -> bytes:
+    return _picture(_place_of(number, kind))
 
 
 def _why(problem: Exception) -> str:
@@ -197,15 +202,18 @@ class Login:
 
 
 def look_again(person: Person, tell: Callable[..., None]) -> None:
-    """Your character can look different by now. Tells "picture" when it does."""
+    """Your character can look different by now. Tells "picture" when it does. The pictures themselves only come then."""
 
     def look():
-        now = person
-        for name, kind in (("picture", HEAD), ("avatar", WHOLE)):
+        now, places = person, list(person.shown)
+        for i, (name, kind) in enumerate((("picture", HEAD), ("avatar", WHOLE))):
             try:
-                now = now._replace(**{name: picture_of(person.number, kind) or getattr(person, name)})
+                place = _place_of(person.number, kind)
+                if place and (place != places[i] or not getattr(person, name)):
+                    now, places[i] = now._replace(**{name: _picture(place)}), place
             except Exception as problem:
                 log.info("Couldn't look for your picture: %s", problem)
+        now = now._replace(shown=tuple(places))
         if now != person:
             tell("picture", person=now)
 

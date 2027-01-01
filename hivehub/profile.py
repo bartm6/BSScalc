@@ -4,6 +4,8 @@ Something more about you is another row on the card, see YourCard.rows().
 """
 from __future__ import annotations
 
+import json
+import logging
 import math
 import time
 from typing import Callable
@@ -12,7 +14,7 @@ from PySide6.QtCore import QPointF, QRectF, QUrl
 from PySide6.QtGui import QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from . import cloud, icons, theme
+from . import cloud, files, icons, theme
 from .cards import BEHIND, Card, blend, draw_menu, fill_box
 from .draw import put_picture, write
 from .grid import Grid, Group
@@ -22,6 +24,8 @@ from .roblox import Person
 from .shelf import Shelf
 from .theme import BOX, INK
 from .widgets import Panel, wide_of
+
+log = logging.getLogger(__name__)
 
 
 def _date(at: float, how: str) -> str:
@@ -68,7 +72,7 @@ class PastRows(Rows):
 
 def read_past(said: dict) -> Row | None:
     """What Cloudflare says about a trade that is done, or None when this version of the app doesn't know something in it."""
-    offer = read_offer({**said, "seller": said["other"]})
+    offer = read_offer({**said, "seller": said.get("other")})
     return offer and Row(offer, _date(said["at"], "%d %b %Y, %H:%M"), trade=said["me"])
 
 
@@ -131,17 +135,23 @@ class _Inside(QWidget):
 
 
 class Profile(QWidget):
-    SOONEST = 8  # seconds before it looks again when you open it
+    """What is in it stays on this computer. So it's there at once, and it only has to get the trades that you did after that. Your line
+    says how many trades you did (line.py), so it knows whether there are any."""
+
     LOOKING, NOTHING, NOBODY = "Looking for your trades\u2026", "You didn't trade anything yet.", "Log in to see your account here."
+    MOST = 200  # trades, the newest ones. Cloudflare doesn't give more of them either
 
     def __init__(self, fill: str, tell: Callable[..., None]) -> None:
         super().__init__()
         self._tell = tell
         self._person: Person | None = None
         self._since = 0  # when you logged in for the first time, as soon as Cloudflare said that
-        self._trades: list[Row] = []
+        self._done = -1  # how many trades you did, as soon as it's known
+        self._past: list[dict] = []  # the newest of those as Cloudflare gave them, the last one first
+        self._right = False  # whether all of that is still right, since this program started
+        self._asking = False
         self._words = self.LOOKING  # what it says without any trade
-        self._looked = -math.inf
+        self._shown: list[object] = [None, None]  # what is on your card, and what is next to it
         self._inside = _Inside()
         self.card, self.grid = self._inside.card, self._inside.grid
         self.grid.pressed.connect(lambda row, _: QDesktopServices.openUrl(QUrl(f"https://www.roblox.com/users/{row.offer.seller}/profile")))
@@ -154,49 +164,109 @@ class Profile(QWidget):
     def put(self, person: Person | None) -> None:
         """Who is logged in now. That can also be the same person with another picture."""
         if (person and person.key) != (self._person and self._person.key):
-            self._since, self._trades, self._words, self._looked = 0, [], self.LOOKING, -math.inf
+            self._since, self._done, self._past, self._words = 0, -1, [], self.LOOKING
+            self._right = self._asking = False
+            if person:
+                self._load(person)
+            else:
+                self._save()  # what you did is nobody else's business
         self._person = person
         self._fill()
-        self._look()
+        self._be_sure()
 
     def showEvent(self, _) -> None:
-        self._look()
+        self._be_sure()
+
+    def _be_sure(self) -> None:
+        """Without a line nobody said yet whether this is still right. So when you see it, it asks that once."""
+        if self._person and self.isVisible() and not self._right and not self._asking:
+            self._ask()
 
     def prepare(self) -> None:
-        """There is nothing to draw before you open it, because your trades only come then."""
+        """Before you open it. Everything is in its place already, and the grid draws the first trades when there is nothing else to do."""
 
-    def renew(self) -> None:
-        """One of your trades is over."""
-        self._looked = -math.inf
-        self._look()
+    def on_opened(self, done: int) -> None:
+        """Your line is there, and this is how many trades you did."""
+        if done == self._done:
+            self._right = True
+        elif not self._asking:
+            self._ask()
 
-    def _look(self) -> None:
-        if self._person and self.isVisible() and time.monotonic() - self._looked > self.SOONEST:
-            self._looked = time.monotonic()
-            cloud.account(self._person, self._tell)
+    def on_past(self, trades: list[dict]) -> None:
+        """You did these just now. Before it knows the others, those come together with them."""
+        if self._done >= 0:
+            self._keep(self._since, self._done + len({one["id"] for one in trades} - {one["id"] for one in self._past}), trades)
 
-    def on_account(self, person: Person, since: int, trades: list[dict]) -> None:
-        """What Cloudflare said. By now somebody else can be logged in."""
-        if self._person and person.key == self._person.key:
-            self._since, self._trades, self._words = since, [one for said in trades if (one := read_past(said))], self.NOTHING
-            self._fill()
+    def _ask(self, whole: bool = False) -> None:
+        self._asking = True
+        after = self._past[0]["at"] if self._past and not whole else 0
+        cloud.account(self._person, self._tell, after)
+
+    def on_account(self, person: Person, since: int, done: int, trades: list[dict], whole: bool) -> None:
+        """What Cloudflare said: everything, or only what is new. By now somebody else can be logged in."""
+        if not self._person or person.key != self._person.key:
+            return
+        self._asking, self._right, self._words = False, True, self.NOTHING
+        if whole:
+            self._past = []
+        self._keep(since, done, trades)
+        if not whole and len(self._past) != min(done, self.MOST):  # something that was here isn't there anymore
+            self._ask(whole=True)
+
+    def _keep(self, since: int, done: int, trades: list[dict]) -> None:
+        """Puts these on top of the ones that are here."""
+        all_ = {one["id"]: one for one in (*self._past, *trades)}
+        past = sorted(all_.values(), key=lambda one: (one["at"], one["id"]), reverse=True)[: self.MOST]
+        self._since, self._done, self._past = since, done, past
+        self._save()
+        self._fill()
 
     def on_no_account(self, person: Person) -> None:
-        """It can't be reached now. What was there stays, and the next time that you open it, it looks again."""
+        """It can't be reached now. What was there stays, and the next time that you open it, it asks it again."""
         if self._person and person.key == self._person.key:
-            self._words, self._looked = CLOSED, -math.inf
+            self._words, self._right, self._asking = CLOSED, False, False
             self._fill()
 
+    # ---------------------------------------------------------- on this computer
+
+    def _load(self, person: Person) -> None:
+        try:
+            found = json.loads(files.saved("trades") or "{}")
+            if found.get("person") == person.number:
+                past = [{**one, "id": int(one["id"]), "at": float(one["at"])} for one in found["trades"]]
+                self._since, self._done, self._past, self._words = int(found["since"]), int(found["done"]), past, self.NOTHING
+        except (ValueError, LookupError, TypeError, AttributeError):
+            log.exception("Your trades couldn't be read")
+
+    def _save(self) -> None:
+        about = {"person": self._person.number, "since": self._since, "done": self._done, "trades": self._past} if self._since and self._person else {}
+        try:
+            files.save("trades", json.dumps(about, ensure_ascii=False))
+        except OSError:
+            log.exception("Your trades couldn't be saved")
+
+    # ---------------------------------------------------------- what you see
+
     def _fill(self) -> None:
+        """Only what is different since the last time is drawn again."""
         person = self._person
-        if person:
-            head, avatar = QPixmap(), QPixmap()
-            head.loadFromData(person.picture)
-            avatar.loadFromData(person.avatar)
-            since = _date(self._since, "%d %B %Y") if self._since else "\u2026"
-            self._inside.put({"Name": person.name, "Username": person.username, "Since": since, "Head": head, "Avatar": avatar})
-            self.grid.put([Group(self._trades, "Trade history")], self._words)
-        else:
-            self._inside.put({})
-            self.grid.put([], self.NOBODY)
-        self.grid.forget()
+        about = person and (*person._replace(key=""), self._since)
+        if about != self._shown[0] or not self._shown[1]:
+            self._inside.put(self._about(person) if person else {})
+        past = self._past if person else []
+        trades = past, self.NOBODY if not person else self._words if not past else ""
+        if trades != self._shown[1]:
+            bar = self.grid.verticalScrollBar()
+            far = bar.value()
+            rows = [one for said in past if (one := read_past(said))]
+            self.grid.put([Group(rows, "Trade history")] if person else [], self._words if person else self.NOBODY)
+            self.grid.forget()
+            bar.setValue(far)
+        self._shown = [about, trades]
+
+    def _about(self, person: Person) -> dict:
+        head, avatar = QPixmap(), QPixmap()
+        head.loadFromData(person.picture)
+        avatar.loadFromData(person.avatar)
+        since = _date(self._since, "%d %B %Y") if self._since else "\u2026"
+        return {"Name": person.name, "Username": person.username, "Since": since, "Head": head, "Avatar": avatar}

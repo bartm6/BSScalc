@@ -43,9 +43,9 @@ The branch [activity-log](https://github.com/bartm6/HiveHub/tree/activity-log/lo
 ## Updates
 
 When there is a newer version, a block slides in from the right to download and start it. Who is logged in sees that right away:
-as soon as GitHub published a version, it says that to Cloudflare, and that tells it to every HiveHub that is open. HiveHub also
-looks at the releases page itself: when it starts, every 2 minutes after that, and when you come back to its window. That only
-works while this repository is public.
+as soon as GitHub published a version, it says that to Cloudflare, and that tells it to every HiveHub that is open. To be sure, HiveHub
+also looks at the releases page itself: when it starts, and once an hour. Without a line to Cloudflare it does that every 2 minutes, and
+when you come back to its window. That only works while this repository is public.
 The version and its date are in app-version.json. Only `npm run deploy` changes that file.
 
 Before version 0.10 the program was called BBScalc. Those versions can't update themselves anymore, because they look for a
@@ -168,11 +168,22 @@ them. The app asks that code, and shows it the key that it got when you logged i
 | Database | What is in it |
 | --- | --- |
 | hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
-| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changes`: counts every change, so that an app only gets the offers when there is something new |
+| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changed`: the last changes of the offers, so that an app only gets what is different since the last time |
 
-Every HiveHub that is open has a line to the Durable Object `Switchboard`. Over that it hears at once when something happens with a
-trade, and when there is a new version. It also has the alarm for everything that has to be done in time. That sleeps when there is
+Every HiveHub that is open has a line to the Durable Object `Switchboard`, and everything that is new comes over that one line at once:
+what happens with a trade, what changes in the Market, who comes and goes, and that there is a new version. So nobody has to ask again
+and again whether something is different. It also has the alarm for everything that has to be done in time. It sleeps when there is
 nothing to do, so it costs almost nothing.
+
+**What is there already isn't asked again.** The Market and your own trades stay on your computer. When HiveHub starts, it says over its
+line which version of the Market it has, and then it only gets what changed after that. It also hears how many trades you did, and when
+the newest of what you collected is from. So it only asks for those when they're different from what is here. Cloudflare remembers the
+last 1000 changes of the Market. Who was away for longer gets everything again, and who isn't logged in asks for the changes every
+minute, as long as the Market is open.
+
+**The databases are asked as little as possible.** Everything that is needed for both people of a trade is read at once, in one trip.
+How many trips and questions every click takes is in tests/line.test.mjs, so it can't become more without somebody seeing that. And
+those don't grow when there are more trades and offers: only who gets the whole Market reads all of it.
 
 What is the same for everybody stays at Cloudflare for some seconds (Workers Cache, `cache` in wrangler.jsonc): the offers for 10
 seconds, and the graph of an item for a minute. So the databases don't have to do more when there are more players. After something
@@ -212,7 +223,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/beequips.py | Collectables > Beequips |
 | hivehub/user.py | User: your own beequips and your Sticker Book |
 | hivehub/profile.py | User > Account: your avatar, since when you're here, and what you sold and bought |
-| hivehub/market.py | What is in the Market, and how a price looks |
+| hivehub/market.py | What is in the Market, with every change put on top of it, and how a price looks |
 | hivehub/listings.py | Market: the pages, and how a listing looks |
 | hivehub/prices.py | The graph of the completed trades of an item |
 | hivehub/selling.py | What you see when you make a new offer: what it is, and what you want or give for it |
@@ -221,7 +232,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/shop.py | Brings all of that, your account and your own things together |
 | hivehub/trades.py | Buying and selling: what you see of that, clicking Join and going to the same server |
 | hivehub/popup.py | The message about a trade on top of the game, and the list when there are more of them |
-| hivehub/line.py | The line to Cloudflare, over which you hear about your trades and about a new version |
+| hivehub/line.py | The line to Cloudflare, over which everything comes that is new |
 | hivehub/servers.py | The servers of the game: an almost empty one, which one you're in, and whether you got in |
 | hivehub/grid.py | Cards in straight rows with fast scrolling, and a page for them with a field to search in |
 | hivehub/draw.py | Draws text and pictures like the game does |
@@ -257,8 +268,8 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | scripts/release/ | The commands deploy and return, and the activity log |
 | tests/ | What gets checked before a version is published |
 
-What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, what you collected, your honey, who you are and log.txt. None of
-that is in this repository. Pictures of the game are only in the memory, and gone as soon
+What it remembers is in `%LOCALAPPDATA%\HiveHub`: your hive, what you collected, your honey, who you are, your trades, what was in
+the Market the last time, and log.txt. None of that is in this repository. Pictures of the game are only in the memory, and gone as soon
 as they were read.
 
 

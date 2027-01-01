@@ -92,7 +92,7 @@ def make_window(app, monkeypatch):
     for name in ("sync", "log_out", "account", "look", "sell", "take_out", "list_again", "prices", "trade"):
         monkeypatch.setattr(window_file.cloud, name, lambda *_: None)
     monkeypatch.setattr(line.Line, "follow", lambda *_: None)
-    for name in ("hive.json", "mine.json", "honey.txt", "user.json"):
+    for name in ("hive.json", "mine.json", "honey.txt", "user.json", "market.json", "trades.json"):
         (files.FOLDER / name).unlink(missing_ok=True)
     opened = []
 

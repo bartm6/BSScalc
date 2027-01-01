@@ -7,8 +7,9 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from test_account import head
+from waiting import until
 
-from hivehub import cards, cloud, listings, market, profile, roblox
+from hivehub import cards, cloud, files, listings, market, profile, roblox
 
 ME = roblox.Person("4815", "Zoë", "zoe_bees", head("#C81E1E"), "my key", head("#1E1EC8"))
 BOB = roblox.Person("99", "Bob", "bob", b"", "his key")
@@ -27,10 +28,30 @@ TRADES = [past(1, "seller", "Moai", amount=3), past(2, "buyer", "Warm Scarf", SC
 
 @pytest.fixture
 def asked(monkeypatch):
-    """Every time that it looks in your account, with whose that is."""
+    """Every time that it looks in your account: whose that is, and from when it wants to know it."""
     who = []
-    monkeypatch.setattr(cloud, "account", lambda person, tell: who.append(person.name))
+    monkeypatch.setattr(cloud, "account", lambda person, tell, after=0: who.append((person.name, after)))
     return who
+
+
+@pytest.fixture
+def drawn(window, monkeypatch):
+    """Every time that it puts something else on the page."""
+    what = []
+    for place, name in ((window.profile.card, "card"), (window.profile.grid, "trades")):
+        monkeypatch.setattr(place, "put", lambda *more, put=place.put, name=name: (what.append(name), put(*more)))
+    return what
+
+
+def answer(window, person=ME, done=0, trades=(), whole=True):
+    window._tell("account", person=person, since=int(NOON), done=done, trades=list(trades), whole=whole)
+    QApplication.processEvents()
+
+
+def items(page) -> list[str]:
+    return [row.offer.item for row in page.grid.items]
+
+
 
 
 def show(window):
@@ -56,9 +77,8 @@ def test_who_you_are(window, asked):
     show(window)
     assert asked == [] and page.grid.words == "Log in to see your account here." and not page.card.isVisible() and page.grid.bars == []
     window.account.put(ME)
-    assert asked == ["Zoë"] and page.card.isVisible() and page.grid.words == "Looking for your trades\u2026"
-    window._tell("account", person=ME, since=int(NOON), trades=[])
-    QApplication.processEvents()
+    assert asked == [("Zoë", 0)] and page.card.isVisible() and page.grid.words == "Looking for your trades\u2026"
+    answer(window)
     assert page.card.values["Since"] == "9 December 2026" and page.grid.words == "You didn't trade anything yet."
     assert {"Zoë", "@zoe_bees", "First login:", "9 December 2026"} <= set(words_on(page))
     window.account.put(None)
@@ -84,8 +104,7 @@ def test_your_trades(window, asked, monkeypatch):
     show(window)
     page = window.profile
     strange = past(3, "seller", "Something of a later version")
-    page.on_account(ME, int(NOON), [*TRADES, strange])
-    QApplication.processEvents()
+    answer(window, done=3, trades=[*TRADES, strange])
     assert [(row.offer.item, row.trade, row.ago) for row in page.grid.items] == [("Moai", "seller", "9 Dec 2026, 12:04"), ("Warm Scarf", "buyer", "9 Dec 2026, 12:03")]
     assert [group.name for _, group in page.grid.bars] == ["Trade history"]
     words = words_on(page)
@@ -104,33 +123,124 @@ def test_your_trades(window, asked, monkeypatch):
     assert len(lefts) == 1  # the prices are below each other
 
 
-def test_when_it_looks(window, asked, monkeypatch):
-    """When you open it, but not over and over. And when one of your trades is over."""
-    now = [1000.0]
-    monkeypatch.setattr(profile.time, "monotonic", lambda: now[0])
+def test_it_only_asks_what_is_new(window, asked, drawn):
+    """What is here already stays. Your line says how many trades you did, and only when that is another number it asks for the new ones."""
     window.account.put(ME)
-    assert asked == []  # nobody sees it yet
-    show(window)
     page = window.profile
-    page.on_account(ME, int(NOON), TRADES)
-    window.user.tabs.go(0)
+    assert asked == []  # nobody sees it yet, and there is no line
+    for _ in range(2):  # the second time it asks that already
+        window._tell("opened", person=ME, done=42, collected=0)
+    assert asked == [("Zoë", 0)]
+    answer(window, done=42, trades=[*TRADES, *(past(number, "seller", "Moai") for number in range(10, 50))])
     show(window)
-    assert len(asked) == 1
-    now[0] += 9
-    window.user.tabs.go(0)
-    show(window)
+    page.grid.verticalScrollBar().setValue(300)
+    drawn.clear()
+    for _ in range(3):
+        window.user.tabs.go(0)
+        show(window)
+    window._tell("opened", person=ME, done=42, collected=0)  # there was no internet for a moment
+    window.account.put(ME)
+    assert len(asked) == 1 and drawn == []
+
     window.account.put(ME._replace(picture=b"another one"))
-    assert len(asked) == 2 and len(page.grid.items) == 2
-    window.shop.over.emit()
-    assert len(asked) == 3
-    window.tabs.go(0)
-    window.shop.over.emit()
-    assert len(asked) == 3
+    assert len(asked) == 1 and drawn == ["card"]
+    window._tell("opened", person=ME, done=44, collected=0)
+    assert asked[1:] == [("Zoë", TRADES[0]["at"])]
+    three, four = past(3, "buyer", "Saturn") | {"at": NOON + 60}, past(4, "seller", "Red X") | {"at": NOON + 30}
+    answer(window, done=44, trades=[three, four, TRADES[0]], whole=False)  # the last second of before comes again
+    assert items(page)[:5] == ["Saturn", "Red X", "Moai", "Warm Scarf", "Moai"] and len(page.grid.items) == 44
+    assert drawn == ["card", "trades"] and page.grid.verticalScrollBar().value() == 300
+
+
+def test_a_trade_that_is_done_now(window, asked):
+    """That comes over your line too."""
+    page, mitten = window.profile, past(3, "seller", "Single Mitten", SCARF) | {"at": NOON + 60}
+    window.account.put(ME)
+    window._tell("past", person=ME, trades=[mitten])  # before it knows the others, that doesn't say anything
+    assert page.grid.items == []
+    window._tell("opened", person=ME, done=2, collected=0)
+    answer(window, done=2, trades=TRADES)
+    for _ in range(2):
+        window._tell("past", person=ME, trades=[mitten])
+        assert items(page) == ["Single Mitten", "Moai", "Warm Scarf"]
+    window._tell("past", person=BOB, trades=[past(9, "seller", "Moai")])
+    window._tell("opened", person=ME, done=3, collected=0)
     show(window)
-    assert len(asked) == 4
+    assert len(asked) == 1 and len(page.grid.items) == 3
 
 
-def test_it_can_not_be_reached(window, asked):
+def test_the_next_time_it_is_there_at_once(make_window, asked):
+    def start(person=ME):
+        window = make_window()
+        window.account.put(person)
+        return window, window.profile
+
+    window, page = start()
+    window._tell("opened", person=ME, done=2, collected=0)
+    answer(window, done=2, trades=TRADES)
+    again, page = start()
+    assert items(page) == ["Moai", "Warm Scarf"] and page.card.values["Since"] == "9 December 2026"
+    again._prepare()
+    until(lambda: {row for row, _ in (key for key in page.grid._drawn if isinstance(key, tuple))} == set(page.grid.items))  # also before you open it
+    again._tell("opened", person=ME, done=2, collected=0)
+    show(again)
+    assert len(asked) == 1
+
+    # Without a line nobody said whether that is still right. So when you open it, it asks that once.
+    other, page = start()
+    for _ in range(2):
+        show(other)
+        other.user.tabs.go(0)
+    assert asked[1:] == [("Zoë", TRADES[0]["at"])] and items(page) == ["Moai", "Warm Scarf"]
+    answer(other, done=2, trades=TRADES[:1], whole=False)
+    show(other)
+    assert len(asked) == 2
+
+    # Somebody else doesn't see it, and who logs out takes it along
+    other, page = start(BOB)
+    assert page.grid.items == [] and page.grid.words == page.LOOKING
+    other, page = start()
+    assert len(page.grid.items) == 2
+    other.account.put(None)
+    other, page = start()
+    assert page.grid.items == [] and files.saved("trades") == "{}"
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", "5", '{"person": "4815"}', '{"person": "4815", "since": 5, "done": 1, "trades": [3]}', '{"person": "4815", "since": 5, "done": 1, "trades": [{"id": 5}]}'])
+def test_a_file_that_can_not_be_read(window, asked, text):
+    files.save("trades", text)
+    window.account.put(ME)
+    assert window.profile.grid.items == [] and window.profile.grid.words == window.profile.LOOKING
+    window._tell("opened", person=ME, done=0, collected=0)
+    assert asked == [("Zoë", 0)]
+
+
+def test_something_is_not_there_anymore(window, asked):
+    """Then it gets everything again."""
+    page = window.profile
+    window.account.put(ME)
+    window._tell("opened", person=ME, done=2, collected=0)
+    answer(window, done=2, trades=TRADES)
+    window._tell("opened", person=ME, done=1, collected=0)
+    answer(window, done=1, trades=[], whole=False)
+    assert asked == [("Zoë", 0), ("Zoë", TRADES[0]["at"]), ("Zoë", 0)] and len(page.grid.items) == 2
+    answer(window, done=1, trades=TRADES[1:])
+    assert items(page) == ["Warm Scarf"] and len(asked) == 3
+
+
+def test_only_the_newest_ones(window, asked):
+    many = [past(number, "seller", "Moai") for number in range(1, 251)]  # the first one is the newest
+    page = window.profile
+    window.account.put(ME)
+    window._tell("opened", person=ME, done=250, collected=0)
+    answer(window, done=250, trades=many[:200])
+    new = past(500, "buyer", "Saturn") | {"at": NOON + 60}
+    window._tell("opened", person=ME, done=251, collected=0)
+    answer(window, done=251, trades=[new, many[0]], whole=False)
+    assert len(asked) == 2 and len(page.grid.items) == 200 and items(page)[:2] == ["Saturn", "Moai"] and page._past[-1]["id"] == 199
+
+
+def test_it_can_not_be_reached(window, asked, drawn):
     window.account.put(ME)
     show(window)
     page = window.profile
@@ -140,23 +250,28 @@ def test_it_can_not_be_reached(window, asked):
     window.user.tabs.go(0)
     show(window)
     assert len(asked) == 2  # right away
-    page.on_account(ME, int(NOON), TRADES)
+    answer(window, done=2, trades=TRADES)
+    window._tell("opened", person=ME, done=3, collected=0)
+    drawn.clear()
     page.on_no_account(ME)
-    assert len(page.grid.items) == 2 and page.card.values["Since"] == "9 December 2026"  # what was there stays
+    assert len(page.grid.items) == 2 and page.card.values["Since"] == "9 December 2026" and drawn == []  # what was there stays
+    window.user.tabs.go(0)
+    show(window)
+    assert len(asked) == 4
 
 
 def test_somebody_else_logs_in(window, asked):
     window.account.put(ME)
     show(window)
     page = window.profile
-    page.on_account(ME, int(NOON), TRADES)
+    answer(window, done=2, trades=TRADES)
     window.account.put(BOB)
-    assert asked == ["Zoë", "Bob"] and page.grid.items == [] and page.card.values["Name"] == "Bob" and page.card.values["Since"] == "\u2026"
-    page.on_account(ME, int(NOON), TRADES)  # too late
+    assert asked == [("Zoë", 0), ("Bob", 0)] and page.grid.items == [] and page.card.values["Name"] == "Bob" and page.card.values["Since"] == "\u2026"
+    answer(window, done=2, trades=TRADES)  # too late
     page.on_no_account(ME)
     assert page.grid.items == [] and page.grid.words == page.LOOKING
     window.account.put(None)
-    page.on_account(BOB, int(NOON), TRADES)
+    answer(window, BOB, done=2, trades=TRADES)
     assert page.grid.items == [] and not page.card.isVisible()
 
 
@@ -166,8 +281,7 @@ def test_everything_fits(window, asked, wide, high):
     window.account.put(ME._replace(name="W" * 20, username="w" * 20))
     show(window)
     page, long = window.profile, {"name": "W" * 20, "username": "w" * 20}
-    page.on_account(ME, int(NOON), [one | long for one in TRADES])
-    QApplication.processEvents()
+    answer(window, done=2, trades=[one | long for one in TRADES])
     inside, card, grid = page._inside, page.card, page.grid
     assert card.x() == card.y() == 0 and card.geometry().bottom() < inside.height()  # who you are is at the left
     assert card.geometry().right() < grid.x() and grid.geometry().right() == inside.rect().right() and grid.width() > card.width()

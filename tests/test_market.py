@@ -56,6 +56,7 @@ class Practice(Cloudflare):
         self.version, self.offers, self.letters, self.no, self.online = 1, [], [], None, []
         self.sold, self.unknown, self.graphs = {}, [], []  # what items sold for, what nobody knows the worth of, and which ones somebody looked at
         self.kept = None  # as a dict it gives everybody the same answers, like Cloudflare does for some seconds
+        self.before: dict[int, list[dict]] = {}  # what was in the Market in the versions that somebody got
 
     def answer(self, way, path, key, letter):
         same = way == "GET" and not key and self.kept is not None
@@ -65,6 +66,16 @@ class Practice(Cloudflare):
         if same:
             self.kept[path] = said
         return said
+
+    def different(self, after):
+        """What changed since that version, or everything when nobody knows that one."""
+        known = {one["id"]: one for one in self.before.get(after, ())}
+        self.before[self.version] = list(self.offers)
+        if after == self.version:
+            return {}
+        new = [one for one in self.offers if known.get(one["id"]) != one]
+        kinds = {name: [{k: v for k, v in one.items() if k != "buying"} for one in new if one.get("buying", False) == buying] for name, buying in (("offers", False), ("wanted", True))}
+        return kinds | ({"gone": [*(known.keys() - {one["id"] for one in self.offers})]} if after in self.before else {})
 
     def new_answer(self, way, path, key, letter):
         asked = urllib.parse.urlsplit(path)
@@ -78,9 +89,7 @@ class Practice(Cloudflare):
         self.wait.wait(10)
         about = dict(urllib.parse.parse_qsl(asked.query))
         if way == "GET":
-            new = int(about["version"]) != self.version
-            kinds = {name: [{k: v for k, v in one.items() if k != "buying"} for one in self.offers if one.get("buying", False) == buying] for name, buying in (("offers", False), ("wanted", True))}
-            return 200, json.dumps({"version": self.version, "online": self.online} | (kinds if new else {})).encode()
+            return 200, json.dumps({"version": self.version, "online": self.online} | self.different(int(about["after"]))).encode()
         person = self.keys.get(key)
         if not person:
             return 401, b'{"error": "log in again"}'
@@ -236,7 +245,7 @@ def test_what_is_in_the_market(cloudflare, turn_on):
     assert cloudflare.asked == []  # only when you want to see it
     cloudflare.offers = OFFERS + WANTED
     page = show(window, 3)
-    assert cloudflare.asked == ["GET /market?version=0"]
+    assert cloudflare.asked == ["GET /market?after=0"]
     assert numbers(page) == [] and rows(page).words == "Click a sticker to see its listings."
     assert page.listings.kinds.names == ["Want to sell", "Want to buy"] and page.listings.add.isVisible() and not page.listings.graph.isVisible()
     window.stickers.prepare()
@@ -279,11 +288,11 @@ def test_search_in_it(cloudflare, turn_on):
     cloudflare.offers = OFFERS + WANTED
     window = turn_on()
     page = show(window, 3)
-    assert search(page, "moai") == [1, 2] and list(map(name_of, page.grid.items)) == ["Moai"]
+    assert search(page, "moai") == [2, 1] and list(map(name_of, page.grid.items)) == ["Moai"]
     assert [group.name for _, group in page.grid.bars] == ["Cub Skins", "Hive Skins", "Vouchers", "Stickers"]  # those stay
     assert search(page, "moai zoë") == [2] and search(page, "KAZOO") == [3]  # who wants one for it
     assert search(page, "offline star sign") == [4] and search(page, "cub skin") == [3]
-    assert search(page, "bob") == [1, 3, 4] and list(map(name_of, page.grid.items)) == ["Brown Cub Skin", "Offline Voucher", "Moai"]  # what he has
+    assert search(page, "bob") == [4, 3, 1] and list(map(name_of, page.grid.items)) == ["Brown Cub Skin", "Offline Voucher", "Moai"]  # what he has
     assert search(page, "nothing like this") == [] and page.listings.grid.words == page.grid.words == "Nothing found for \u201cnothing like this\u201d."
     search(page, "zoë")
     pick(page.grid, "Moai")
@@ -302,12 +311,12 @@ def test_what_a_listing_says(cloudflare, turn_on, monkeypatch):
     window = turn_on()
     page = show(window, 3)
     grid = rows(page)
-    assert search(page, "o") == [1, 2, 3, 4, 7]
+    assert search(page, "o") == [7, 4, 3, 2, 1]  # the newest first
     assert "Brown Cub Skin" in " ".join(written_in(grid, 3)) and "x3" in written_in(grid, 4)
     assert {"2x Kazoo", "Red X", "Bob", "0", "1 minute ago", "Buy", "Make an offer"} <= set(written_in(grid, 3))
     order = ["Price:", "1 Star Sign", "Honey King", "27", "@hk_2016 \u2022 1 minute ago"]
     assert [text for text in written_in(grid, 7) if text in order] == order
-    assert [row.offer.online for row in grid.items] == [False, False, False, False, True]
+    assert [row.offer.online for row in grid.items] == [True, False, False, False, False]
     page.listings.kinds.go(1)
     assert {"4 Star Signs", "Eve", "Sell yours", "x2"} <= set(written_in(grid, 11)) and "8" in written_in(grid, 12)
     page = show(window, 3, 1)
@@ -477,9 +486,10 @@ def test_it_looks_again(cloudflare, turn_on, monkeypatch):
     show(window, 4), show(window, 3)
     assert len(cloudflare.asked) == 1, "not every time that you open a tab"
     cloudflare.offers, cloudflare.version = [offer(500, "Moai", 1000), *cloudflare.offers], 2
+    window.shop._looked -= 60
     window.shop._clock.timeout.emit()  # after a minute
     settle()
-    assert cloudflare.asked[-1] == "GET /market?version=1" and len(rows(page).items) == 202
+    assert cloudflare.asked[-1] == "GET /market?after=1" and len(rows(page).items) == 202
     assert (bar.value(), left.value(), page.chosen.name) == (700, was, "Moai") and was > 0  # you don't lose where you were
     window.tabs.go(0)
     count = len(cloudflare.asked)
@@ -495,7 +505,7 @@ def test_the_same_answer_for_everybody(cloudflare, turn_on):
     log_in(window)
     collect(window, SPICY, MANY)
     page = show(window, 3, 2)
-    assert list(cloudflare.kept) == ["/market?version=0"] and names(page) == []
+    assert list(cloudflare.kept) == ["/market?after=0"] and names(page) == []
     for new in (True, False):  # put it there, and then change it
         if new:
             page.listings.add.click()
@@ -507,8 +517,8 @@ def test_the_same_answer_for_everybody(cloudflare, turn_on):
         click(form.card, "sell")
         assert names(page) == ["Moai"] and window.shop.stall.version == cloudflare.version
     assert page.grid.items[0].offer.signs == 2 and len(cloudflare.kept) == 1
-    old = json.loads(cloudflare.kept["/market?version=0"][1])
-    window._on_market(old["version"], old["offers"], {"99"})  # somebody asked this before that, and it comes now
+    old = json.loads(cloudflare.kept["/market?after=0"][1])
+    window._on_market(old | {"from": 0, "online": [99]}, newest=False)  # somebody asked this before that, and it comes now
     assert names(page) == ["Moai"] and window.shop.stall.version == cloudflare.version and any(one.online for one in window.shop.stall.offers if one.seller == "99")
     assert said(window) == ("Your offer is changed",)  # and not that it's gone
     press(page.grid, 101, "out")
@@ -711,7 +721,7 @@ def test_back_and_forth(cloudflare, turn_on):
         assert not isinstance(window.focusWidget(), QPushButton)  # the space bar would press it
     pick(page.grid, "Warm Scarf")
     assert card.get("Beequip") == "Warm Scarf" and not card.searches and numbers(page) == [5]
-    window._on_market(2, KAZOOS[:4], set())  # something new while you're choosing
+    window._on_market({"version": 2, "offers": KAZOOS[:4]})  # something new while you're choosing
     assert card.isVisible() and numbers(page) == [] and page.listings.grid.words == "Nobody sells Warm Scarf now."
     page.search.entry.setText("warm")
     assert card.isVisible()
@@ -1008,7 +1018,7 @@ def test_listing_it_again(monkeypatch):
     monkeypatch.setattr(cloud, "_say", lambda *letter: asked.append(letter) or {"id": 5, "left": 540})
     REAL["list_again"](ME, 5, lambda what, **more: told.append((what, more)))
     until(lambda: told)
-    assert asked == [("POST", "/market", ME.key, {"again": 5})] and told == [("offered", {"sale": None, "left": 540})]
+    assert asked == [("POST", "/market", ME.key, {"again": 5})] and told == [("offered", {"sale": None, "left": 540, "out": 0})]
 
 
 def test_taking_it_out(cloudflare, turn_on, monkeypatch):
@@ -1470,7 +1480,8 @@ def test_what_you_have():
     assert unknown.lacks([Part("", 5), Part("Moai", 9), Part("Lei")]) == (2,)  # it never looked in the Sticker Book
     stall = market.Stall()
     stall.me = "4815"
-    stall.put(1, [offer(1, "Moai", 1, amount=2, seller="4815"), offer(2, "Kazoo", 1, about=on(hive[2, 0]), seller="4815"), offer(3, "Kazoo", 1, about=on(hive[0, 0]))])
+    yours = [offer(1, "Moai", 1, amount=2, seller="4815"), offer(2, "Kazoo", 1, about=on(hive[2, 0]), seller="4815")]
+    stall.put({"version": 1, "offers": [*yours, offer(3, "Kazoo", 1, about=on(hive[0, 0]))]})
     left = stall.unsold(have)
     assert left.book == {"Moai": 1, "Leo Star Sign": 2, "Aries Star Sign": 3} and of_all(left.beequips) == [1, 4, 1]
 
@@ -1505,5 +1516,5 @@ def test_escape(cloudflare, turn_on):
 def test_how_long_ago():
     stall = market.Stall()
     for age, words in ((0, "Just now"), (59, "Just now"), (61, "1 minute ago"), (3599, "59 minutes ago"), (7300, "2 hours ago"), (90_000, "1 day ago"), (900_000, "10 days ago")):
-        stall.put(1, [offer(1, "Moai", age=age)])
+        stall.put({"version": 1, "offers": [offer(1, "Moai", age=age)]})
         assert stall.ago(stall.offers[0]) == words

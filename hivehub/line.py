@@ -1,7 +1,8 @@
 """The line to Cloudflare. It's there as long as HiveHub is open and you are logged in.
 
-Over it comes at once what happens with your trades, and that there is a newer version of HiveHub (worker/switchboard.js). And as
-long as it's there, other people see in the Market that you have HiveHub open.
+Everything that is new comes over it at once: what happens with your trades, what changes in the Market, whether your account has
+something that isn't here yet, and that there is a newer version of HiveHub (worker/switchboard.js). So nothing of that has to be
+asked again and again. And as long as it's there, other people see in the Market that you have HiveHub open.
 """
 from __future__ import annotations
 
@@ -54,9 +55,9 @@ class _Talk(threading.Thread):
     QUIET, PATIENCE = 60, 20  # seconds without a word before it says something itself, and that it waits for an answer
     AGAIN, MOST = 2, 120  # seconds before it tries it again, the first time and at most
 
-    def __init__(self, person: Person, tell: Callable[..., None]) -> None:
+    def __init__(self, person: Person, tell: Callable[..., None], market: Callable[[], int]) -> None:
         super().__init__(name="line", daemon=True)
-        self._person, self._tell = person, tell
+        self._person, self._tell, self._market = person, tell, market
         self._over = threading.Event()
         self._line: websocket.WebSocket | None = None
 
@@ -70,9 +71,11 @@ class _Talk(threading.Thread):
         wait = self.AGAIN
         while not self._over.is_set():
             try:
-                self._line = dial(f"{cloud.ADDRESS}/line?version={files.version()[0]}", self._person.key, self.PATIENCE)
+                has = f"version={files.version()[0]}&market={self._market()}"  # so that it only gets what is new
+                self._line = dial(f"{cloud.ADDRESS}/line?{has}", self._person.key, self.PATIENCE)
                 log.info("There is a line")
                 wait = self.AGAIN
+                self._tell("line", person=self._person, there=True)
                 self._listen()
             except websocket.WebSocketBadStatusException as problem:
                 if problem.status_code == 401:
@@ -80,11 +83,14 @@ class _Talk(threading.Thread):
                     self._tell("key_ended", person=self._person)
                     return
                 log.info("There is no line: %s", problem)
-            except (websocket.WebSocketException, OSError, ValueError) as problem:
+            except (websocket.WebSocketException, OSError, ValueError, TypeError) as problem:
                 if not self._over.is_set():
                     log.info("There is no line: %r", problem)
             finally:
-                self._close()
+                if self._line:
+                    self._close()
+                    if not self._over.is_set():
+                        self._tell("line", person=self._person, there=False)
             self._over.wait(wait * random.uniform(1, 1.5))  # so that not everybody comes back at the same moment
             wait = min(self.MOST, wait * 2)
 
@@ -106,6 +112,12 @@ class _Talk(threading.Thread):
             words = {} if said == "pong" else json.loads(said)
             if "trades" in words:  # and `you` is how you stand in the Market, when there is something to say about that
                 self._tell("trades", person=self._person, trades=list(words["trades"]), you=dict(words.get("you") or {}))
+            if "past" in words:
+                self._tell("past", person=self._person, trades=list(words["past"]))
+            if "done" in words:  # only the first time
+                self._tell("opened", person=self._person, done=int(words["done"]), collected=int(words.get("collected") or 0))
+            if "market" in words:
+                self._tell("changed", said=dict(words["market"]))
             if "newest" in words:
                 self._tell("newest", said=words["newest"])
 
@@ -116,20 +128,22 @@ class _Talk(threading.Thread):
 
 
 class Line:
-    def __init__(self, tell: Callable[..., None]) -> None:
-        self._tell = tell
+    def __init__(self, tell: Callable[..., None], market: Callable[[], int] = lambda: 0) -> None:
+        """`market` gives which version of the Market is here already."""
+        self._tell, self._market = tell, market
         self._talk: _Talk | None = None
         self._person: Person | None = None
 
-    def follow(self, person: Person | None) -> None:
-        """Somebody logged in or out, or it's the same person with another picture."""
+    def follow(self, person: Person | None) -> bool:
+        """Somebody logged in or out, or it's the same person with another picture. Gives whether it's another line now."""
         if (person and person.key) == (self._person and self._person.key):
-            return
+            return False
         self.hang_up()
         self._person = person
         if person:
-            self._talk = _Talk(person, self._tell)
+            self._talk = _Talk(person, self._tell, self._market)
             self._talk.start()
+        return True
 
     def hang_up(self) -> None:
         if self._talk:

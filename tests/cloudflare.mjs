@@ -12,37 +12,53 @@ let clock = Date.now(); // this one stands still, until a test says how much lat
 Date.now = () => clock;
 
 class Statement {
-  constructor(statement, values = []) {
-    Object.assign(this, { statement, values });
+  constructor(db, words, statement, values = []) {
+    Object.assign(this, { db, words, statement, values });
   }
   bind(...values) {
-    return new Statement(this.statement, values);
-  }
-  async first() {
-    return this.statement.get(...this.values) ?? null;
+    return new Statement(this.db, this.words, this.statement, values);
   }
   async all() {
-    return { results: this.statement.all(...this.values).map((row) => ({ ...row })) };
+    this.db.asked.push([this.words]);
+    return this.db.does(this);
   }
   async run() {
-    const { changes, lastInsertRowid } = this.statement.run(...this.values);
-    return { meta: { changes: Number(changes), last_row_id: Number(lastInsertRowid) } };
+    return this.all();
+  }
+  async first() {
+    return (await this.all()).results[0] ?? null;
   }
 }
 class Database {
   sqlite = new DatabaseSync(':memory:');
+  asked = []; // every trip to it, with what was asked in that one
   constructor(name) {
     const tables = new URL(`../migrations/${name}/`, import.meta.url);
     this.sqlite.exec('PRAGMA foreign_keys = ON');
     for (const file of readdirSync(tables).sort()) this.sqlite.exec(readFileSync(new URL(file, tables), 'utf8'));
   }
   prepare(words) {
-    return new Statement(this.sqlite.prepare(words));
+    return new Statement(this, words, this.sqlite.prepare(words));
   }
+  does({ statement, values }) {
+    const count = () => this.sqlite.prepare('SELECT total_changes() AS changes, last_insert_rowid() AS last_row_id').get();
+    const before = count();
+    const results = statement.all(...values).map((row) => ({ ...row }));
+    const { changes, last_row_id } = count();
+    return { results, meta: { changes: changes - before.changes, last_row_id } };
+  }
+  /** All of them, or none when one of them doesn't work. */
   async batch(statements) {
-    const results = [];
-    for (const one of statements) results.push(await one.run());
-    return results;
+    this.asked.push(statements.map(({ words }) => words));
+    this.sqlite.exec('BEGIN');
+    try {
+      const results = statements.map((one) => this.does(one));
+      this.sqlite.exec('COMMIT');
+      return results;
+    } catch (problem) {
+      this.sqlite.exec('ROLLBACK');
+      throw problem;
+    }
   }
   rows(table) {
     return this.sqlite.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row }));
@@ -113,6 +129,7 @@ class Lines {
     get: async (name) => this.written.get(name),
     put: async (name, what) => void this.written.set(name, structuredClone(what)),
     setAlarm: async (at) => void (this.alarm = at),
+    getAlarm: async () => this.alarm,
   };
   setWebSocketAutoResponse() {}
   acceptWebSocket(line, tags) {
@@ -147,9 +164,10 @@ export async function later(env, seconds) {
     await env.board.alarm();
   }
 }
-/** Opens HiveHub on a computer. Gives the end of the line that is there. Old versions don't say which one they are. */
-export async function open(env, key, version) {
-  const address = `https://hivehub.test/line${version ? `?version=${version}` : ''}`;
+/** Opens HiveHub on a computer. Gives the end of the line that is there. Old versions don't say which one they are. `market` is the
+ * version of the Market that it still has. */
+export async function open(env, key, version, market) {
+  const address = `https://hivehub.test/line?${new URLSearchParams({ ...(version && { version }), ...(market !== undefined && { market }) })}`;
   const answer = await worker.fetch(new Request(address, { headers: { Authorization: `Bearer ${key}`, Upgrade: 'websocket' } }), env);
   return answer.webSocket ?? answer.status;
 }

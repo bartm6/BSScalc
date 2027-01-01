@@ -127,7 +127,7 @@ def test_what_is_saved_about_you(window, browser, app):
     click(window.account.button)
     window._login.tell("logged_in", login=window._login, person=ME)
     app.processEvents()
-    assert set(saved()) == {"number", "name", "username", "picture", "key", "avatar"}
+    assert set(saved()) == {"number", "name", "username", "picture", "key", "avatar", "shown"}
     assert ME.key not in files.saved("user") and safe.unlock(saved()["key"]) == ME.key
 
 
@@ -146,7 +146,7 @@ def account_text() -> str:
 
 
 def test_you_are_still_there_the_next_time(make_window, app):
-    first, me = make_window(), ME._replace(avatar=head("#1E1EC8"))
+    first, me = make_window(), ME._replace(avatar=head("#1E1EC8"), shown=("https://roblox.test/head.png", "https://roblox.test/avatar.png"))
     first.account.put(me)
     first._save_account()
     second = make_window()

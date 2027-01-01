@@ -6,7 +6,7 @@
  */
 import { now } from './logins.js';
 import { isItem, isSign, starsIn } from './market.js';
-import { answer, lasts, no } from './talk.js';
+import { IN, answer, lasts, no } from './talk.js';
 
 const SOLD = 500; // trades in a graph, the newest ones
 const SAME = 60; // so many seconds everybody gets the same answer
@@ -15,8 +15,11 @@ const COUNTS = 0.2; // so much a new trade counts for what an item is worth. Of 
 /** Where to look what this is worth. More stars make another price, so of a beequip it's the ones with as many stars first. */
 const keysOf = (item, about) => (about ? [`${item} ${starsIn(about)}`, item] : [item]);
 
-async function everything(env) {
-  const { results } = await env.MARKET.prepare('SELECT item, signs FROM worth').all();
+/** What is known about these things in a price. */
+async function worthsOf(env, wants) {
+  const keys = wants.filter(([name]) => !isSign(name)).flatMap(([name, , about]) => keysOf(name, about));
+  if (!keys.length) return new Map();
+  const { results } = await env.MARKET.prepare(`SELECT item, signs FROM worth WHERE item ${IN('?1')}`).bind(JSON.stringify(keys)).all();
   return new Map(results.map(({ item, signs }) => [item, signs]));
 }
 
@@ -28,23 +31,21 @@ function worthOf({ signs, wants }, known) {
   return wants.every((one) => each(one, known) !== undefined) ? wants.reduce((sum, one) => sum + one[1] * each(one, known), signs) : null;
 }
 
-/** This trade is done. Gives what to do in the database, to remember what it was worth. */
+/** This trade is done. Gives what it was worth, or null when nobody knows that, and what to do in the database to remember that. */
 export async function counted(env, trade) {
-  if (trade.seller === trade.buyer && !env.TESTING) return [];
+  if (trade.seller === trade.buyer && !env.TESTING) return [null, []];
   try {
-    const worth = worthOf({ signs: trade.signs, wants: JSON.parse(trade.wants) }, await everything(env));
-    if (worth === null) return [];
+    const wants = JSON.parse(trade.wants);
+    const worth = worthOf({ signs: trade.signs, wants }, await worthsOf(env, wants));
+    if (worth === null) return [null, []];
     const count = env.MARKET.prepare(
       `INSERT INTO worth (item, signs, trades) VALUES (?1, ?2, 1)
          ON CONFLICT (item) DO UPDATE SET trades = trades + 1, signs = signs + (?2 - signs) * MAX(${COUNTS}, 1.0 / (trades + 1))`,
     );
-    return [
-      env.MARKET.prepare('UPDATE trades SET worth = ?2 WHERE id = ?1').bind(trade.id, worth),
-      ...keysOf(trade.item, JSON.parse(trade.about)).map((key) => count.bind(key, worth / trade.amount)),
-    ];
+    return [worth, keysOf(trade.item, JSON.parse(trade.about)).map((key) => count.bind(key, worth / trade.amount))];
   } catch (problem) {
     console.error(problem);
-    return [];
+    return [null, []];
   }
 }
 
@@ -62,7 +63,7 @@ export async function prices(request, env) {
     .all();
   const trades = results.map((one) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) }));
   // When they traded, nobody knew what something in it was worth. By now that can be different.
-  const known = trades.some(({ worth }) => worth === null) ? await everything(env) : new Map();
+  const known = await worthsOf(env, trades.flatMap(({ worth, wants }) => (worth === null ? wants : [])));
   for (const one of trades) one.worth ??= worthOf(one, known);
   const sold = trades
     .filter(({ worth }) => worth !== null)

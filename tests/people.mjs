@@ -9,8 +9,9 @@ const KAZOOS = [BAD, GOOD, GOOD].map((on, i) => ({ Column: i + 1, Row: 1, Bee: '
 export const THEIRS = { age: 0, hive: KAZOOS, book: { 'Leo Star Sign': 60, 'Aries Star Sign': 40 }, stack: null };
 export const [BOB, EVE] = [{ sub: '99', name: 'Bob', preferred_username: 'bob' }, { sub: '66', name: 'Eve', preferred_username: 'eve' }];
 export const [ONE, TWO, THREE] = ['1', '2', '3'].map((n) => `${n.repeat(8)}-7305-47c7-9d91-99c28a68b336`);
-/** What somebody heard last over their line. */
-export const last = (line) => line.heard.at(-1).trades;
+/** What somebody heard over their line about their own trades. What changes in the Market comes over it too. */
+export const heard = (line) => line.heard.filter(({ trades }) => trades);
+export const last = (line) => heard(line).at(-1).trades;
 
 /** Zoë sells a Moai and a Warm Scarf. Bob and Eve are logged in too, and they have enough to buy that. */
 export async function market(more) {

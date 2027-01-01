@@ -246,10 +246,19 @@ def test_another_program_has_the_place(there, told, login):
 
 
 def test_a_new_look(there, told):
+    """It only gets a picture when that is in another place than the last time."""
     person = roblox.Person("4815", "Zoë", "zoe_bees", OLD)
     roblox.look_again(person, lambda name, **details: told.append((name, details)))
     until(lambda: told)
-    assert told == [("picture", {"person": person._replace(picture=PNG, avatar=WHOLE)})]
+    places = f"{there.address}/head.png", f"{there.address}/avatar.png"
+    now = person._replace(picture=PNG, avatar=WHOLE, shown=places)
+    assert told == [("picture", {"person": now})]
+    for before, pictures in ((now, []), (now._replace(avatar=OLD, shown=(places[0], "somewhere else")), ["/avatar.png"]), (now._replace(picture=b""), ["/head.png"])):
+        told.clear(), there.asked.clear()
+        roblox.look_again(before, lambda name, **details: told.append((name, details)))
+        until(lambda: over("picture"))
+        assert there.asked == ["/users/avatar-headshot", *pictures[:1] * ("/head.png" in pictures), "/users/avatar", *pictures[:1] * ("/avatar.png" in pictures)]
+        assert told == ([("picture", {"person": now})] if pictures else [])
 
 
 def test_only_one_of_your_pictures_works(there, told):
@@ -257,12 +266,13 @@ def test_only_one_of_your_pictures_works(there, told):
     person = roblox.Person("4815", "Zoë", "zoe_bees", OLD, avatar=OLD)
     roblox.look_again(person, lambda name, **details: told.append((name, details)))
     until(lambda: told)
-    assert told == [("picture", {"person": person._replace(avatar=WHOLE)})]
+    assert told == [("picture", {"person": person._replace(avatar=WHOLE, shown=("", f"{there.address}/avatar.png"))})]
 
 
 @pytest.mark.parametrize("broken", [set(), {"/users/avatar-headshot", "/users/avatar"}, {"/head.png", "/avatar.png"}])
 def test_no_news_when_it_looks_the_same_or_there_is_no_internet(there, told, broken):
     there.broken = broken
-    roblox.look_again(roblox.Person("4815", "Zoë", "zoe_bees", PNG, avatar=WHOLE), lambda *_, **__: told.append("something"))
+    places = (f"{there.address}/head.png", f"{there.address}/avatar.png") if not broken else ("", "")
+    roblox.look_again(roblox.Person("4815", "Zoë", "zoe_bees", PNG, avatar=WHOLE, shown=places), lambda *_, **__: told.append("something"))
     until(lambda: over("picture"))
     assert told == []

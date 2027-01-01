@@ -35,6 +35,7 @@ HIVE, COLLECTABLES, CHARACTER, MARKET, USER = range(5)
 EDGE, GAP, ABOVE = 14, 12, 120  # the room around everything, between two parts, and what is above the hive
 STEPS = 20  # so many things in the hive can be undone
 FRESH = 60  # seconds. After that, Load hive asks your account again whether there is something newer
+SOON, LATER = 5_000, 5 * 60_000  # milliseconds to wait for your line, and when your account can't be reached now
 WAIT = 1.0  # seconds between the overlay that goes to the side and the start of the macro
 
 
@@ -176,7 +177,7 @@ class Window(QWidget):
         self.shop = Shop(self.account, self.mine, game, tell, self._sync)
         self.shop.says.connect(lambda title, detail, good: self.notice.say(title, detail, colour=theme.BLUE if good else theme.RED))
         self.shop.opened.connect(lambda: self.tabs.go(MARKET))
-        self._on_market, self._on_no_market = self.shop.on_market, self.shop.on_no_market
+        self._on_market, self._on_no_market, self._on_changed = self.shop.on_market, self.shop.on_no_market, self.shop.on_changed
         self._on_offered, self._on_not_offered = self.shop.on_offered, self.shop.on_not_offered
         self._on_prices = self._on_no_prices = self.shop.on_prices
         self._on_trades, trades = self.shop.on_trades, self.shop.trades
@@ -187,7 +188,6 @@ class Window(QWidget):
         self.shop.follow(self.your_beequips, self.your_stickers)
         self.profile = Profile(three, tell)
         self.account.changed.connect(self.profile.put)
-        self.shop.over.connect(self.profile.renew)
         self._on_account, self._on_no_account = self.profile.on_account, self.profile.on_no_account
         self.user = Section(
             ("Beequips", self.your_beequips, self.your_beequips.search),
@@ -210,7 +210,7 @@ class Window(QWidget):
         self._saver.timeout.connect(self._save_hive)
         self._ahead = QTimer(self, interval=300, singleShot=True)
         self._ahead.timeout.connect(self._prepare)
-        self._later = QTimer(self, interval=5 * 60_000, singleShot=True)  # for when your account can't be reached now
+        self._later = QTimer(self, singleShot=True)  # until it asks your account whether there is something newer
         self._later.timeout.connect(self._sync)
         self.hive.changed.connect(self._on_hive)
         self.tabs.changed.connect(self._show_tab)
@@ -243,7 +243,7 @@ class Window(QWidget):
         self.shop.on_account()
         if self.account.person:
             roblox.look_again(self.account.person, tell)
-            self._sync()
+            self._catch_up()
         self._show_tab(HIVE)
         self._runner.warm_up()
         self._watch.start()
@@ -513,6 +513,34 @@ class Window(QWidget):
             self._asked = time.monotonic()
             cloud.sync(self.account.person, self.mine, self._tell)
 
+    def _catch_up(self) -> None:
+        """Brings what your account doesn't have yet. Whether it has something newer comes over your line, and without one it asks that."""
+        if self.mine.is_new_for(self.account.person.number):
+            self._sync()
+        else:
+            self._later.start(SOON)
+
+    def _on_line(self, person: roblox.Person, there: bool) -> None:
+        if self._is_you(person):
+            self.shop.on_line(there)
+            self.updates.told = there
+
+    def _on_opened(self, person: roblox.Person, done: int, collected: int) -> None:
+        """What your line says first: how many trades you did, and when the newest of what you collected is from."""
+        if not self._is_you(person):
+            return
+        self.profile.on_opened(done)
+        self._later.stop()
+        self._asked = time.monotonic()
+        if self.mine.is_new_for(person.number) or collected != (self.mine.saved if self.mine.is_of(person.number) else -1):
+            self._sync()
+
+    def _on_past(self, person: roblox.Person, trades: list[dict]) -> None:
+        """You did these trades just now."""
+        if self._is_you(person):
+            self.profile.on_past(trades)
+            self.shop.on_past({str(one.get("item")) for one in trades})
+
     def _on_synced(self, person: roblox.Person, when: float, collected: int, things: dict | None) -> None:
         if not self._is_you(person) or self._playing or when != self.mine.when:
             return  # by now something else is going on, and that asks it again
@@ -525,7 +553,7 @@ class Window(QWidget):
         self.shop.on_collected()
 
     def _on_not_synced(self) -> None:
-        self._later.start()
+        self._later.start(LATER)
 
     def _on_key_ended(self, person: roblox.Person) -> None:
         if self._is_you(person):
@@ -555,7 +583,7 @@ class Window(QWidget):
         self.account.put(person)
         self._save_account()
         roblox.look_again(person, self._tell)  # for the rest of your avatar
-        self._sync()
+        self._catch_up()
         if not self._playing:
             self.notice.say(f"Hi {person.name}!", colour=theme.BLUE)
             self._come_forward()
@@ -582,7 +610,8 @@ class Window(QWidget):
 
     def _save_account(self) -> None:
         self._save("user", self.account.saved())
-        self.shop.on_account()
+        if self.shop.on_account():
+            self.updates.told = False  # until the new one is there
 
     # ---------------------------------------------------------- a newer version
 

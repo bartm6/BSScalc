@@ -1,7 +1,7 @@
 """Finds a newer version of the program, and puts it in the place of this one when you want that.
 
-`npm run deploy` makes a release on GitHub with two files in it: the program, and version.json that tells about it. When you're
-logged in, Cloudflare says what is in that last one as soon as it's there. Otherwise this finds it on GitHub.
+`npm run deploy` makes a release on GitHub with two files in it: the program, and version.json that tells about it. As long as there
+is a line, Cloudflare says what is in that last one as soon as it's there. Otherwise this finds it on GitHub.
 """
 from __future__ import annotations
 
@@ -126,16 +126,17 @@ def start_again() -> None:
 
 
 class Updates:
-    """When you're logged in, you hear about a new version at once. It also looks for one itself: when the program starts, every 2
-    minutes after that, and when you come back to its window."""
+    """With a line you hear about a new version at once, so then it only looks for one itself to be sure: when the program starts, and
+    once an hour. Without a line it does that every 2 minutes, and when you come back to its window."""
 
-    EVERY, SOONEST = 120, 20  # seconds. The second one is for when you switch between windows a lot
+    EVERY, SOONEST, SURE = 120, 20, 3600  # seconds. The second one is for when you switch between windows a lot
 
     def __init__(self, version: str, tell: Callable[..., None]) -> None:
         self._version, self._tell = version, tell
         self.found: dict | None = None  # the newer version
         self.looked: float | None = None  # when the last search worked
         self.busy = False
+        self.told = False  # whether there is a line
         self._tried = 0.0  # when the last search was, also when that one didn't work
         self._stop = threading.Event()
         self._hurry = threading.Event()  # don't wait any longer
@@ -176,7 +177,7 @@ class Updates:
             if self._stop.is_set():
                 return
             pause = self.EVERY
-            if self.busy:
+            if self.busy or (self.told and self._tried and time.monotonic() - self._tried < self.SURE):
                 continue
             self._tried = time.monotonic()
             try:

@@ -26,7 +26,8 @@
  * What went wrong is in the table faults, see migrations/market/0006_rules.sql.
  */
 import { DAY, now } from './logins.js';
-import { MONTH, OUT, THING, newVersion, thingOf } from './market.js';
+import { MONTH, OUT, THING, different, thingOf, unlist } from './market.js';
+import { IN } from './talk.js';
 
 /** Seconds: to say yes or no, to click Join, and for the whole trade after a yes. */
 export const [ANSWER, TOGETHER, TRADE] = [5 * 60, 2 * 60, 15 * 60];
@@ -36,9 +37,11 @@ const TWICE = 2; // so often two people can fail on one day
 export const [NOBODY_KNOWS, BOTH] = [0, -1];
 
 const SAME = 'person = ?1 AND thing IS ?2';
-const WARNINGS_OF = `SELECT COUNT(*) FROM faults WHERE person = ?1 AND id = warning AND at > ?2 - ${MONTH}`;
+/** How many warnings somebody has. ?2 is the time. */
+const warningsOf = (who) => `(SELECT COUNT(*) FROM faults WHERE person = ${who} AND id = warning AND at > ?2 - ${MONTH})`;
 /** Until when somebody can't ask anybody. */
-const WAITS = `SELECT MAX(at + CASE WHEN id = warning THEN ${DAY} WHEN sure THEN ${OUT} ELSE 0 END) FROM faults WHERE person = ?1 AND thing IS NULL`;
+const waitsOf = (who) =>
+  `(SELECT MAX(at + CASE WHEN id = warning THEN ${DAY} WHEN sure THEN ${OUT} ELSE 0 END) FROM faults WHERE person = ${who} AND thing IS NULL)`;
 
 /** Something went wrong by this person. Gives whether that is a warning, and whether the Market is closed for them now. */
 async function count(env, person, other, thing, { state, fault }, out) {
@@ -56,8 +59,11 @@ async function count(env, person, other, thing, { state, fault }, out) {
   const newest = await db.prepare(`SELECT warning FROM faults WHERE ${SAME} ORDER BY id DESC LIMIT 1`).bind(person, thing).first();
   const warning = newest.warning !== null;
   if (thing !== null && (out || warning)) {
-    const goes = `UPDATE offers SET why = ?3, shows = ?4 WHERE seller = ?1 AND ${THING('buying')} = ?2 AND shows IS NOT NULL`;
-    await db.batch([db.prepare(goes).bind(person, thing, state, warning ? null : time + OUT), newVersion(env)]);
+    const which = `seller = ?1 AND ${THING('buying')} = ?2 AND shows IS NOT NULL`;
+    await db.batch([
+      different(env, which, person, thing),
+      db.prepare(`UPDATE offers SET why = ?3, shows = ?4 WHERE ${which}`).bind(person, thing, state, warning ? null : time + OUT),
+    ]);
   }
   return { person, thing, warning, locked: warning && (await lock(env, person, time)) };
 }
@@ -67,17 +73,14 @@ async function lock(env, person, time) {
   const db = env.MARKET;
   const { meta } = await db
     .prepare(
-      `UPDATE sellers SET locked = ?3 WHERE id = ?1 AND (${WARNINGS_OF}) >= ${WARNINGS}
+      `UPDATE sellers SET locked = ?3 WHERE id = ?1 AND ${warningsOf('?1')} >= ${WARNINGS}
          AND (SELECT COUNT(DISTINCT CASE WHEN sure THEN -id ELSE other END) FROM faults WHERE person = ?1 AND warning IS NOT NULL) >= ${PEOPLE}`,
     )
     .bind(person, time, time + (env.TESTING ? OUT : MONTH))
     .run();
   if (!meta.changes) return false;
-  await db.batch([
-    db.prepare(`UPDATE offers SET shows = NULL, why = 'lock' WHERE seller = ?1 AND shows IS NOT NULL`).bind(person),
-    db.prepare('DELETE FROM faults WHERE person = ?1').bind(person), // after that they start with a clean sheet
-    newVersion(env),
-  ]);
+  await unlist(env, 'seller = ?1', person, 'lock');
+  await db.prepare('DELETE FROM faults WHERE person = ?1').bind(person).run(); // after that they start with a clean sheet
   return true;
 }
 
@@ -101,46 +104,44 @@ export function wentWell(env, { id, by_seller, seller, buyer, item, about }) {
   ).bind(owner, thingOf(by_seller, item, about), asker, id, now() - MONTH);
 }
 
-/** Why somebody can't ask this one something now, or nothing when they can. */
-export async function whyNot(env, person, owner) {
+/** Why somebody can't ask the one of this listing something now, or nothing when they can. This is a question for atOnce(). */
+export function whyNot(env, person, offer) {
   const time = now();
-  const { locked, waits, often } = await env.MARKET.prepare(
-    `SELECT (SELECT locked FROM sellers WHERE id = ?1) AS locked, (${WAITS}) AS waits,
-            (SELECT COUNT(*) FROM faults WHERE person = ?1 AND thing IS NULL AND other = ?2 AND at > ?3) AS often`,
-  )
-    .bind(person, owner, time - DAY)
-    .first();
-  if (locked > time) return 'locked';
-  if (waits > time) return 'wait';
-  return often >= TWICE && !env.TESTING ? 'twice' : undefined;
+  const ask = env.MARKET.prepare(
+    `SELECT (SELECT locked FROM sellers WHERE id = ?1) AS locked, ${waitsOf('?1')} AS waits,
+            (SELECT COUNT(*) FROM faults WHERE person = ?1 AND thing IS NULL AND other = (SELECT seller FROM offers WHERE id = ?2) AND at > ?3) AS often`,
+  ).bind(person, offer, time - DAY);
+  const why = ([{ locked, waits, often }]) => {
+    if (locked > time) return 'locked';
+    if (waits > time) return 'wait';
+    return often >= TWICE && !env.TESTING ? 'twice' : undefined;
+  };
+  return [ask, why];
 }
 
-/** How somebody stands in the Market, when there is something to say about that: whether they are away, how many warnings they have
- * (without the ones that are too many, but only about one or two people), for how long they can't ask anybody (wait) or can't do
- * anything (locked), how often in a row they didn't come when they asked somebody (missed), and which of their own listings are out.
- * Of those, `left` is when it's back, and `times` is how often in a row it went wrong. */
-export async function standing(env, person) {
-  const [db, time] = [env.MARKET, now()];
-  const [me, { results }] = await Promise.all([
-    db
-      .prepare(
-        `SELECT away, MAX(locked - ?2, 0) AS locked, MAX(COALESCE((${WAITS}), 0) - ?2, 0) AS wait, MIN((${WARNINGS_OF}), ${WARNINGS - 1}) AS warnings,
-                (SELECT COUNT(*) FROM faults WHERE person = ?1 AND thing IS NULL AND warning IS NULL) AS missed
-           FROM sellers WHERE id = ?1`,
-      )
-      .bind(person, time)
-      .first(),
-    db
-      .prepare(
-        `SELECT offers.id, item, about, amount, signs, wants, buying, ?2 - since AS age, shows - ?2 AS left, why, seller, name, username, rep,
-                (SELECT COUNT(*) FROM faults WHERE person = seller AND thing = ${THING('buying')} AND warning IS NULL) AS times
-           FROM offers JOIN sellers ON sellers.id = seller WHERE seller = ?1 AND (shows IS NULL OR shows > ?2) ORDER BY offers.id DESC`,
-      )
-      .bind(person, time)
-      .all(),
-  ]);
-  const out = results.map((one) => ({ ...one, about: JSON.parse(one.about), wants: JSON.parse(one.wants) }));
-  return me && (Object.values(me).some(Boolean) || out.length) ? { ...me, away: Boolean(me.away), out } : undefined;
+/** How these people stand in the Market: whether they have something there (listed) and whether they are away. And under `you` what to say
+ * to them about it, when there is something to say: how many warnings they have (without the ones that are too many, but only about one
+ * or two people), for how long they can't ask anybody (wait) or can't do anything (locked), how often in a row they didn't come when they
+ * asked somebody (missed), and which of their own listings are out. Of those, `left` is when it's back, and `times` is how often in a
+ * row it went wrong. This is a question for atOnce(), and the answer is a Map by their numbers. */
+export function standingOf(env, people) {
+  const isOut = '(shows IS NULL OR shows > 0)'; // written like in the index, so that it's used
+  const ask = env.MARKET.prepare(
+    `SELECT id, away, EXISTS (SELECT 1 FROM offers WHERE seller = sellers.id AND shows <= ?2) AS listed,
+            MAX(locked - ?2, 0) AS locked, MAX(COALESCE(${waitsOf('sellers.id')}, 0) - ?2, 0) AS wait, MIN(${warningsOf('sellers.id')}, ${WARNINGS - 1}) AS warnings,
+            (SELECT COUNT(*) FROM faults WHERE person = sellers.id AND thing IS NULL AND warning IS NULL) AS missed,
+            (SELECT json_group_array(json_object('id', offers.id, 'item', item, 'about', json(about), 'amount', amount, 'signs', signs, 'wants', json(wants),
+                      'buying', buying, 'age', ?2 - since, 'left', shows - ?2, 'why', why, 'seller', seller, 'name', name, 'username', username, 'rep', rep,
+                      'times', (SELECT COUNT(*) FROM faults WHERE person = seller AND thing = ${THING('buying')} AND warning IS NULL)))
+               FROM offers WHERE seller = sellers.id AND ${isOut} AND (shows IS NULL OR shows > ?2)) AS out
+       FROM sellers WHERE id ${IN('?1')}`,
+  ).bind(JSON.stringify(people), now());
+  const read = ({ id, listed, out: theirs, ...me }) => {
+    const out = JSON.parse(theirs).sort((one, other) => other.id - one.id); // the newest first
+    const you = Object.values(me).some(Boolean) || out.length ? { ...me, away: Boolean(me.away), out } : undefined;
+    return [id, { listed: Boolean(listed), away: Boolean(me.away), you }];
+  };
+  return [ask, (rows) => new Map(rows.map(read))];
 }
 
 /** After a month nothing of this counts anymore. */

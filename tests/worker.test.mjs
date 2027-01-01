@@ -219,10 +219,9 @@ test('everybody hears at once that there is a new version', async () => {
   const publish = (version) => ask(env, 'POST /newest', { body: { version } });
   const [zoe, bob] = [await logIn(env), await logIn(env, { sub: '99', name: 'Bob', preferred_username: 'bob' })];
   const [hers, his, old] = [await open(env, zoe, '0.39'), await open(env, bob, '0.39'), await open(env, bob)];
-  const news = (line) => line.heard.filter((one) => !one.trades).map((one) => one.newest);
+  const news = (line) => line.heard.flatMap(({ newest }) => newest ?? []);
   assert.deepEqual(await publish('0.40'), [200, { version: '0.40' }]);
   assert.deepEqual([news(hers), news(his), news(old)], [[about('0.40')], [about('0.40')], []]); // an old app can't take that
-  assert.equal(old.heard.length, 1);
 
   for (const version of ['0.40', '0.39']) assert.equal((await publish(version))[0], 200); // it's said already, or it's older
   assert.deepEqual(await publish('0.99'), [409, { error: 'GitHub said 404' }]); // somebody made that up

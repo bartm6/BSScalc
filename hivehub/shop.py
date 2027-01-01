@@ -2,13 +2,14 @@
 there, and keeps the line for your trades (trades.py)."""
 from __future__ import annotations
 
+import logging
 import time
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 
-from . import cloud, market, prices, theme
+from . import cloud, files, market, prices, theme
 from .account import Account
 from .facts import Beequip, Sticker
 from .line import Line
@@ -26,6 +27,7 @@ from .widgets import Section
 if TYPE_CHECKING:
     from .user import YourBeequips, YourStickers
 
+log = logging.getLogger(__name__)
 NO = {  # what Cloudflare says, and what that means
     "gone": NO_TRADE["not yours"],
     "already": ("You want exactly that already", "It's in Your offers."),
@@ -39,16 +41,21 @@ INSPECT = "Press Inspect hive when you do, so that HiveHub knows it."
 
 class Shop(QObject):
     EVERY, SOONEST = 60, 8  # seconds between two looks while you see the Market, and after so many it looks again when you open it
+    LIVE, LATE = 300, 3  # the same when everything that changes comes over your line, and so many seconds something of your own can take
     PRICES, AGAIN = 300, 15  # so many seconds a graph stays, and when it couldn't be reached
     YOURS = 2  # the tab with your own listings
 
     says = Signal(str, str, bool)  # a message with two lines, and whether that is good news
     opened = Signal()  # it wants to show the tab Market
-    over = Signal()  # one of your trades is over
 
     def __init__(self, account: Account, mine: Mine, game, tell: Callable[..., None], sync: Callable[[], None]) -> None:
         super().__init__()
-        self.stall, self.trades, self._line = Stall(), Trades(account, game, tell), Line(tell)
+        self.stall, self.trades = Stall(), Trades(account, game, tell)
+        self._line = Line(tell, lambda: self.stall.version)
+        self._there = self._live = False  # whether you have a line, and whether everything that changes in the Market comes over it
+        self._knew = False  # whether Cloudflare said what is in the Market already, since this program started
+        self._told = 0  # the newest version of the Market that it told about
+        self._heard = 0.0  # when something of the Market came over it the last time
         self._account, self._mine, self._tell, self._sync = account, mine, tell, sync
         self.stall.asking, self.stall.lacking = self.trades.asking, self._lacking
         self.trades.says.connect(self.says)
@@ -67,10 +74,13 @@ class Shop(QObject):
         self._traded: set[int] = set()  # what you traded, so it's no news when that isn't there anymore
         self._again: set[int] = set()  # what you listed again just now
         self._sold: dict[str, tuple[float, list[prices.Sold], str]] = {}  # until when to keep it, what it is, and what it says when that is nothing
-        self._looked = 0.0
+        self._looked = float("-inf")
         self._clock = QTimer(self, interval=self.EVERY * 1000)
         self._clock.timeout.connect(self._on_clock)
         self._clock.start()
+        self._late = QTimer(self, interval=self.LATE * 1000, singleShot=True)  # for when something of your own doesn't come over the line
+        self._late.timeout.connect(lambda: self.look(yours=True))
+        self.stall.load()
         for page in self.pages:
             page.asked.connect(lambda part, one, page=page: self._on_offer(page, part, one))
             page.added.connect(lambda what, buying, page=page: self._add(page, what, buying))
@@ -94,21 +104,79 @@ class Shop(QObject):
     def _key(self) -> str:
         return self._account.person.key if self._account.person else ""
 
+    def _look_at_yours(self) -> None:
+        """Something of your own is different. That comes over your line by itself, and it asks when it doesn't."""
+        if not self._live:
+            self.look(yours=True)
+        elif time.monotonic() - self._heard > self.LATE:
+            self._late.start()
+
     def _on_clock(self) -> None:
         if self.stall.standing.out:  # it says how long that still takes
             self._renew()
         if self.section.isVisible() and self.section.window().isActiveWindow():
-            self.look()
+            self._look_after(self.EVERY / 2)
 
     def look_soon(self) -> None:
         """You opened something where you see it."""
-        if time.monotonic() - self._looked > self.SOONEST:
+        self._look_after(self.SOONEST)
+
+    def _look_after(self, seconds: float) -> None:
+        """Only when the last time is longer ago than this. What comes over your line doesn't have to be asked, so that's only to be sure."""
+        if time.monotonic() - self._looked > (self.LIVE if self._live else seconds):
             self.look()
 
-    def on_market(self, version: int, offers: list | None, online: set[str]) -> None:
-        before = self.stall.yours
-        if not self.stall.put(version, offers, online):
-            return
+    def on_line(self, there: bool) -> None:
+        """Your line came or went. The first thing that comes over a new one is what it missed."""
+        self._there, self._live, self._told = there, False, 0
+
+    def on_changed(self, said: dict) -> None:
+        """Something is different in the Market. That came over your line."""
+        self._heard = time.monotonic()
+        self._late.stop()
+        fits = self._put(said)
+        if fits and "online" in said:  # it's a new line, and now it has everything again
+            self._live, self._looked = True, time.monotonic()
+        self._live = self._live and fits
+        if not self._live and self.section.isVisible():
+            self.look(yours=True) if "from" in said else self.look_soon()
+        elif not fits:
+            self._looked = float("-inf")  # it looks as soon as you open it
+
+    def on_market(self, said: dict, newest: bool = True) -> None:
+        """What Cloudflare answered. That can be a bit older than what your line said, but not when it's the `newest`."""
+        fits = self._put(said, asked=True)
+        self._live = self._there and fits and self.stall.version >= self._told
+        if self._there and not self._live and not newest:
+            self.look(yours=True)
+
+    def _put(self, said: dict, asked: bool = False) -> bool:
+        """Gives whether that fits on what is here."""
+        before = self.stall.yours if self._knew else []
+        try:
+            if not asked:
+                self._told = max(self._told, int(said["version"]))
+            new = self.stall.put(said, asked)
+        except (LookupError, TypeError, ValueError):
+            log.warning("What is different in the Market can't be read: %.200s", said)
+            return False
+        if new is None:
+            return False
+        self._knew = True
+        if new:
+            self._show_market(before)
+        if "offers" in said and "gone" not in said:  # everything, so that it has to get that only once
+            self._save()
+        return True
+
+    def _save(self) -> None:
+        try:
+            files.save("market", self.stall.text())
+        except OSError:
+            log.exception("The Market couldn't be saved")
+
+    def _show_market(self, before: list[Offer]) -> None:
+        """There is something else in it. `before` is what you had there yourself."""
         self._renew()
         for form in self._selling.values():
             form.follow(self.stall.offers)
@@ -125,13 +193,15 @@ class Shop(QObject):
 
     def on_collected(self) -> None:
         """Your account knows what you have now. What you don't have anymore is out of the Market by then."""
-        if self.stall.yours:
+        if self.stall.yours and not self._there:
             self.look(yours=True)
 
-    def on_account(self) -> None:
-        """Somebody logged in or out."""
+    def on_account(self) -> bool:
+        """Somebody logged in or out. Gives whether it's another line now."""
         me = self._account.person.number if self._account.person else ""
-        self._line.follow(self._account.person)
+        another = self._line.follow(self._account.person)
+        if another:
+            self.on_line(False)
         if me != self.stall.me:
             self.stall.standing = self.trades.standing = read_standing({})
             self.trades.on_trades([])
@@ -140,25 +210,21 @@ class Shop(QObject):
             for page in {*self._selling, *self._choosing}:
                 page.cover(None)
             self._renew()
+        return another
 
     def on_trades(self, person: Person, trades: list, you: dict | None = None) -> None:
         """Something happened with a trade or with what you have in the Market, or the line is there again."""
         if not self._account.person or person.key != self._account.person.key:
             return
-        before, out = {one.number for one in self.trades.all}, self._numbers_out()
         self.stall.standing = self.trades.standing = read_standing(you or {})
         self.trades.on_trades(trades)
         self._traded |= {one.goods.number for one in self.trades.all if not one.asked and one.state in ("meeting", "done")}
-        over = before - {one.number for one in self.trades.all if one.state in ("asked", "yes", "meeting")}
-        if over or out != self._numbers_out():
-            self.look(yours=True)  # one of them is over, so that listing can be gone. Or something is out or back
-        if over:
-            self._sold.clear()  # and it can be in the graph
-            self._show_all_prices(yours=True)
-            self.over.emit()
 
-    def _numbers_out(self) -> set[int]:
-        return {one.offer.number for one in self.stall.standing.out}
+    def on_past(self, items: Iterable[str]) -> None:
+        """You sold or bought this just now, so it can be in the graph."""
+        for item in items:
+            self._sold.pop(item, None)
+        self._show_all_prices(yours=True)
 
     def _show_prices(self, page: Goods, yours: bool = False) -> None:
         """The graph of what you clicked there."""
@@ -191,8 +257,11 @@ class Shop(QObject):
 
     def close(self) -> None:
         self._clock.stop()
+        self._late.stop()
         self._line.hang_up()
         self.trades.close()
+        if self.stall.version:
+            self._save()
 
     # ---------------------------------------------------------- what you can do
 
@@ -370,7 +439,7 @@ class Shop(QObject):
         if not good:  # it can have another price by now, or be gone
             self.look(yours=True)
 
-    def on_offered(self, sale: Sale | None, left: int = 0) -> None:
+    def on_offered(self, sale: Sale | None, left: int = 0, out: int = 0) -> None:
         """Cloudflare did it. Without a sale you unlisted something, or listed it again. With `left` it isn't there yet, and that is
         how many seconds it still takes."""
         self._again.clear()
@@ -384,14 +453,16 @@ class Shop(QObject):
             self.says.emit(f"It's in the Market in {lasting(time.time() + left)}", "Because a trade of it went wrong just now.", True)
         elif sale:
             self.says.emit("Your offer is changed" if sale.number else f"{sale.item} is in the Market", "", True)
-        self.look(yours=True)
+        self._look_at_yours()
 
-    def on_not_offered(self, sale: Sale | None, why: str) -> None:
+    def on_not_offered(self, sale: Sale | None, why: str, out: int = 0) -> None:
+        """`out` is what you wanted to unlist, and that is still there."""
         self._again.clear()
         if sale:
             self._answered(lambda one: one is sale)
-        else:  # it's still there
-            self._out.clear()
-            self.stall.put_back()
+        elif out:
+            self._out.discard(out)
+            self.stall.put_back(out)
+            self._renew()
         self.says.emit(*NO.get(why, self.trades.explain(why)), False)
         self.look(yours=True)

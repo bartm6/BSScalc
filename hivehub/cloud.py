@@ -5,12 +5,14 @@ The other side of this is in the folder worker/, and runs on Cloudflare.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
 import threading
 import urllib.error
 import urllib.parse
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -55,14 +57,15 @@ def _why(said: str) -> str:
 
 
 def _say(way: str, path: str, key: str = "", letter: dict | None = None) -> dict:
-    more = {"Authorization": f"Bearer {key}"} if key else {}
+    more = {"Accept-Encoding": "gzip"} | ({"Authorization": f"Bearer {key}"} if key else {})
     try:
         with ask(ADDRESS + path, way=way, letter=letter, **more) as page:
-            answer = json.loads(page.read(5_000_000))
+            raw = page.read(5_000_000)
+            answer = json.loads(gzip.decompress(raw) if page.headers.get("Content-Encoding") == "gzip" else raw)
     except urllib.error.HTTPError as problem:
         said = problem.read(500).decode(errors="replace")
         raise (KeyEnded if problem.code == 401 else NoAnswer)(f"{way} {path}: {problem.code} {said}", _why(said)) from None
-    except (OSError, ValueError) as problem:  # no internet, or npm run deploy hasn't put it there yet
+    except (OSError, ValueError, EOFError, zlib.error) as problem:  # no internet, or npm run deploy hasn't put it there yet
         raise NoAnswer(f"{way} {path}: {problem!r}") from None
     if not isinstance(answer, dict):
         raise NoAnswer(f"{way} {path}: that isn't an answer")
@@ -114,14 +117,14 @@ def sync(person: Person, mine: Mine, tell: Callable[..., None]) -> None:
     threading.Thread(target=go, name="account", daemon=True).start()
 
 
-def account(person: Person, tell: Callable[..., None]) -> None:
-    """What is in the tab Account. Tells "account" with when they logged in for the first time and the trades that are done, or
-    "no_account" when it can't be reached."""
+def account(person: Person, tell: Callable[..., None], after: float = 0) -> None:
+    """What is in the tab Account. Tells "account" with when they logged in for the first time, how many trades they did and what those
+    are. With `after` it only gets the ones since that moment. When it can't be reached it tells "no_account"."""
 
     def go() -> None:
         try:
-            said = _say("GET", "/account", person.key)
-            since, trades = int(said["since"]), [dict(one) for one in said["trades"]]
+            said = _say("GET", f"/account?after={int(after)}", person.key)
+            since, done, trades = int(said["since"]), int(said["done"]), [dict(one) for one in said["trades"]]
         except KeyEnded as problem:
             log.info("You have to log in again: %s", problem)
             tell("key_ended", person=person)
@@ -129,7 +132,7 @@ def account(person: Person, tell: Callable[..., None]) -> None:
             log.info("Your account couldn't be reached: %s", problem)
             tell("no_account", person=person)
         else:
-            tell("account", person=person, since=since, trades=trades)
+            tell("account", person=person, since=since, done=done, trades=trades, whole=not after)
 
     threading.Thread(target=go, name="account", daemon=True).start()
 
@@ -138,22 +141,19 @@ def account(person: Person, tell: Callable[..., None]) -> None:
 
 
 def look(version: int, tell: Callable[..., None], key: str = "") -> None:
-    """What everybody wants to sell and to buy, and which of them have HiveHub open. Tells "market" with that, or without `offers`
-    when nothing changed since this version. When it can't be reached it tells "no_market".
+    """What everybody wants to sell and to buy, and which of them have HiveHub open. Tells "market" with what is different since this
+    version, see Stall.put() in market.py. When it can't be reached it tells "no_market".
 
     Cloudflare gives everybody the same answer for some seconds. Only with a key it's always a new one."""
 
     def go() -> None:
         try:
-            answer = _say("GET", f"/market?version={version}", key)
-            now, offers, online = int(answer["version"]), answer.get("offers"), {str(one) for one in answer.get("online", [])}
-            if offers is not None:
-                offers = [dict(one) for one in offers] + [dict(one, buying=True) for one in answer.get("wanted", [])]
-        except (NoAnswer, LookupError, TypeError, ValueError) as problem:
+            said = _say("GET", f"/market?after={version}", key)
+        except NoAnswer as problem:
             log.info("The Market couldn't be reached: %s", problem)
             tell("no_market")
         else:
-            tell("market", version=now, offers=offers, online=online)
+            tell("market", said=said | {"from": version}, newest=bool(key))
 
     threading.Thread(target=go, name="market", daemon=True).start()
 
@@ -177,22 +177,22 @@ def prices(item: str, tell: Callable[..., None], key: str = "") -> None:
     threading.Thread(target=go, name="market", daemon=True).start()
 
 
-def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale: Sale | None = None, letter: dict | None = None) -> None:
-    """Tells "offered" when it worked, or "not_offered" with why it didn't. The sale comes back with that, and how many seconds it
-    takes before it's really there."""
+def _change(person: Person, tell: Callable[..., None], way: str, path: str, sale: Sale | None = None, letter: dict | None = None, out: int = 0) -> None:
+    """Tells "offered" when it worked, or "not_offered" with why it didn't. The sale comes back with that, or the number of what had to
+    go out. And how many seconds it takes before it's really there."""
 
     def go() -> None:
         try:
             answer = _say(way, path, person.key, sale.letter() if sale else letter)
         except KeyEnded as problem:
             log.info("You have to log in again: %s", problem)
-            tell("not_offered", sale=sale, why="key")
+            tell("not_offered", sale=sale, why="key", out=out)
             tell("key_ended", person=person)
         except NoAnswer as problem:
             log.info("The Market said no: %s", problem)
-            tell("not_offered", sale=sale, why=problem.why)
+            tell("not_offered", sale=sale, why=problem.why, out=out)
         else:
-            tell("offered", sale=sale, left=int(answer.get("left") or 0))
+            tell("offered", sale=sale, left=int(answer.get("left") or 0), out=out)
 
     threading.Thread(target=go, name="market", daemon=True).start()
 
@@ -208,7 +208,7 @@ def list_again(person: Person, number: int, tell: Callable[..., None]) -> None:
 
 
 def take_out(person: Person, number: int, tell: Callable[..., None]) -> None:
-    _change(person, tell, "DELETE", f"/market?id={number}")
+    _change(person, tell, "DELETE", f"/market?id={number}", out=number)
 
 
 def trade(person: Person, letter: dict) -> dict:

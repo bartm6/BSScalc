@@ -27,7 +27,7 @@ const offers = async (env) => (await ask(env, 'GET /market'))[1].offers;
 
 test('everybody sees what somebody sells', async () => {
   const env = place();
-  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1, online: [], offers: [], wanted: [] }]);
+  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1001, online: [], offers: [], wanted: [] }]);
   const key = await somebody(env);
   const [status, { id }] = await sell(env, key, { item: 'Moai', amount: 2, ...price(3, ['Kazoo', 1], ['Aries Star Sign', 2]) });
   assert.equal(status, 200);

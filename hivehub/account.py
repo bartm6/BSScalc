@@ -180,7 +180,7 @@ class Account(QWidget):
             found = json.loads(text or "{}")
             if found:
                 names = [str(found[name]) for name in ("number", "name", "username")]
-                avatar = base64.b64decode(found.get("avatar", ""))  # older versions didn't have that
-                self.put(Person(*names, base64.b64decode(found["picture"]), safe.unlock(found["key"]), avatar))
+                avatar, shown = base64.b64decode(found.get("avatar", "")), tuple(map(str, found.get("shown", ("", ""))))  # older versions didn't have those
+                self.put(Person(*names, base64.b64decode(found["picture"]), safe.unlock(found["key"]), avatar, shown))
         except (ValueError, LookupError, TypeError, OSError):
             log.exception("Who was logged in couldn't be read")

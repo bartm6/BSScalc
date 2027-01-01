@@ -1,4 +1,5 @@
 """Your account: what you collected is there too, and on your other computers. With a pretend Cloudflare that does the same as worker/index.js."""
+import gzip
 import http.server
 import json
 import threading
@@ -10,7 +11,7 @@ import waiting
 from PySide6.QtWidgets import QApplication
 from waiting import until
 
-from hivehub import cloud, files, roblox
+from hivehub import cloud, files, line, roblox
 from hivehub import window as window_file
 
 SYNC, LOG_OUT = cloud.sync, cloud.log_out  # the real ones, because the windows of the other tests don't have those
@@ -29,6 +30,8 @@ class Cloudflare:
         self.odd: tuple[int, bytes] | None = None  # something else than it should answer
         self.wait = threading.Event()  # until this it doesn't answer
         self.wait.set()
+        self.packs = False  # whether it makes its answers smaller
+        self.has_lines = True
 
     def newest(self, person: str, after: int) -> dict:
         collected, things = self.accounts.get(person, (0, None))
@@ -49,7 +52,7 @@ class Cloudflare:
         if not person:
             return 401, b'{"error": "log in again"}'
         if asked.path == "/account":
-            return 200, json.dumps({"since": 1_797_000_000, "trades": self.trades}).encode()
+            return 200, json.dumps({"since": 1_797_000_000, "done": len(self.trades), "trades": self.trades}).encode()
         if way == "PUT":
             assert set(letter) == {"age", "hive", "book", "stack", "case", "storage"} and letter["age"] >= 0
             collected = round(time.time() - letter.pop("age"))
@@ -71,6 +74,9 @@ def there(monkeypatch):
             sent = self.rfile.read(int(self.headers["Content-Length"] or 0))
             number, words = here.answer(self.command, self.path, (self.headers["Authorization"] or "").removeprefix("Bearer "), json.loads(sent) if sent else None)
             self.send_response(number)
+            if self.headers["Accept-Encoding"] == "gzip" and here.packs:
+                words = gzip.compress(words)
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(words)))
             self.end_headers()
             self.wfile.write(words)
@@ -95,9 +101,21 @@ def computer(there, make_window, monkeypatch):
     monkeypatch.setattr(cloud, "sync", SYNC)
     monkeypatch.setattr(cloud, "log_out", LOG_OUT)
 
+    def follow(self, person):
+        """As soon as somebody is logged in there is a line, and that says first when the newest in this account is from."""
+        before, self.key = getattr(self, "key", None), person and person.key
+        if self.key and self.key != before and there.has_lines:
+            if person.key in there.keys:
+                about = "opened", dict(person=person, done=0, collected=there.accounts.get(there.keys[person.key], (0, None))[0])
+            else:
+                about = "key_ended", dict(person=person)
+            threading.Thread(target=lambda: self._tell(about[0], **about[1]), name="account").start()
+
+    monkeypatch.setattr(line.Line, "follow", follow)
+
     def turn_on(again=False):
         if not again:
-            for name in ("hive.json", "mine.json", "user.json"):
+            for name in ("hive.json", "mine.json", "user.json", "market.json", "trades.json"):
                 (files.FOLDER / name).unlink(missing_ok=True)
         return make_window()
 
@@ -143,9 +161,9 @@ EVERYTHING = ["Rage", "Spicy"], ["Beret"], {"Moai": 2, "Red X": 1}
 def test_it_is_on_your_other_computer(there, computer):
     one = computer()
     log_in(one)
-    assert there.asked == ["GET /mine?after=0"] and there.accounts == {}  # there is nothing yet
+    assert there.asked == [] and there.accounts == {}  # there is nothing yet, and the line said that
     collect(one, SPICY, RAGE, BOOK)
-    assert there.asked[1:] == ["PUT /mine"] and yours(one) == EVERYTHING
+    assert there.asked == ["PUT /mine"] and yours(one) == EVERYTHING
     when, things = there.accounts["4815"]
     assert abs(when - time.time()) < 5 and [bee["Bee"] for bee in things["hive"]] == ["Spicy", "Rage"] and (things["book"], things["stack"]) == tuple(BOOK.values())
     one.close()
@@ -165,7 +183,19 @@ def test_it_is_on_your_other_computer(there, computer):
     again = computer(again=True)  # it stays there, also without your account
     assert yours(again) == EVERYTHING
     settle()
-    assert there.asked == [f"GET /mine?after={when}"] and yours(again) == EVERYTHING
+    assert there.asked == [] and not again._later.isActive()  # and that one has nothing newer
+    there.accounts["4815"] = when + 5, {"hive": [RAGE], "book": None, "stack": None}
+    for has_lines in (True, False):
+        there.asked.clear()
+        there.has_lines = has_lines
+        third = computer(again=True)
+        settle()
+        if not has_lines:  # then it asks that itself after a while
+            assert there.asked == [] and third._later.isActive() and third._later.interval() == window_file.SOON
+            third._later.timeout.emit()
+            settle()
+        assert there.asked == [f"GET /mine?after={when if has_lines else when + 5}"] and yours(third)[0] == ["Rage"]
+        third.close()
 
 
 def test_what_you_changed_in_the_hive_stays(there, computer):
@@ -313,7 +343,7 @@ def test_something_new_while_your_account_answers(there, computer):
     log_in(window)
     there.wait.clear()
     window._sync()
-    until(lambda: len(there.asked) == 2)
+    until(lambda: there.asked)
     window._go()
     window._on_row(SPICY)
     window._on_finished("done", "", "")
@@ -391,13 +421,18 @@ def test_it_belongs_to_who_is_logged_in_now(there, computer):
 
 def test_the_tab_account(there):
     told = []
-    look = lambda person=ME: (told.clear(), cloud.account(person, lambda name, **about: told.append((name, about))), until(lambda: told))
+    look = lambda person=ME, after=0: (told.clear(), cloud.account(person, lambda name, **about: told.append((name, about)), after), until(lambda: told))
     there.trades = [{"id": 1, "item": "Moai"}]
     look()
-    assert told == [("account", {"person": ME, "since": 1_797_000_000, "trades": there.trades})] and there.asked == ["GET /account"]
+    answer = {"person": ME, "since": 1_797_000_000, "done": 1, "trades": there.trades, "whole": True}
+    assert told == [("account", answer)] and there.asked == ["GET /account?after=0"]
+    there.packs = True
+    look(after=1_798_000_000)  # only what is new since then, and that can come packed
+    assert told == [("account", answer | {"whole": False})] and there.asked[1:] == ["GET /account?after=1798000000"]
+    there.packs = False
     look(ME._replace(key="an old key"))
     assert [name for name, _ in told] == ["key_ended"]
-    for odd in ((500, b""), (429, b'{"error": "too often"}'), (200, b"{}"), (200, b"[]"), (200, b'{"since": null, "trades": []}'), (200, b'{"since": 5, "trades": [5]}'), (200, b'{"since": 5}')):
+    for odd in ((500, b""), (429, b'{"error": "too often"}'), (200, b"{}"), (200, b"[]"), (200, b'{"since": null, "done": 0, "trades": []}'), (200, b'{"since": 5, "done": 1, "trades": [5]}'), (200, b'{"since": 5, "done": 0}')):
         there.odd = odd
         look()
         assert told == [("no_account", {"person": ME})], odd

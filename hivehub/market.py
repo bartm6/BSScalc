@@ -5,6 +5,7 @@ A price is a number of Star Signs and a few items. How the Market looks is in li
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import re
@@ -14,6 +15,7 @@ from typing import TYPE_CHECKING, Callable, Iterable, NamedTuple
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QPainter
 
+from . import files
 from .cards import fill_box
 from .draw import draw_star, grayed, picture, put_picture, round_pen, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers_by_name
@@ -208,7 +210,10 @@ def same_beequip(one: About, other: About) -> bool:
 
 
 class Stall:
-    """Everything that is in the Market, as far as the app knows."""
+    """Everything that is in the Market, as far as the app knows. That stays on this computer, so the next time it only has to get what is
+    different since then."""
+
+    OLD = 15  # seconds. What Cloudflare answers can be that old, so who came or went in the meantime isn't in there
 
     def __init__(self) -> None:
         self.version = 0  # of what it knows, by the number of Cloudflare
@@ -217,33 +222,85 @@ class Stall:
         self.asking: Callable[[Offer], object | None] = lambda offer: None  # gives your trade when you answered this listing
         self.lacking: Callable[[Offer], tuple[int, ...]] = lambda offer: ()  # what you don't have for it, see Having.lacks()
         self.standing = Standing()
-        self._out: set[int] = set()  # what you took out just now, and is still in what Cloudflare said before that
+        self._said: dict[int, dict] = {}  # every listing as Cloudflare gave it, and under `since` when it was put there
+        self._out: dict[int, Offer | None] = {}  # what you took out just now, and is still in what Cloudflare said before that
         self._online: set[str] = set()  # who has HiveHub open
+        self._moves: dict[str, tuple[float, bool]] = {}  # who came or went over the line, and when
         self.words = LOOKING  # why there is nothing to see, or nothing when that is because there are no listings
-        self._since: dict[int, float] = {}  # when everything was put there
 
-    def put(self, version: int, offers: list | None, online: set[str] = frozenset()) -> bool:
-        """What Cloudflare said. Gives whether there is something new. An answer that is for everybody can be from just before
-        something of your own, and then it's older than what is here."""
-        before, self.words, self._online = (self.offers, self.words), "", set(online)
-        if offers is not None and version >= self.version:
-            self.version, self.offers = version, [offer for one in offers if (offer := read_offer(one)) and offer.number not in self._out]
-            self._since = {one["id"]: time.time() - one["age"] for one in offers if isinstance(one.get("age"), (int, float))}
+    def put(self, said: dict, asked: bool = False) -> bool | None:
+        """What Cloudflare says about the Market, over the line or because it was `asked`. That is:
+
+        version        of the Market as it is now
+        from           the version that the rest comes on top of
+        offers, gone   what is new or different since then, and the numbers of what isn't there anymore. Without `gone` it's everything
+        online         everybody who has HiveHub open, of the people with something in the Market
+        came, left     or only who came and who went
+
+        Gives whether there is something new, or None when that doesn't fit on what is here. Then it missed something."""
+        before, version, whole = (self.offers, self.words), int(said["version"]), "offers" in said and "gone" not in said
+        offers = [dict(one) for one in said.get("offers", ())] + [dict(one, buying=True) for one in said.get("wanted", ())]
+        self._look_who_came(said, {str(one["seller"]): bool(one.pop("online")) for one in offers if "online" in one}, asked)
+        if not whole and not 0 <= int(said.get("from", -1)) <= self.version:
+            return None
+        # Everybody gets the same answer for some seconds, so that can be older than what is here. But not when it doesn't know this version.
+        if version > self.version or (whole and (version == self.version or said.get("from") == self.version)):
+            self._take(version, offers, None if whole else said.get("gone", ()))
+        self.words = ""
         self.look_who_is_there()
         return before != (self.offers, self.words)
+
+    def _take(self, version: int, offers: list[dict], gone: Iterable[int] | None) -> None:
+        """Puts these listings on top of the ones that are here. Or in their place, when it doesn't say what is gone."""
+        known = {} if gone is None else {one.number: one for one in self.offers}
+        about = {} if gone is None else self._said
+        for number in (*(gone or ()), *(one["id"] for one in offers)):
+            known.pop(number, None)
+            about.pop(number, None)
+        for one in offers:
+            about[one["id"]] = {"since": time.time() - one.pop("age", 0), **one}  # also what this version of the app can't read
+            offer = read_offer(one)
+            if offer and offer.number not in self._out:
+                known[offer.number] = offer
+        self.version, self._said = version, about
+        self.offers = sorted(known.values(), key=lambda one: -one.number)  # the newest first
+
+    def _look_who_came(self, said: dict, sellers: dict[str, bool], asked: bool) -> None:
+        """`sellers` are the ones of the new listings, and whether those have HiveHub open."""
+        now, everybody = time.time(), "online" in said
+        moves = sellers | {str(person): True for person in said.get("came", ())} | {str(person): False for person in said.get("left", ())}
+        if everybody and not asked:
+            self._moves.clear()  # this is newer than all of those
+        self._moves = {person: (at, there) for person, (at, there) in self._moves.items() if now - at < self.OLD}
+        self._moves |= {person: (now, there) for person, there in moves.items()}
+        online = {str(person) for person in said["online"]} if everybody else self._online
+        self._online = {person for person in online | set(self._moves) if self._moves.get(person, (0, True))[1]}
 
     def look_who_is_there(self) -> None:
         self.offers = [one._replace(online=one.seller in self._online or one.seller == self.me) for one in self.offers]
 
+    def load(self) -> None:
+        """What was in the Market the last time that HiveHub was open."""
+        try:
+            found = json.loads(files.saved("market") or "{}")
+            if found:
+                self.put(found)
+        except (ValueError, LookupError, TypeError, AttributeError):
+            log.exception("What was in the Market couldn't be read")
+
+    def text(self) -> str:
+        """To save it."""
+        return json.dumps({"version": self.version, "offers": list(self._said.values())}, ensure_ascii=False)
+
     def take_out(self, number: int) -> None:
         """You don't have to wait for Cloudflare to see that it's gone."""
-        self._out.add(number)
+        self._out[number] = next((one for one in self.offers if one.number == number), None)
         self.offers = [one for one in self.offers if one.number != number]
 
-    def put_back(self) -> None:
-        """It didn't work, so it's still there. The next time that it looks, it gets everything again."""
-        self._out.clear()
-        self.version = 0
+    def put_back(self, number: int) -> None:
+        """It didn't work, so it's still there."""
+        if offer := self._out.pop(number, None):
+            self.offers = sorted([*self.offers, offer], key=lambda one: -one.number)
 
     def close(self) -> bool:
         """It can't be reached. What was there the last time stays."""
@@ -280,7 +337,7 @@ class Stall:
 
     def ago(self, offer: Offer) -> str:
         """How long it's there."""
-        seconds = time.time() - self._since.get(offer.number, time.time())
+        seconds = time.time() - self._said.get(offer.number, {}).get("since", time.time())
         for size, name in ((24 * 3600, "day"), (3600, "hour"), (60, "minute")):
             if seconds >= size:
                 many = int(seconds / size)

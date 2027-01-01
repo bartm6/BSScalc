@@ -32,7 +32,7 @@ export const CLOUDFLARE = [
   'tests/cloudflare.mjs',
   'tests/needs.json',
   'tests/people.mjs',
-  ...['worker', 'market', 'trades', 'rules'].map((name) => `tests/${name}.test.mjs`),
+  ...['worker', 'market', 'trades', 'rules', 'line'].map((name) => `tests/${name}.test.mjs`),
 ];
 
 function run(args, { allowFailure = false } = {}) {

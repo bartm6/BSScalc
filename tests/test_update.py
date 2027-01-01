@@ -5,6 +5,7 @@ import http.server
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from waiting import over, until
@@ -123,6 +124,30 @@ def test_it_looks_when_you_come_back(releases, program, monkeypatch):
     updates.stop()
     until(lambda: over("updates"))
     assert got == ["0.03"] and len(looks) == 2
+
+
+def test_with_a_line_it_does_not_have_to_look(releases, program, monkeypatch):
+    """Then Cloudflare says it. But it looks once an hour, to be sure."""
+    looks, newest = [], update.newest
+    monkeypatch.setattr(update, "newest", lambda: (looks.append(1), newest())[1])
+    updates = update.Updates("0.02", lambda *_, **__: None)
+    pauses, wait = [], updates._hurry.wait
+    monkeypatch.setattr(updates._hurry, "wait", lambda seconds: (pauses.append(seconds), wait(0.01)))
+    now = time.monotonic()
+    monkeypatch.setattr(update, "time", SimpleNamespace(time=time.time, monotonic=lambda: time.monotonic() - now + 5))  # the computer just started
+    updates.told = True
+    updates.start()
+    until(lambda: len(pauses) > 10)
+    assert len(looks) == 1  # when it starts it always looks
+    updates._tried -= updates.SURE
+    until(lambda: len(looks) == 2)
+    so_far = len(pauses)
+    until(lambda: len(pauses) > so_far + 5)
+    assert len(looks) == 2
+    updates.told = False  # the line is gone
+    until(lambda: len(looks) > 4)
+    updates.stop()
+    until(lambda: over("updates"))
 
 
 def test_cloudflare_says_it(releases, program, monkeypatch):

@@ -144,12 +144,17 @@ class World:
         settle("trade", "trip")
 
 
+def put(window, version, offers, online=()):
+    """What Cloudflare answers about the Market."""
+    window._on_market({"version": version, "offers": offers, "online": [int(one) for one in online]})
+
+
 @pytest.fixture
 def world(window, monkeypatch):
     here = World(window, monkeypatch)
     window._login = object()
     window._on_logged_in(window._login, ME)
-    window._on_market(1, [HIS, HERS], {"99"})
+    put(window, 1, [HIS, HERS], {"99"})
     return here
 
 
@@ -778,7 +783,7 @@ def test_buying(world, monkeypatch):
         world.says(meeting(ONE, said=who))
         assert set(parts_of(grid)) == {"profile"} and listings.Rows.buttons(grid.items[0])[0][0][1] == words
     world.says()
-    window._on_market(2, [HIS | {"signs": 11}, HERS], set())  # another price, and he closed HiveHub
+    put(window, 2, [HIS | {"signs": 11}, HERS], set())  # another price, and he closed HiveHub
     assert set(parts_of(grid)) == {"buy", "offer", "profile"} and grid.items[0].offer.signs == 11 and not grid.items[0].offer.online
     press(world, grid, "buy")
     assert world.letters[-1]["signs"] == 11 and window.notice.lines[0] == "Bob isn't online now"
@@ -796,7 +801,7 @@ def test_only_what_you_can_pay(world):
     window = world.window
     good = {"Potential": "4/5", "Modifiers": ["+25% Convert Amount"]}
     listed = [offer(1, "Lei", 12, about=ANTLERS), offer(3, "Lei", 13, about=ANTLERS), offer(4, "Lei", 0, [("Moai", 3)], about=ANTLERS), offer(5, "Lei", 2, [("Moai", 4), ("Kazoo", 1, good)], about=ANTLERS)]
-    window._on_market(2, listed, set())
+    put(window, 2, listed, set())
     lacks = lambda: {row.offer.number: row.lacks for row in open_page(world, 1, "Lei").items}
     works = lambda: {row.offer.number for i, row in enumerate(grid.items) if "buy" in parts_of(grid, i)}
     grid = open_page(world, 1, "Lei")
@@ -813,17 +818,17 @@ def test_only_what_you_can_pay(world):
     assert world.letters == [{"offer": 5, "amount": 1, "signs": 2, "wants": [["Moai", 4], ["Kazoo", 1, good]], "bees": [[1, 1]]}]
     world.have({"Book": {}, "Stack": {}}, wear(1, "Lei", 5))
     window._account = None
-    window._on_market(3, [offer(6, "Moai", 1, buying=True), offer(7, "Lei", 1, buying=True, about=good), offer(8, "Lei", 1, buying=True)], set())
+    put(window, 3, [offer(6, "Moai", 1, buying=True), offer(7, "Lei", 1, buying=True, about=good), offer(8, "Lei", 1, buying=True)], set())
     assert set(parts_of(open_page(world, 0, "Moai", buying=True))) == {"profile"}  # you can't sell what you don't have
     grid = open_page(world, 1, "Lei", buying=True)
-    assert [("sell" in parts_of(grid, i)) for i in (0, 1)] == [False, True]
+    assert [("sell" in parts_of(grid, i)) for i in (0, 1)] == [True, False]
 
 
 def test_which_beequip_you_give(world):
     """When they ask for a beequip and you have more than one that is good enough."""
     window = world.window
     asks = [("Kazoo", 1, {"Potential": "3/5"}), ("Moai", 1), ("Kazoo", 1)]
-    window._on_market(2, [offer(1, "Moai", 1, asks)], {"99"})
+    put(window, 2, [offer(1, "Moai", 1, asks)], {"99"})
     world.have(SIGNS, wear(1, "Kazoo", 1), wear(2, "Kazoo", 4, bee="Shy"), wear(3, "Kazoo", 5, bee="Rage"))
     grid = open_page(world, 0, "Moai")
     press(world, grid, "buy")
@@ -1120,14 +1125,14 @@ def test_what_is_out(world, monkeypatch):
     window, looked, again = world.window, [], []
     monkeypatch.setattr(cloud, "look", lambda version, tell, key="": looked.append(bool(key)))
     monkeypatch.setattr(cloud, "list_again", lambda person, number, tell: again.append((person, number)))
-    window._on_market(2, [HIS, HERS, offer(4, "Red X", 3, seller=4815, name="Zoë")], {"99"})
+    put(window, 2, [HIS, HERS, offer(4, "Red X", 3, seller=4815, name="Zoë")], {"99"})
     grid = open_page(world, 2)
     looked.clear()
     world.says(out=[out(HERS, 700, "late", 1), out(offer(5, "Saturn", 1, seller=4815, name="Zoë"), None, "month", 0)])
-    assert looked == [True]  # there is something new for everybody
+    assert looked == []  # what is new for everybody comes over the line too
     assert [row.offer.item for row in grid.items] == ["Saturn", "Red X", "Moai"]  # it doesn't know that yet, but the Moai is there only once
     window.notice.lines = ()
-    window._on_market(3, [HIS, offer(4, "Red X", 3, seller=4815, name="Zoë")], {"99"})
+    put(window, 3, [HIS, offer(4, "Red X", 3, seller=4815, name="Zoë")], {"99"})
     rows = {row.offer.item: row for row in grid.items}
     assert window.notice.lines == () and list(rows) == ["Saturn", "Red X", "Moai"]  # they stay where they are
     assert rows["Moai"].out == ("Back in 12 minutes", "You didn't answer in time (1 of 3)") and rows["Saturn"].out == ("Unlisted", "Nobody wanted it for a month") and not rows["Red X"].out
@@ -1144,7 +1149,7 @@ def test_what_is_out(world, monkeypatch):
     looked.clear()
     world.says(out=[out(HERS, 640, "late", 1)])
     world.says(out=[out(HERS, 639, "late", 1)])
-    assert looked == [True] and grid.items[-1].out[0] == "Back in 11 minutes"
+    assert looked == [] and grid.items[-1].out[0] == "Back in 11 minutes"
     now = time.time()
     monkeypatch.setattr(trades.time, "time", lambda: now + 120)
     window.shop._clock.timeout.emit()
@@ -1153,8 +1158,8 @@ def test_what_is_out(world, monkeypatch):
     monkeypatch.setattr(cloud, "take_out", lambda person, number, tell: removed.append(number))
     press(world, grid, "out", len(grid.items) - 1)
     assert removed == [2] and [row.offer.item for row in grid.items] == ["Red X"]
-    window._on_not_offered(None, "")  # that didn't work
-    window._on_market(4, [HIS], {"99"})
+    window._on_not_offered(None, "", out=2)  # that didn't work
+    put(window, 4, [HIS], {"99"})
     assert [row.offer.item for row in grid.items] == ["Moai"]
 
 
@@ -1162,7 +1167,7 @@ def test_unlisting_while_somebody_waits(world, monkeypatch):
     """That is the same as saying no, so first you see who it is."""
     window, removed = world.window, []
     monkeypatch.setattr(cloud, "take_out", lambda person, number, tell: removed.append(number))
-    window._on_market(2, [HIS, HERS], {"99"})
+    put(window, 2, [HIS, HERS], {"99"})
     grid = open_page(world, 2)
     world.says(trade("asked"), trade("asked", number=8, name="Eve", goods={**HERS, "id": 5}))
     for _ in range(2):
@@ -1180,10 +1185,10 @@ def test_unlisting_while_somebody_waits(world, monkeypatch):
     # To another price you can always say no, when you're together the trade goes on, and what you asked yourself has nothing to do with it
     for one in (trade("asked", offered=True, asks={"signs": 9, "wants": []}), meeting(ONE, "seller"), trade("yes", "buyer", left=100, goods=HERS)):
         world.says(one)
-        window._on_market(3, [HIS, HERS], {"99"})
+        put(window, 3, [HIS, HERS], {"99"})
         press(world, grid, "out")
         assert removed.pop() == 2 and grid.items == []
-        window._on_not_offered(None, "")
+        window._on_not_offered(None, "", out=2)
 
 
 @pytest.mark.parametrize("why, times, left, words", [
@@ -1202,7 +1207,7 @@ def test_making_an_offer(world):
     """You offer something else than what they ask."""
     window = world.window
     rest = HERS, offer(3, "Moai", 9, [("Lei", 1)], amount=2)
-    window._on_market(2, [HIS, *rest], {"99"})
+    put(window, 2, [HIS, *rest], {"99"})
     grid = open_page(world, 1, "Reindeer Antlers")
     press(world, grid, "offer")
     assert window.notice.lines[0] == "Press Inspect hive first"
@@ -1230,7 +1235,7 @@ def test_making_an_offer(world):
     click("sell")
     assert window.notice.lines[0] == "The price is different now" and form.isVisible() and not form.busy and form.sale.signs == 7  # you don't lose it
     world.no = None
-    window._on_market(3, [HIS | {"signs": 12}, *rest], {"99"})  # and here comes that other price
+    put(window, 3, [HIS | {"signs": 12}, *rest], {"99"})  # and here comes that other price
     assert form.sale.offer.signs == 12 and form.sale.signs == 7
     click("sell")
     gives = {"signs": 7, "wants": [["Kazoo", 1, [1, 1]], ["Moai", 1]]}
@@ -1275,7 +1280,7 @@ def test_buying_without_logging_in(world):
     window = world.window
     window.account.put(None)
     window._save_account()
-    window._on_market(2, [HIS, offer(3, "Moai", 5, buying=True)], set())
+    put(window, 2, [HIS, offer(3, "Moai", 5, buying=True)], set())
     for inside, name, buying, part in ((1, "Reindeer Antlers", False, "buy"), (1, "Reindeer Antlers", False, "offer"), (0, "Moai", True, "sell")):
         press(world, open_page(world, inside, name, buying), part)
         assert window.notice.lines[0] == "Log in first" and world.letters == []
@@ -1288,7 +1293,7 @@ def test_selling_what_somebody_wants(world):
     want = [offer(3, "Moai", 5, buying=True, amount=2), offer(4, "Moai", 9, buying=True, amount=4), offer(5, "Red X", 1, buying=True), offer(6, "Warm Scarf", 7, buying=True),
             offer(7, "Warm Scarf", 9, buying=True, about={"Potential": "4/5"}), offer(8, "Snowglobe", 2, buying=True, about={"Potential": "4/5"}),
             offer(9, "Warm Scarf", 3, buying=True, about={"Modifiers": ["+21% Energy"]})]  # fmt: skip
-    window._on_market(2, want, {"99"})
+    put(window, 2, want, {"99"})
     said = lambda: window.notice.lines[0]
     grid = open_page(world, 0, "Moai", buying=True)
     assert [row.offer.number for row in grid.items] == [4, 3] and set(parts_of(grid, 0)) == {"profile"}  # 4 of them is too many
@@ -1331,7 +1336,7 @@ def test_somebody_sells_you_what_you_want(world):
 def test_trying_it_with_yourself(world):
     """You see both sides then, one after the other."""
     window = world.window
-    window._on_market(2, [HIS, HERS, offer(3, "Moai", 4, seller=4815, name="Zoë", buying=True)], {"99"})
+    put(window, 2, [HIS, HERS, offer(3, "Moai", 4, seller=4815, name="Zoë", buying=True)], {"99"})
     grid = open_page(world, 2)
     assert set(parts_of(grid)) == {"change", "out", "try", "offer"} and set(parts_of(grid, 1)) == {"change", "out", "try"}
     world.have({"Book": {"Red X": 1}, "Stack": {}})
@@ -1367,6 +1372,11 @@ def test_after_a_trade_the_graph_is_new(world, monkeypatch):
     world.says(trade("meeting", "buyer", TWO))
     assert asked == [("Reindeer Antlers", False)]
     world.says(trade("done", "buyer"))
+    assert len(asked) == 1  # it could be another one that is over
+    past = {"id": 7, "me": "buyer", "at": time.time(), "other": 99, "name": "Bob", "username": "bob", "item": "Moai", "about": None, "amount": 1, "signs": 5, "wants": []}
+    world.window._tell("past", person=ME, trades=[past])
+    assert len(asked) == 1  # that's in another graph
+    world.window._tell("past", person=ME, trades=[past | {"item": "Reindeer Antlers"}])
     assert asked[1:] == [("Reindeer Antlers", True)]  # and not the answer that everybody gets for a minute
 
 
@@ -1374,7 +1384,7 @@ def test_what_you_sold_is_not_lost(world):
     """When the buyer says that it's done, your offer goes away. That isn't because you don't have it anymore."""
     world.says(trade("meeting", server=ONE))
     world.window.notice.lines = ()
-    world.window._on_market(2, [HIS], set())
+    put(world.window, 2, [HIS], set())
     assert world.window.notice.lines == ()
 
 
@@ -1427,7 +1437,7 @@ def phone(monkeypatch):
         return wire
 
     monkeypatch.setattr(line, "dial", call)
-    here.line = line.Line(lambda name, **about: here.told.append((name, about)))
+    here.line = line.Line(lambda name, **about: here.told.append((name, about)), lambda: 1012)
     here.call = lambda person: FOLLOW(here.line, person)
 
     yield here
@@ -1443,18 +1453,39 @@ def test_the_line(phone):
     phone.wires = [first, OSError("no internet"), second]
     phone.call(ME)
     phone.call(ME._replace(picture=b"new"))  # that's the same line
-    until(lambda: len(phone.told) == 3 and len(phone.asked) > 3)
-    assert phone.asked[0] == (f"https://hivehub.test/line?version={files.version()[0]}", "my key")
-    assert [(name, len(about["trades"])) for name, about in phone.told] == [("trades", 0), ("trades", 1), ("trades", 0)] and phone.told[0][1]["person"] == ME
-    assert [about["you"] for _, about in phone.told] == [{}, {"away": True}, {}]
+    until(lambda: len(phone.told) == 7 and len(phone.asked) > 3)
+    assert phone.asked[0] == (f"https://hivehub.test/line?version={files.version()[0]}&market=1012", "my key")  # so that it only gets what is new
+    heard = [(name, len(about["trades"]), about["you"]) if name == "trades" else about["there"] for name, about in phone.told]
+    assert heard == [True, ("trades", 0, {}), ("trades", 1, {"away": True}), False, True, ("trades", 0, {}), False]
+    assert all(about["person"] == ME for _, about in phone.told)
     assert first.sent == ["ping", "ping", "bye"] and first.closed.is_set() and second.closed.is_set()  # after the second one nobody answered
 
 
 def test_the_line_says_that_there_is_a_new_version(phone):
     phone.wires = [Wire(['{"trades": []}', '{"newest": {"version": "0.40"}}', '{"trades": []}'], phone.after)]
     phone.call(ME)
-    until(lambda: len(phone.told) == 3)
-    assert phone.told[1] == ("newest", {"said": {"version": "0.40"}}) and [name for name, _ in phone.told[::2]] == ["trades", "trades"]
+    until(lambda: len(phone.told) == 4)
+    assert phone.told[2] == ("newest", {"said": {"version": "0.40"}}) and [name for name, _ in phone.told[1::2]] == ["trades", "trades"]
+
+
+def test_everything_comes_over_one_line(phone):
+    first = {"trades": [], "done": 3, "collected": 1798570000, "market": {"version": 1013, "from": 1012, "offers": [], "gone": [5], "online": [99]}}
+    phone.wires = [Wire([json.dumps(first), '{"market": {"version": 1013, "left": [99]}}', '{"trades": [], "past": [{"id": 7}]}'], phone.after)]
+    phone.call(ME)
+    until(lambda: len(phone.told) == 7)
+    names = ["line", "trades", "opened", "changed", "changed", "trades", "past"]
+    assert [name for name, _ in phone.told] == names
+    said = dict(zip(range(7), (about for _, about in phone.told)))
+    assert said[2] == {"person": ME, "done": 3, "collected": 1798570000} and [said[3], said[4]] == [{"said": first["market"]}, {"said": {"version": 1013, "left": [99]}}]
+    assert said[6] == {"person": ME, "trades": [{"id": 7}]}
+
+
+@pytest.mark.parametrize("odd", ["what?", "[1]", '{"trades": 5}', '{"trades": [], "done": "x"}', '{"market": 5}'])
+def test_something_strange_on_the_line(phone, odd):
+    """Then it tries it with a new one."""
+    phone.wires = [Wire([odd], phone.after), Wire(['{"trades": []}'], phone.after)]
+    phone.call(ME)
+    until(lambda: [about.get("there") for name, about in phone.told if name == "line"] == [True, False, True])
 
 
 def test_the_line_after_you_logged_out(phone):

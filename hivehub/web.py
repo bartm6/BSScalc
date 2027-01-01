@@ -1,17 +1,19 @@
 """Asks something on the internet. Only the search for a newer version, the login with Roblox, your account and the Market do that.
-The Market also has a line that stays open, see line.py."""
+What is new comes over a line that stays open, see line.py."""
 from __future__ import annotations
 
 import json
 import ssl
 import urllib.parse
 import urllib.request
+from functools import lru_cache
 
 from . import NAME
 
 
+@lru_cache(maxsize=1)
 def safe_context() -> ssl.SSLContext:
-    """For https: it checks that the other side is really who it says."""
+    """For https: it checks that the other side is really who it says. Reading all certificates takes a while, so that's done once."""
     safe = ssl.create_default_context()
     try:
         import certifi

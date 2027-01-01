@@ -5,7 +5,7 @@
  *   POST   /logout                              The key doesn't work anymore
  *   GET    /mine?after=1798570000               What you collected the last time
  *   PUT    /mine     {age, hive, book ...}      What you collected just now, or `age` seconds ago
- *   GET    /market?version=12                   What everybody sells and wants, when that changed since version 12
+ *   GET    /market?after=1012                   What everybody sells and wants, as far as that is different since version 1012
  *   POST   /market   {item, amount, signs ...}  Sell or want something, or change that (worker/market.js). Gives {id, left}
  *   POST   /market   {again}                    Something of yours that is out comes back in the Market
  *   DELETE /market?id=12                        Unlist it
@@ -13,8 +13,8 @@
  *   POST   /trades   {offer, signs, wants ...}  You buy or sell that, for this price (worker/trades.js). Gives {id}
  *   POST   /trades   {trade, say, server}       Say yes, no, join, again, meet, here, done, not done, stop or seen. Gives {server}
  *   POST   /trades   {say}                      Say that you're away or back
- *   GET    /account                             Since when you are here, and everything that you sold and bought
- *   GET    /line?version=0.33                   A line over which the app hears about its trades (worker/switchboard.js)
+ *   GET    /account?after=1798570000            Since when you are here, and what you sold and bought after that moment
+ *   GET    /line?version=0.38&market=1012       A line over which the app hears everything that is new (worker/switchboard.js)
  *   POST   /newest   {version}                  GitHub published this version of the app (worker/updates.js)
  *
  * Everybody can log in and look at the Market. The rest needs that key: "Authorization: Bearer <key>". The answer to both ways
@@ -24,7 +24,7 @@
  * People can have an older app for a while. So this always has to work with those too.
  */
 import { forgetOldLogins, logIn, logOut, now, personOf } from './logins.js';
-import { forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut, unlistOld } from './market.js';
+import { forgetOldChanges, forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut, unlistOld } from './market.js';
 import { prices } from './prices.js';
 import { whoIs } from './roblox.js';
 import { forgetOldFaults } from './rules.js';
@@ -59,8 +59,9 @@ async function newest(env, person, after, has = null) {
   return answer(`{"collected":${found.collected ?? 0}${found.mine ? `,"mine":${found.mine}` : ''}}`);
 }
 
-async function give(request, env, person) {
-  return newest(env, person, Number(new URL(request.url).searchParams.get('after')) || 0);
+async function give(request, env, person, { collected }) {
+  const after = Number(new URL(request.url).searchParams.get('after')) || 0;
+  return collected > after ? newest(env, person, after) : answer({ collected: collected ?? 0 });
 }
 
 /** The same things always become the same text, in whatever order they were read. */
@@ -92,30 +93,31 @@ async function take(request, env, person) {
     .bind(person, collected, mine)
     .run();
   if (!saved.meta.changes) return newest(env, person, 0, mine); // it's the same, or another computer has something newer
-  await extra(onlyWhatIsThere(env, person, letter).then(() => tellGone(env, person)));
+  await extra(onlyWhatIsThere(env, person, letter).then((gone) => tellGone(env, person, gone)));
   return answer({ collected });
 }
 
-/** Some listings of this person can be gone now. */
-const tellGone = async (env, person) => tell(env, [person, ...(await offersGone(env))]);
+/** These listings of this person are gone. */
+const tellGone = async (env, person, gone) => gone.length && tell(env, [person, ...(await offersGone(env, gone))]);
 
 async function without(request, env, person) {
-  const said = await takeOut(request, env, person);
-  await extra(tellGone(env, person));
-  return said;
+  const gone = await takeOut(request, env, person);
+  if (!gone) return no(400, 'this is not an offer');
+  await extra(tellGone(env, person, gone));
+  return answer({});
 }
 
-/** What is in the tab Account. */
-async function account(_, env, person) {
-  const me = env.USERDATA.prepare('SELECT since FROM people WHERE id = ?1').bind(person).first();
-  const [{ since }, trades] = await Promise.all([me, history(env, person)]);
-  return answer({ since, trades });
+/** What is in the tab Account: {since, trades, done}. Who has most of it already says `after`, and then it's only what is new. */
+async function account(request, env, person, { since }) {
+  const after = Number(new URL(request.url).searchParams.get('after')) || 0;
+  return answer({ since, ...(await history(env, person, after)) });
 }
 
-async function line(request, env, person) {
+async function line(request, env, person, { collected }) {
   if (request.headers.get('Upgrade') !== 'websocket') return no(426, 'this is only for a line');
-  const version = new URL(request.url).searchParams.get('version') ?? '';
-  return switchboard(env, `/line?person=${person}&version=${encodeURIComponent(version)}`, request);
+  const said = new URL(request.url).searchParams;
+  const about = new URLSearchParams({ person, collected: collected ?? 0, version: said.get('version') ?? '', market: said.get('market') ?? '' });
+  return switchboard(env, `/line?${about}`, request);
 }
 
 async function logout(request, env) {
@@ -131,10 +133,10 @@ const forEverybody = (limit, what) => async (request, env) => {
 
 /** Only for who shows a key that works. */
 const withKey = (what) => async (request, env) => {
-  const person = await personOf(request, env, (somebody) => extra(stillHere(env, somebody)));
-  if (person === null) return no(401, 'log in again');
-  if (await tooOften(env.MINE_RATE_LIMIT, person)) return no(429, 'too often');
-  return what(request, env, person);
+  const me = await personOf(request, env, (somebody) => extra(stillHere(env, somebody)));
+  if (me === null) return no(401, 'log in again');
+  if (await tooOften(env.MINE_RATE_LIMIT, me.id)) return no(429, 'too often');
+  return what(request, env, me.id, me);
 };
 
 const WAYS = {
@@ -167,9 +169,10 @@ export default {
   async scheduled(_, env) {
     await forgetOldLogins(env);
     await forgetOldSellers(env);
-    await tell(env, await offersGone(env, false));
-    await forgetOldTrades(env);
+    const heard = [...(await offersGone(env, null, false)), ...(await forgetOldTrades(env))];
     await forgetOldFaults(env);
-    await unlistOld(env);
+    heard.push(...(await unlistOld(env)));
+    await forgetOldChanges(env);
+    await tell(env, heard);
   },
 };

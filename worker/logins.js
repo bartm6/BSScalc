@@ -27,18 +27,20 @@ export async function logIn(env, { id, username, name }) {
   return key;
 }
 
-/** The number of who asks, or null when that key doesn't work. firstToday() gets it once a day. */
+/** Who asks: {id, since, collected}, or null when that key doesn't work. This is read for every question, so it has everything that is
+ * in the same row and needed often. firstToday() gets the number of this person once a day. */
 export async function personOf(request, env, firstToday) {
   const key = shown(request);
   if (!key) return null;
   const hash = await hashed(key);
-  const login = await env.USERDATA.prepare('SELECT person, used FROM logins WHERE key_hash = ?1').bind(hash).first();
-  if (!login || login.used < now() - LASTS) return null;
-  if (login.used < now() - DAY) {
+  const ask = env.USERDATA.prepare('SELECT id, since, collected, used FROM logins JOIN people ON id = person WHERE key_hash = ?1');
+  const { used, ...person } = (await ask.bind(hash).first()) ?? {};
+  if (!used || used < now() - LASTS) return null;
+  if (used < now() - DAY) {
     await env.USERDATA.prepare('UPDATE logins SET used = ?2 WHERE key_hash = ?1').bind(hash, now()).run();
-    await firstToday(login.person);
+    await firstToday(person.id);
   }
-  return login.person;
+  return person;
 }
 
 export async function logOut(request, env) {
