@@ -20,7 +20,7 @@ from .cards import BEHIND, blend, draw_button, draw_mark, fill_box, written
 from .draw import picture, put_picture, write
 from .facts import BEEQUIPS, Beequip, Sticker, stickers
 from .grid import Grid, Group
-from .market import TESTING, About, Offer, Out, Stall, draw_potential, draw_thing, draw_who, lasting, moment, name_wide, potential_wide
+from .market import TESTING, About, Listed, Offer, Stall, draw_potential, draw_thing, draw_who, lasting, moment, name_wide, potential_wide
 from .mine import Yours
 from .prices import PriceGraph
 from .sheet import Sheet, Turn
@@ -561,7 +561,7 @@ class BeequipGoods(Goods):
         return by_event([one for one in BEEQUIPS.values() if self.searched(words, one, *one.bees, one.needs)])
 
 
-def _about_out(out: Out) -> tuple[str, str]:
+def _about_out(out: Listed) -> tuple[str, str]:
     """The third time that it goes wrong, it doesn't come back by itself."""
     times = 0 if out.why in NOT_WRONG else out.times if out.back else 3
     return f"Back in {lasting(out.back)}" if out.back else "Unlisted", OUT.get(out.why, "") + f" ({times} of 3)" * bool(times)

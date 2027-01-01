@@ -1462,9 +1462,64 @@ def test_the_line(phone):
     until(lambda: len(phone.told) == 7 and len(phone.asked) > 3)
     assert phone.asked[0] == (f"https://hivehub.test/line?version={files.version()[0]}&market=1012", "my key")  # so that it only gets what is new
     heard = [(name, len(about["trades"]), about["you"]) if name == "trades" else about["there"] for name, about in phone.told]
-    assert heard == [True, ("trades", 0, {}), ("trades", 1, {"away": True}), False, True, ("trades", 0, {}), False]
+    assert heard == [True, ("trades", 0, {}), ("trades", 1, {"away": True}), False, True, ("trades", 0, {}), False] and phone.told[0][1]["follows"]
     assert all(about["person"] == ME for _, about in phone.told)
     assert first.sent == ["ping", "ping", "bye"] and first.closed.is_set() and second.closed.is_set()  # after the second one nobody answered
+
+
+class Busy(Wire):
+    """Something comes every 25 seconds, for 5 minutes. It has a clock of its own, so it doesn't really take that long."""
+
+    now = 0
+
+    def monotonic(self):
+        return self.now
+
+    def recv(self):
+        next_ = self.now - self.now % 25 + 25
+        if next_ > 300:
+            return super().recv()
+        if next_ > self.now + self.seconds:
+            self.now += self.seconds
+            raise websocket.WebSocketTimeoutException("quiet")
+        self.now = next_
+        return '{"trades": []}'
+
+    def send(self, words):
+        super().send((self.now, words))
+
+
+def test_the_line_says_every_minute_that_you_are_there(phone, monkeypatch):
+    """Also when there is never a quiet minute. Otherwise Cloudflare thinks after a while that nobody is there."""
+    phone.wires = [wire := Busy([], phone.after)]
+    monkeypatch.setattr(line, "time", wire)
+    phone.call(ME)
+    until(lambda: len(wire.sent) == 5)
+    assert wire.sent == [(60, "ping"), (120, "ping"), (180, "ping"), (240, "ping"), (300, "ping")]
+    until(lambda: wire.seconds == line._Talk.PATIENCE)  # and that's how long it waits for an answer
+
+
+def test_the_line_hears_it_when_you_open_the_market(phone, monkeypatch):
+    """Until then it says nothing about that."""
+    first, second = Wire(['{"trades": []}', ""], phone.after), Wire(['{"trades": []}'], phone.after)
+    phone.wires, versions = [first, second], [0, None]  # it's open for the first time, and then closed
+    phone.line = line.Line(lambda name, **about: phone.told.append((name, about)), lambda: versions.pop(0))
+    assert not phone.line.say({"market": 1012})
+    phone.call(ME)
+    until(lambda: len(phone.told) == 5)
+    address = f"https://hivehub.test/line?version={files.version()[0]}"
+    assert [one for one, _ in phone.asked] == [f"{address}&market=0", address]
+    assert [about.get("follows") for name, about in phone.told if name == "line"] == [True, None, False]
+    assert phone.line.say({"market": 1012}) and phone.line.say({"market": None}) and second.sent == ['{"market": 1012}', '{"market": null}']
+    for problem in (OSError("gone"), websocket.WebSocketConnectionClosedException("gone")):
+        monkeypatch.setattr(second, "send", lambda _, problem=problem: (_ for _ in ()).throw(problem))
+        assert not phone.line.say({"market": 1012})
+
+
+def test_nobody_hears_anything_without_internet(phone):
+    phone.call(ME)
+    until(lambda: phone.asked)
+    assert not phone.line.say({"market": 1012})
 
 
 def test_the_line_says_that_there_is_a_new_version(phone):

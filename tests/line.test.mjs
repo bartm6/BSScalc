@@ -1,12 +1,18 @@
 /* One line for everything: an app only gets what it doesn't have yet, and the databases aren't asked more than that takes. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DAY, ask, close, later, logIn, now, once_a_day, open, place } from './cloudflare.mjs';
+import { DAY, ask, close, later, logIn, looks, now, once_a_day, open, place, sleep } from './cloudflare.mjs';
 import { BOB, EVE, MINE, ONE, SCARF, THEIRS, heard, last, market } from './people.mjs';
 
 const MINUTE = 60;
 const MARKET = (line) => line.heard.flatMap(({ market }) => market ?? []);
 const ofAll = async (env) => (await ask(env, 'GET /market'))[1];
+/** Opens HiveHub, and then the Market. */
+const opens = async (env, key) => {
+  const line = await open(env, key, '0.40');
+  await looks(env, line, (await ofAll(env)).version);
+  return line;
+};
 const without_age = ({ age, fixed, online, ...one }) => one;
 
 /** What an app does with it: it puts what is new on top of what it has. */
@@ -18,6 +24,7 @@ class App {
   }
   take({ version, offers = [], wanted = [], gone = [], came = [], left = [], online }) {
     this.version = version;
+    if (online) this.online = new Set(online); // what it says about a new listing can be a bit newer than this
     for (const id of gone) this.offers.delete(id);
     for (const one of [...offers, ...wanted]) {
       this.offers.set(one.id, without_age(one));
@@ -25,7 +32,6 @@ class App {
     }
     for (const person of came) this.online.add(person);
     for (const person of left) this.online.delete(person);
-    if (online) this.online = new Set(online);
   }
   /** The same for everybody: all listings, and which sellers are there. */
   get all() {
@@ -43,12 +49,13 @@ function dice(seed) {
   };
 }
 
-for (const seed of [7, 77, 777]) {
+for (const seed of [174, 322, 470]) {
   test(`whatever happens, an app has the same as the Market (${seed})`, async () => {
     const roll = dice(seed);
     const pick = (list) => list[roll(list.length)];
     const { env, zoe, bob, eve } = await market({ TESTING: undefined });
     const dan = await open(env, await logIn(env, { sub: '55', name: 'Dan', preferred_username: 'dan' })); // he only looks
+    let sees = false;
     const everything = { book: { Moai: 9, 'Red X': 9, Saturn: 9, 'Leo Star Sign': 60 }, stack: null, age: 0 };
     for (const key of [zoe, bob, eve]) await ask(env, 'PUT /mine', { key, body: { ...everything, hive: [SCARF] } });
     const start = await ofAll(env);
@@ -99,6 +106,7 @@ for (const seed of [7, 77, 777]) {
         const key = pick([bob, eve]);
         await logIn(env, { ...people[key], name: pick(['Bobby', 'Eva', people[key].name]) });
       },
+      looks: () => looks(env, dan, (sees = !sees) ? listens.version : null),
       waits: () => later(env, pick([1, 3, 6, 16, 60, 24 * 60]) * MINUTE + 7), // never right in the second that something comes back
       next_day: () => once_a_day(env),
     };
@@ -108,6 +116,7 @@ for (const seed of [7, 77, 777]) {
       const before = MARKET(dan).length;
       await actions[what]();
       for (const { state } of env.MARKET.rows('trades')) states.add(state);
+      assert.ok(sees || MARKET(dan).length === before, `${i} ${what}: he doesn't hear what he can't see`);
       for (const news of MARKET(dan).slice(before)) {
         assert.equal(news.from, listens.version, `${i} ${what}: nothing was skipped`);
         listens.take(news);
@@ -117,17 +126,98 @@ for (const seed of [7, 77, 777]) {
       asks.take(news);
       const all = new App(await ofAll(env));
       assert.deepEqual(asks.all, all.all, `${i} ${what}: for who asks it`);
-      assert.deepEqual(listens.all, all.all, `${i} ${what}: for who hears it`);
+      if (sees) assert.deepEqual(listens.all, all.all, `${i} ${what}: for who hears it`);
       assert.equal(asks.version, all.version, `${i} ${what}`);
     }
     assert.ok(states.size > 3); // a lot of things really happened
   });
 }
 
+for (const seed of [5, 91]) {
+  test(`a lot happens at the same moment (${seed})`, async () => {
+    const roll = dice(seed);
+    const pick = (list) => list[roll(list.length)];
+    const { env, zoe, bob, eve, sell, say } = await market();
+    // The databases are far away, and one trip takes a lot longer than the other.
+    env.MARKET.travel = async () => {
+      for (let i = pick([0, 0, 1, 2, 80]); i; i--) await new Promise((ready) => void setImmediate(ready));
+    };
+    const start = async (key) => ({ key, line: await open(env, key, '0.40'), sees: false, app: new App(await ofAll(env)), read: 0 });
+    const [his, hers] = [await start(bob), await start(eve)];
+    let zoes = await open(env, zoe, '0.40');
+    const listen = (one) => {
+      const all = MARKET(one.line);
+      for (const news of all.slice(one.read)) {
+        assert.ok(news.from <= one.app.version, 'nothing was skipped');
+        one.app.take(news);
+      }
+      one.read = all.length;
+    };
+    const looks_or_not = async (one) => looks(env, one.line, (one.sees = !one.sees) ? one.app.version : null);
+    const has_another = async (one) => {
+      await close(env, one.line);
+      listen(one);
+      Object.assign(one, { line: await open(env, one.key, '0.40', one.sees ? one.app.version : undefined), read: 0 });
+    };
+    const actions = [
+      () => sell({ item: pick(['Moai', 'Red X']), signs: 1 + roll(9) }),
+      () => sell({ item: pick(['Moai', 'Red X']), signs: 1 + roll(9) }),
+      () => ask(env, `DELETE /market?id=${pick(env.MARKET.rows('offers'))?.id}`, { key: zoe }),
+      () => say(zoe, { say: pick(['away', 'back']) }),
+      async () => {
+        await close(env, zoes);
+        zoes = await open(env, zoe, '0.40');
+      },
+    ];
+    for (let i = 0; i < 60; i++) {
+      const theirs = [his, hers].map((one) => pick([looks_or_not, looks_or_not, has_another, has_another, async () => {}])(one));
+      await Promise.all([...theirs, ...[0, 0, 0].map(() => pick(actions)())]);
+      const all = new App(await ofAll(env));
+      for (const one of [his, hers]) {
+        listen(one);
+        if (one.sees) assert.deepEqual(one.app.all, all.all, String(i));
+      }
+    }
+  });
+}
+
+test('something old never comes after something new', async () => {
+  const { env, zoe, bob, eve, moai, scarf, sell } = await market();
+  const first = await ofAll(env);
+  const lines = { eve: await opens(env, eve), bob: await open(env, bob, '0.40') };
+  const takes_out = (id) => () => ask(env, `DELETE /market?id=${id}`, { key: zoe });
+  for (const [one, newer] of [
+    [() => looks(env, lines.bob, first.version), () => sell({ item: 'Moai', signs: 8 })],
+    [async () => (lines.another = await open(env, bob, '0.40', first.version)), takes_out(scarf)],
+    [() => sell({ item: 'Red X' }), takes_out(moai)],
+  ]) {
+    // The answer about what is different takes so long, that there is something newer before it's there.
+    const [on_its_way, there] = [Promise.withResolvers(), Promise.withResolvers()];
+    env.MARKET.travel = async (words, back) => {
+      if (!back || !words.some((some) => some.includes('FROM changed WHERE version'))) return;
+      env.MARKET.travel = async () => {};
+      on_its_way.resolve();
+      await there.promise;
+    };
+    const all = [one()];
+    await on_its_way.promise;
+    all.push(newer());
+    await Promise.race([all[1], new Promise((done) => void setTimeout(done, 50))]);
+    there.resolve();
+    await Promise.all(all);
+  }
+  const all = new App(await ofAll(env));
+  for (const [name, line] of Object.entries(lines)) {
+    const app = new App(first);
+    for (const news of MARKET(line)) app.take(news);
+    assert.deepEqual([app.version, app.all], [all.version, all.all], name);
+  }
+});
+
 test('who has the Market only gets what is different', async () => {
   const { env, zoe, bob, moai, scarf, sell } = await market();
   await later(env, 5 * MINUTE); // before that she can't change a price
-  const his = await open(env, bob, '0.40');
+  const his = await opens(env, bob);
   const { version } = await ofAll(env);
   assert.deepEqual((await ask(env, `GET /market?after=${version}`))[1], { version, online: [] });
   const red = await sell({ item: 'Red X', signs: 8 });
@@ -138,14 +228,15 @@ test('who has the Market only gets what is different', async () => {
   assert.deepEqual(MARKET(his).slice(1).map(({ offers, gone }) => [offers.map(({ id }) => id), gone]), [[[red], []], [[moai], []], [[], [scarf]]]);
 
   // That works for a while. After that, or for who has a version that nobody knows, it's everything.
-  for (const after of [0, 1, -5, 1e9, 'x', version - 500]) assert.ok(!('gone' in (await ask(env, `GET /market?after=${after}`))[1]), String(after));
+  const everything = await ofAll(env);
+  for (const after of [0, 1, -5, 1e9, 'x', version - 500]) assert.deepEqual((await ask(env, `GET /market?after=${after}`))[1], everything, String(after));
   const insert = env.MARKET.sqlite.prepare('INSERT INTO changed (offer) VALUES (?)');
   for (let i = 0; i < 1200; i++) insert.run(red);
   await once_a_day(env);
   const newest = (await ofAll(env)).version;
   assert.equal(env.MARKET.rows('changed').length, 1000);
   assert.deepEqual((await ask(env, `GET /market?after=${newest - 1000}`))[1].offers.map(({ id }) => id), [red]);
-  assert.ok(!('gone' in (await ask(env, `GET /market?after=${newest - 1001}`))[1]));
+  assert.deepEqual((await ask(env, `GET /market?after=${newest - 1001}`))[1], await ofAll(env));
 
   // An app before 0.38 says it in another way, and that one doesn't know what to do with only a part of it.
   assert.deepEqual((await ask(env, `GET /market?version=${newest}`))[1], { version: newest, online: [] });
@@ -156,14 +247,84 @@ test('who has the Market only gets what is different', async () => {
 test('what a new line hears', async () => {
   const env = place();
   const zoe = await logIn(env);
-  const first = async (key) => (await open(env, key, '0.40')).heard[0];
-  const { version } = await ofAll(env);
-  assert.deepEqual(await first(zoe), { trades: [], done: 0, collected: 0, market: { version } });
+  const all = async (key) => (await open(env, key, '0.40')).heard;
+  assert.deepEqual(await all(zoe), [{ trades: [], you: { offers: [] }, done: 0, collected: 0 }]);
   await ask(env, 'PUT /mine', { key: zoe, body: MINE });
   const { collected } = env.USERDATA.rows('people')[0];
-  assert.deepEqual(await first(zoe), { trades: [], done: 0, collected, market: { version } });
-  await ask(env, 'POST /market', { key: zoe, body: { item: 'Moai', amount: 1, signs: 5, wants: [] } });
-  assert.deepEqual((await first(zoe)).market, { version: version + 1 });
+  assert.deepEqual(await all(zoe), [{ trades: [], you: { offers: [] }, done: 0, collected }]);
+});
+
+test('your own listings are always there, also when the Market is closed', async () => {
+  const { env, zoe, bob, moai, scarf, sell, buy, meet, does } = await market({ TESTING: undefined });
+  const [hers, his] = [await open(env, zoe, '0.40'), await open(env, bob, '0.40')];
+  const { you } = heard(hers)[0];
+  assert.deepEqual(you.offers.map(({ id, age, fixed, ...one }) => [id, age < 3, fixed > 297, one]), [
+    [scarf, true, true, { item: 'Warm Scarf', about: { Potential: '1/5', Modifiers: ['+26% Energy'], Waxes: 0, WaxKinds: [] }, amount: 1, signs: 5, wants: [['Kazoo', 1, { Potential: '4/5' }], ['Kazoo', 1]], buying: 0, seller: 4815, name: 'Zoë', username: 'zoe_bees', rep: 0 }],
+    [moai, true, true, { item: 'Moai', about: null, amount: 1, signs: 5, wants: [], buying: 0, seller: 4815, name: 'Zoë', username: 'zoe_bees', rep: 0 }],
+  ]); // prettier-ignore
+  const offers = () => heard(hers).at(-1).you.offers.map(({ id, signs }) => [id, signs]);
+  const red = await sell({ item: 'Red X', signs: 8 });
+  assert.deepEqual(offers(), [[red, 8], [scarf, 5], [moai, 5]]);
+  await later(env, 5 * MINUTE);
+  await sell({ item: 'Moai', signs: 7, instead: moai });
+  assert.deepEqual(offers(), [[red, 8], [scarf, 5], [moai, 7]]);
+  await ask(env, `DELETE /market?id=${scarf}`, { key: zoe });
+  assert.deepEqual(offers(), [[red, 8], [moai, 7]]);
+  await does(zoe, (await buy(bob, moai))[1].id, 'no');
+  assert.deepEqual([offers(), heard(hers).at(-1).you.out.map(({ id }) => id)], [[[red, 8]], [moai]]);
+  await later(env, heard(hers).at(-1).you.out[0].left);
+  const { you: now_ } = heard(await open(env, zoe, '0.40'))[0];
+  assert.deepEqual([now_.offers.map(({ id }) => id), now_.out], [(await ofAll(env)).offers.map(({ id }) => id), []]); // in that very second
+  await later(env, MINUTE);
+  assert.deepEqual([offers(), heard(hers).at(-1).you.out], [[[red, 8], [moai, 7]], []]);
+  const { id } = (await buy(bob, red))[1];
+  await meet(bob, id);
+  for (const key of [bob, zoe]) await does(key, id, 'done');
+  assert.deepEqual(offers(), [[moai, 7]]);
+  await ask(env, 'PUT /mine', { key: zoe, body: { ...MINE, book: {} } });
+  assert.deepEqual(offers(), []);
+  assert.deepEqual([MARKET(hers), MARKET(his)], [[], []]); // and that is all that they heard
+  const asked = env.MARKET.asked.flat().filter((words) => /FROM changed WHERE version/.test(words));
+  assert.deepEqual(asked, []); // nobody had to know what was different
+});
+
+test('who opens the Market gets what they missed, and then every change until they close it', async () => {
+  const { env, zoe, bob, eve, moai, scarf, sell } = await market();
+  const before = new App(await ofAll(env));
+  const [his, eves] = [await open(env, bob, '0.40'), await opens(env, eve)];
+  const red = await sell({ item: 'Red X', signs: 8 });
+  assert.deepEqual([MARKET(his).length, MARKET(eves).length], [0, 2]);
+  await looks(env, his, before.version);
+  const [missed] = MARKET(his);
+  assert.deepEqual([missed.from, missed.version, missed.offers.map(({ id }) => id)], [before.version, before.version + 1, [red]]);
+  assert.deepEqual([missed.gone, missed.online], [[], []]);
+  await ask(env, `DELETE /market?id=${moai}`, { key: zoe });
+  await looks(env, his, null);
+  await ask(env, `DELETE /market?id=${scarf}`, { key: zoe });
+  assert.deepEqual([MARKET(his).length, MARKET(his).at(-1).gone, MARKET(eves).length], [2, [moai], 4]);
+  for (const news of MARKET(his)) before.take(news);
+  assert.ok(before.offers.has(scarf)); // that is old now, but nobody sees it
+  await looks(env, his, before.version);
+  before.take(MARKET(his).at(-1));
+  assert.deepEqual(before.all, new App(await ofAll(env)).all);
+
+  // Nothing is different, or it's too long ago, or there was nothing yet. And it can be closed before the answer is there.
+  const { version } = before;
+  for (const has of [version, 5, 0, 'x', 1e9, -5]) {
+    const [so_far, hears] = [MARKET(his).length, has === version ? { from: version, version } : { version }];
+    await looks(env, his, has);
+    assert.deepEqual(MARKET(his).slice(so_far), [{ ...hears, online: [] }], String(has));
+  }
+  await Promise.all([looks(env, his, version), looks(env, his, null)]);
+  const [so_far, problem] = [his.heard.length, console.error];
+  console.error = () => {};
+  for (const odd of ['', 'hello', '5', 'null', '[1]', '{}', '{"markets": 5}', '{"market": null}']) await env.board.webSocketMessage(his.other, odd);
+  console.error = problem;
+  await sell({ item: 'Moai', signs: 3 });
+  assert.equal(his.heard.length, so_far);
+  env.MINE_RATE_LIMIT = { limit: async ({ key }) => ({ success: key !== '99' }) };
+  await looks(env, his, version);
+  assert.equal(his.heard.length, so_far); // that is too often
 });
 
 test('the rest is nobody else\'s business', async () => {
@@ -175,7 +336,7 @@ test('the rest is nobody else\'s business', async () => {
   for (const line of [his, eves]) {
     const after = line.heard.slice(1);
     assert.ok(after.some(({ trades }) => trades?.[0].online)); // she is there now
-    assert.ok(after.every((news) => !('collected' in news) && !('done' in news) && (!news.market || 'from' in news.market)));
+    assert.ok(after.every((news) => !('collected' in news) && !('done' in news) && !('market' in news)));
   }
   await does(zoe, id, 'yes');
   for (const key of [zoe, bob]) await does(key, id, 'join', ONE);
@@ -184,7 +345,7 @@ test('the rest is nobody else\'s business', async () => {
   assert.deepEqual([past(hers), past(his), past(eves), last(eves)[0].state], [1, 1, 0, 'gone']);
 });
 
-test('an app that had the Market already gets what it missed with its new line', async () => {
+test('a new line of who has the Market open already', async () => {
   const { env, zoe, bob, moai, scarf, sell } = await market();
   const before = new App(await ofAll(env));
   const first = async (key, version) => MARKET(await open(env, key, '0.40', version))[0];
@@ -199,13 +360,38 @@ test('an app that had the Market already gets what it missed with its new line',
   assert.deepEqual(before.all.offers.map(({ id }) => id), [red, scarf]);
   await close(env, hers);
   const { version } = before;
-  assert.deepEqual(await first(bob, 5), { version, online: [] }); // that is too long ago, so it has to look itself
-  for (const wrong of ['x', '', '-']) assert.deepEqual(await first(bob, wrong), { version });
+  for (const has of [5, 0, 'x', '-']) assert.deepEqual(await first(bob, has), { version, online: [] }); // that is too long ago, so it has to look itself
+  assert.equal(await first(bob, ''), undefined); // then it's closed
+});
+
+test('a line that is silent is closed when there is something to say', async () => {
+  const { env, zoe, bob, moai, sell, buy } = await market({ TESTING: undefined });
+  const before = new App(await ofAll(env));
+  const [hers, his] = [await open(env, zoe, '0.40'), await opens(env, bob)];
+  await sleep(env, his, 149);
+  const red = await sell({ item: 'Red X', signs: 8 });
+  assert.deepEqual([his.readyState, MARKET(his).at(-1).offers.map(({ id }) => id)], [1, [red]]);
+  before.take(MARKET(his).at(-1));
+  await sleep(env, his, 2);
+  const so_far = his.heard.length;
+  await ask(env, `DELETE /market?id=${moai}`, { key: zoe });
+  assert.deepEqual([his.readyState, his.heard.length, hers.readyState], [3, so_far, 1]);
+  await close(env, his);
+  const again = await open(env, bob, '0.40', before.version); // the app does that by itself, and then it didn't miss anything
+  before.take(MARKET(again)[0]);
+  assert.deepEqual(before.all, new App(await ofAll(env)).all);
+
+  // The same with a trade.
+  await sleep(env, hers, 151);
+  const { id } = (await buy(bob, red))[1];
+  assert.deepEqual([hers.readyState, last(again)[0].online], [3, false]);
+  assert.deepEqual(last(await open(env, zoe, '0.40')).map((trade) => [trade.id, trade.state]), [[id, 'asked']]);
+  assert.equal(last(again)[0].online, true);
 });
 
 test('who comes and goes', async () => {
   const { env, zoe, bob, eve, say } = await market();
-  const his = await open(env, bob, '0.40');
+  const his = await opens(env, bob);
   const moves = () => MARKET(his).filter(({ came, left }) => came?.length || left?.length).map(({ came, left }) => [came, left]);
   const hers = [await open(env, zoe, '0.40'), await open(env, zoe, '0.40')];
   assert.deepEqual(moves(), [[[4815], []]]);
@@ -226,7 +412,7 @@ test('who comes and goes', async () => {
 
 test('somebody with only things that are out is not in the Market', async () => {
   const { env, zoe, bob, moai, scarf, buy, does } = await market({ TESTING: undefined });
-  const [his, hers] = [await open(env, bob, '0.40'), await open(env, zoe, '0.40')];
+  const [his, hers] = [await opens(env, bob), await open(env, zoe, '0.40')];
   for (const offer of [moai, scarf]) await does(zoe, (await buy(bob, offer))[1].id, 'no');
   assert.deepEqual([(await ofAll(env)).offers, (await ofAll(env)).online], [[], []]);
   const before = MARKET(his).length;
@@ -241,7 +427,7 @@ test('somebody with only things that are out is not in the Market', async () => 
 test('what goes out by itself is gone for everybody', async () => {
   const { env, zoe, bob, eve, moai, scarf, sell, buy } = await market({ TESTING: undefined });
   const dan = await logIn(env, { sub: '55', name: 'Dan', preferred_username: 'dan' });
-  const his = await open(env, dan, '0.40');
+  const his = await opens(env, dan);
   const app = new App(await ofAll(env));
   let heard_so_far = MARKET(his).length;
   /** What he heard after this, and then he has the same as what is there. */
@@ -312,21 +498,26 @@ test('a click only takes a few trips to the databases', async () => {
   await most('and for Bob', 2, 5, async () => (his = await open(env, bob, '0.40')));
   await most('looking in the Market', 2, 3, () => ask(env, 'GET /market?after=1003'));
   await most('looking in your account', 2, 3, () => ask(env, 'GET /account?after=5', { key: bob }));
-  await most('selling something', 6, 9, () => sell({ item: 'Red X' }));
+  await most('selling something', 5, 9, () => sell({ item: 'Red X' }));
   await most('Buy', 7, 15, async () => (id = (await say(bob, { offer: moai, amount: 1, signs: 5, wants: [] }))[1].id));
   await most('Yes', 6, 11, () => does(zoe, id, 'yes'));
   await most('Join', 3, 7, () => does(zoe, id, 'join', ONE));
   await most('and for Bob', 4, 8, () => does(bob, id, 'join', ''));
   await most('being there', 3, 5, () => does(bob, id, 'here', ONE));
   await most('Done', 3, 5, () => does(bob, id, 'done'));
-  await most('and for Zoë', 5, 14, () => does(zoe, id, 'done'));
+  await most('and for Zoë', 4, 12, () => does(zoe, id, 'done'));
   assert.deepEqual([last(hers), last(his)], [[], []]);
-  await most('unlisting something', 5, 10, () => ask(env, 'DELETE /market?id=3', { key: zoe }));
-  await most('an offer', 5, 11, () => say(bob, { offer: 2, amount: 1, signs: 5, wants: [['Kazoo', 1, { Potential: '4/5' }], ['Kazoo', 1]], gives: { signs: 9, wants: [] } }));
+  await most('unlisting something', 4, 8, () => ask(env, 'DELETE /market?id=3', { key: zoe }));
+  await most('an offer', 5, 10, () => say(bob, { offer: 2, amount: 1, signs: 5, wants: [['Kazoo', 1, { Potential: '4/5' }], ['Kazoo', 1]], gives: { signs: 9, wants: [] } }));
   await most('nothing newer on another computer', 1, 1, () => ask(env, `GET /mine?after=${now()}`, { key: zoe }));
   await most('the same things again', 3, 3, () => ask(env, 'PUT /mine', { key: zoe, body: MINE }));
   await most('other things, and it can all stay', 3, 3, () => ask(env, 'PUT /mine', { key: zoe, body: { ...MINE, book: { ...MINE.book, Moai: 7 } } }));
   await most('when a time is over', 4, 5, () => env.board.alarm());
+  await most('opening the Market', 2, 3, () => looks(env, his, 1003));
+  await most('and when everything is different', 2, 2, () => looks(env, his, 0));
+  await most('somebody who is away', 4, 8, () => say(zoe, { say: 'away' }));
+  await most('something new when he can see that', 6, 11, () => sell({ item: 'Moai' }));
+  await most('closing the Market', 0, 0, () => looks(env, his, null));
   await most('closing HiveHub while Bob waits for her', 2, 6, () => close(env, hers));
   assert.ok(heard(his).length < 12);
 

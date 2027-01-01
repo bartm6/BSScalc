@@ -128,14 +128,15 @@ class Offer(NamedTuple):
         return "\n".join([self.item, self.name, self.username, *price, *about]).lower()
 
 
-class Out(NamedTuple):
-    """One of your own listings that isn't in the Market now."""
+class Listed(NamedTuple):
+    """One of your own listings. The last three are for when it isn't in the Market now."""
 
     offer: Offer
+    since: float  # when you put it there
+    fixed: float  # until then you can't change its price
     back: float | None  # when it's there again by itself, or None when you have to list it again
     why: str  # what happened, see OUT in listings.py
     times: int  # so many times in a row it went wrong
-    fixed: float = 0.0  # until then you can't change its price
 
 
 class Standing(NamedTuple):
@@ -146,9 +147,10 @@ class Standing(NamedTuple):
     locked: float = 0.0  # and until then you can't sell or buy anything
     warnings: int = 0  # in a month
     missed: int = 0  # so many times in a row you asked somebody and didn't come
-    out: tuple[Out, ...] = ()
+    out: tuple[Listed, ...] = ()  # your own listings that aren't in the Market now
+    offers: tuple[Listed, ...] | None = None  # and the ones that are. It's None when nobody said that
 
-    def about(self, number: int) -> Out | None:
+    def about(self, number: int) -> Listed | None:
         """When this listing of yours is out."""
         return next((one for one in self.out if one.offer.number == number), None)
 
@@ -177,14 +179,14 @@ def read_offer(said: dict) -> Offer | None:
 
 
 def read_standing(said: dict) -> Standing:
-    """What Cloudflare says about you. It only says something when there is something to say."""
+    """What Cloudflare says about you."""
     try:
         after = lambda seconds: time.time() + float(seconds) if seconds else 0.0
-        back = lambda one: None if one["left"] is None else time.time() + float(one["left"])
-        more = lambda one: (back(one), str(one["why"] or ""), int(one["times"]), after(one.get("fixed")))
-        out = tuple(Out(offer, *more(one)) for one in said.get("out", ()) if (offer := read_offer(one)))
+        back = lambda one: None if one.get("left") is None else time.time() + float(one["left"])
+        more = lambda one: (time.time() - one.get("age", 0), after(one.get("fixed")), back(one), str(one.get("why") or ""), int(one.get("times") or 0))
+        yours = lambda name: tuple(Listed(offer, *more(one)) for one in said[name] if (offer := read_offer(one))) if name in said else None
         many = (int(said.get(name) or 0) for name in ("warnings", "missed"))
-        return Standing(bool(said.get("away")), after(said.get("wait")), after(said.get("locked")), *many, out)
+        return Standing(bool(said.get("away")), after(said.get("wait")), after(said.get("locked")), *many, yours("out") or (), yours("offers"))
     except (LookupError, TypeError, ValueError):
         log.warning("How you stand in the Market can't be read: %.200s", said)
         return Standing()
@@ -212,20 +214,21 @@ def same_beequip(one: About, other: About) -> bool:
 
 
 class Stall:
-    """Everything that is in the Market, as far as the app knows. That stays on this computer, so the next time it only has to get what is
-    different since then."""
+    """Everything that is in the Market, as it was the last time that you had it open. That stays on this computer, so the next time it only
+    has to get what is different since then. Your own listings come over your line, so those are always as they are now."""
 
     OLD = 15  # seconds. What Cloudflare answers can be that old, so who came or went in the meantime isn't in there
 
     def __init__(self) -> None:
         self.version = 0  # of what it knows, by the number of Cloudflare
         self.offers: list[Offer] = []  # the newest first
+        self._all: list[Offer] = []  # the same, by only what Cloudflare said about the Market
         self.me = ""  # your number at Roblox, as long as you are logged in
         self.asking: Callable[[Offer], object | None] = lambda offer: None  # gives your trade when you answered this listing
         self.lacking: Callable[[Offer], tuple[int, ...]] = lambda offer: ()  # what you don't have for it, see Having.lacks()
-        self.standing = Standing()
+        self._standing = Standing()
         self._said: dict[int, dict] = {}  # every listing as Cloudflare gave it, with when it was put there (since) and until when its price stays
-        self._out: dict[int, Offer | None] = {}  # what you took out just now, and is still in what Cloudflare said before that
+        self._out: set[int] = set()  # what you took out just now, and is still in what Cloudflare said before that
         self._online: set[str] = set()  # who has HiveHub open
         self._moves: dict[str, tuple[float, bool]] = {}  # who came or went over the line, and when
         self.words = LOOKING  # why there is nothing to see, or nothing when that is because there are no listings
@@ -234,7 +237,7 @@ class Stall:
         """What Cloudflare says about the Market, over the line or because it was `asked`. That is:
 
         version        of the Market as it is now
-        from           the version that the rest comes on top of
+        from           the version that the rest comes on top of. Without that and without any offers, a lot is different since this version
         offers, gone   what is new or different since then, and the numbers of what isn't there anymore. Without `gone` it's everything
         online         everybody who has HiveHub open, of the people with something in the Market
         came, left     or only who came and who went
@@ -244,18 +247,18 @@ class Stall:
         before, version, whole = seen(), int(said["version"]), "offers" in said and "gone" not in said
         offers = [dict(one) for one in said.get("offers", ())] + [dict(one, buying=True) for one in said.get("wanted", ())]
         self._look_who_came(said, {str(one["seller"]): bool(one.pop("online")) for one in offers if "online" in one}, asked)
-        if not whole and not 0 <= int(said.get("from", -1)) <= self.version:
+        if not (whole or (int(said["from"]) <= self.version if "from" in said else version == self.version)):
             return None
         # Everybody gets the same answer for some seconds, so that can be older than what is here. But not when it doesn't know this version.
         if version > self.version or (whole and (version == self.version or said.get("from") == self.version)):
             self._take(version, offers, None if whole else said.get("gone", ()))
         self.words = ""
-        self.look_who_is_there()
+        self.mix()
         return before != seen()
 
     def _take(self, version: int, offers: list[dict], gone: Iterable[int] | None) -> None:
         """Puts these listings on top of the ones that are here. Or in their place, when it doesn't say what is gone."""
-        known = {} if gone is None else {one.number: one for one in self.offers}
+        known = {} if gone is None else {one.number: one for one in self._all}
         about = {} if gone is None else self._said
         for number in (*(gone or ()), *(one["id"] for one in offers)):
             known.pop(number, None)
@@ -263,11 +266,9 @@ class Stall:
         for one in offers:
             times = {"since": time.time() - one.pop("age", 0), "until": time.time() + one.pop("fixed", 0)}
             about[one["id"]] = times | one  # also what this version of the app can't read
-            offer = read_offer(one)
-            if offer and offer.number not in self._out:
+            if offer := read_offer(one):
                 known[offer.number] = offer
-        self.version, self._said = version, about
-        self.offers = sorted(known.values(), key=lambda one: -one.number)  # the newest first
+        self.version, self._said, self._all = version, about, list(known.values())
 
     def _look_who_came(self, said: dict, sellers: dict[str, bool], asked: bool) -> None:
         """`sellers` are the ones of the new listings, and whether those have HiveHub open."""
@@ -280,8 +281,21 @@ class Stall:
         online = {str(person) for person in said["online"]} if everybody else self._online
         self._online = {person for person in online | set(self._moves) if self._moves.get(person, (0, True))[1]}
 
-    def look_who_is_there(self) -> None:
-        self.offers = [one._replace(online=one.seller in self._online or one.seller == self.me) for one in self.offers]
+    @property
+    def standing(self) -> Standing:
+        return self._standing
+
+    @standing.setter
+    def standing(self, now: Standing) -> None:
+        self._standing = now
+        self.mix()
+
+    def mix(self) -> None:
+        """Puts your own listings between all the others, and looks who is there."""
+        yours, there = self._standing.offers, self._online | {self.me}
+        all_ = self._all if yours is None else [*(one for one in self._all if one.seller != self.me), *(one.offer for one in yours)]
+        all_ = sorted((one for one in all_ if one.number not in self._out), key=lambda one: -one.number)
+        self.offers = [one._replace(online=one.seller in there) for one in all_]
 
     def load(self) -> None:
         """What was in the Market the last time that HiveHub was open."""
@@ -298,13 +312,13 @@ class Stall:
 
     def take_out(self, number: int) -> None:
         """You don't have to wait for Cloudflare to see that it's gone."""
-        self._out[number] = next((one for one in self.offers if one.number == number), None)
-        self.offers = [one for one in self.offers if one.number != number]
+        self._out.add(number)
+        self.mix()
 
     def put_back(self, number: int) -> None:
         """It didn't work, so it's still there."""
-        if offer := self._out.pop(number, None):
-            self.offers = sorted([*self.offers, offer], key=lambda one: -one.number)
+        self._out.discard(number)
+        self.mix()
 
     def close(self) -> bool:
         """It can't be reached. What was there the last time stays."""
@@ -339,15 +353,20 @@ class Stall:
         for_sale = [offer for offer in self.yours if not offer.buying and offer.item == one.name and same_beequip(offer.about, one.sold)]
         return max(0, len(same) - len(for_sale))
 
+    def _times(self, offer: Offer) -> tuple[float, float]:
+        """When it was put there, and until when its price stays."""
+        yours = (one for one in (*self.standing.out, *(self.standing.offers or ())) if one.offer.number == offer.number)
+        said = self._said.get(offer.number, {})
+        return next(((one.since, one.fixed) for one in yours), (said.get("since", time.time()), said.get("until", 0.0)))
+
     def fixed(self, offer: Offer) -> float:
         """Until when you can't change its price, because you just set it. It's 0 when you can. Cloudflare says that, and decides it too."""
-        out = self.standing.about(offer.number)
-        until = out.fixed if out else self._said.get(offer.number, {}).get("until", 0.0)
+        until = self._times(offer)[1]
         return until if until > time.time() else 0.0
 
     def ago(self, offer: Offer) -> str:
         """How long it's there."""
-        seconds = time.time() - self._said.get(offer.number, {}).get("since", time.time())
+        seconds = time.time() - self._times(offer)[0]
         for size, name in ((24 * 3600, "day"), (3600, "hour"), (60, "minute")):
             if seconds >= size:
                 many = int(seconds / size)

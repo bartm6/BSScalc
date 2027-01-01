@@ -273,8 +273,9 @@ class Window(QWidget):
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
-        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+        if event.type() in (QEvent.Type.ActivationChange, QEvent.Type.WindowStateChange) and self.isActiveWindow():
             self.updates.look_now()
+            self.shop.look_soon()
 
     # ---------------------------------------------------------- the tabs
 
@@ -285,8 +286,10 @@ class Window(QWidget):
         self._show_buttons()
         if number == CHARACTER:
             self.honey.refresh()
-        elif number in (MARKET, USER):  # on your own cards it says what is in the Market
+        elif number == MARKET:
             self.shop.look_soon()
+        elif number == USER:
+            self.shop.look_at_yours()
 
     def _prepare(self) -> None:
         """Draws the first cards of the tabs that you haven't opened, so that they are there right away when you do."""
@@ -520,9 +523,9 @@ class Window(QWidget):
         else:
             self._later.start(SOON)
 
-    def _on_line(self, person: roblox.Person, there: bool) -> None:
+    def _on_line(self, person: roblox.Person, there: bool, follows: bool = False) -> None:
         if self._is_you(person):
-            self.shop.on_line(there)
+            self.shop.on_line(there, follows)
             self.updates.told = there
 
     def _on_opened(self, person: roblox.Person, done: int, collected: int) -> None:

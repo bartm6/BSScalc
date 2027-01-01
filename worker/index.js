@@ -14,7 +14,7 @@
  *   POST   /trades   {trade, say, server}       Say yes, no, join, again, meet, here, done, not done, stop or seen. Gives {server}
  *   POST   /trades   {say}                      Say that you're away or back
  *   GET    /account?after=1798570000            Since when you are here, and what you sold and bought after that moment
- *   GET    /line?version=0.38&market=1012       A line over which the app hears everything that is new (worker/switchboard.js)
+ *   GET    /line?version=0.39                   A line over which the app hears everything that is new (worker/switchboard.js)
  *   POST   /newest   {version}                  GitHub published this version of the app (worker/updates.js)
  *
  * Everybody can log in and look at the Market. The rest needs that key: "Authorization: Bearer <key>". The answer to both ways

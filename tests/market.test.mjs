@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { answerWith, bonusOf, paid } from '../worker/market.js';
 import needs from './needs.json' with { type: 'json' };
-import { DAY, ask, later, logIn, now, once_a_day, open, place } from './cloudflare.mjs';
+import { DAY, ask, later, logIn, looks, now, once_a_day, open, place } from './cloudflare.mjs';
 
 const SCARF = {
   Column: 4, Row: 7, Bee: 'Rad', Level: 16, Beequip: 'Warm Scarf', BeequipLevel: 5, BeequipColor: 'Any', Potential: '1/5', OnlyFor: ['Rad'],
@@ -114,6 +114,7 @@ test('a price stays for five minutes', async () => {
   const env = place();
   const [key, other] = [await somebody(env), await somebody(env, OTHER)];
   const his = await open(env, other, '0.40');
+  await looks(env, his, 1001);
   for (const [what, list] of [[{ item: 'Moai' }, 'offers'], [{ item: 'Red X', buying: true, ...price(1) }, 'wanted']]) {
     const [, { id }] = await sell(env, key, what);
     const change = (signs) => sell(env, key, { ...what, signs, wants: [], instead: id });
@@ -139,6 +140,7 @@ test('unlisting it is no way around that', async () => {
   const env = place();
   const [key, other] = [await somebody(env), await somebody(env, OTHER)];
   const [hers, his] = [await open(env, key, '0.40'), await open(env, other, '0.40')];
+  await looks(env, his, 1001);
   const unlist = (id, who = key) => ask(env, `DELETE /market?id=${id}`, { key: who });
   const there = async () => (await offers(env)).map((one) => [one.seller, one.item, one.signs]);
   /** Puts it there again, and gives for how long that one waits. */

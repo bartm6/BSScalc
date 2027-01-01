@@ -1010,7 +1010,7 @@ def test_your_offers(cloudflare, turn_on):
     click(form.card, "sell")
     assert entry.text() == "" and kinds.now == 0 and shown(page) == [("Beequips", [2]), ("Stickers", [101, 1])]  # so that you see it
     cloudflare.offers, cloudflare.version = cloudflare.offers[1:], 9
-    window.shop.look(yours=True)
+    window.shop.look(newest=True)
     settle()
     for number in (1, 2):
         press(page.grid, number, "out")

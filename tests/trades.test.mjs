@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { startClocks } from '../worker/trades.js';
-import { DAY, ask, close, later, logIn, now, once_a_day, open } from './cloudflare.mjs';
+import { DAY, ask, close, later, logIn, now, once_a_day, open, sleep } from './cloudflare.mjs';
 import { BAD, GOOD, MINE, ONE, SCARF, THEIRS, THREE, TWO, heard, last, market } from './people.mjs';
 
 test('from Buy to a trade', async () => {
@@ -378,9 +378,9 @@ test('who has HiveHub open', async () => {
   await buy(bob, scarf); // that is a click, so he is there
   assert.deepEqual(last(again).map(({ online }) => online), [true, true]);
   await ask(env, 'POST /trades', { key: bob, body: { trade: last(his)[1].id, say: 'stop' } });
-  again.other.attached -= 200_000; // that computer went to sleep
+  await sleep(env, again);
   assert.deepEqual(await online(), []);
-  again.other.pinged = new Date(Date.now());
+  await open(env, zoe);
   assert.deepEqual(await online(), [4815]);
 });
 

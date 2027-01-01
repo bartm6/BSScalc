@@ -19,8 +19,7 @@ class Statement {
     return new Statement(this.db, this.words, this.statement, values);
   }
   async all() {
-    this.db.asked.push([this.words]);
-    return this.db.does(this);
+    return (await this.db.batch([this]))[0];
   }
   async run() {
     return this.all();
@@ -32,6 +31,7 @@ class Statement {
 class Database {
   sqlite = new DatabaseSync(':memory:');
   asked = []; // every trip to it, with what was asked in that one
+  travel = async (words, back) => {}; // that takes no time at all here
   constructor(name) {
     const tables = new URL(`../migrations/${name}/`, import.meta.url);
     this.sqlite.exec('PRAGMA foreign_keys = ON');
@@ -49,15 +49,19 @@ class Database {
   }
   /** All of them, or none when one of them doesn't work. */
   async batch(statements) {
-    this.asked.push(statements.map(({ words }) => words));
-    this.sqlite.exec('BEGIN');
+    const all = statements.map(({ words }) => words);
+    this.asked.push(all);
+    await this.travel(all, false);
     try {
+      this.sqlite.exec('BEGIN');
       const results = statements.map((one) => this.does(one));
       this.sqlite.exec('COMMIT');
       return results;
     } catch (problem) {
       this.sqlite.exec('ROLLBACK');
       throw problem;
+    } finally {
+      await this.travel(all, true);
     }
   }
   rows(table) {
@@ -164,14 +168,22 @@ export async function later(env, seconds) {
     await env.board.alarm();
   }
 }
+/** This computer goes to sleep, so it doesn't say ping for so many seconds. The others do. */
+export async function sleep(env, line, seconds = 151) {
+  const before = line.other.pinged;
+  await later(env, seconds);
+  line.other.pinged = before;
+}
 /** Opens HiveHub on a computer. Gives the end of the line that is there. Old versions don't say which one they are. `market` is the
- * version of the Market that it still has. */
+ * version of the Market that it has, when that is open already. */
 export async function open(env, key, version, market) {
   const address = `https://hivehub.test/line?${new URLSearchParams({ ...(version && { version }), ...(market !== undefined && { market }) })}`;
   const answer = await worker.fetch(new Request(address, { headers: { Authorization: `Bearer ${key}`, Upgrade: 'websocket' } }), env);
   return answer.webSocket ?? answer.status;
 }
-/** Closes it again. */
+/** Somebody opens the Market in HiveHub, where it has this version of it. Or closes it, with null. */
+export const looks = (env, line, market) => env.board.webSocketMessage(line.other, JSON.stringify({ market }));
+/** Closes HiveHub again. */
 export async function close(env, line) {
   line.close();
   await env.board.webSocketClose(line.other);

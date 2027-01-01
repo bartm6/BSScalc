@@ -173,15 +173,19 @@ them. The app asks that code, and shows it the key that it got when you logged i
 | hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changed`: the last changes of the offers, so that an app only gets what is different since the last time. `unlisted`: what somebody unlisted within 5 minutes after setting its price |
 
 Every HiveHub that is open has a line to the Durable Object `Switchboard`, and everything that is new comes over that one line at once:
-what happens with a trade, what changes in the Market, who comes and goes, and that there is a new version. So nobody has to ask again
-and again whether something is different. It also has the alarm for everything that has to be done in time. It sleeps when there is
-nothing to do, so it costs almost nothing.
+what happens with a trade or with your own listings, that there is a new version, and what changes in the Market as long as you have
+that open. So nobody has to ask again and again whether something is different. It also has the alarm for everything that has to be done
+in time. It sleeps when there is nothing to do, so it costs almost nothing.
 
-**What is there already isn't asked again.** The Market and your own trades stay on your computer. When HiveHub starts, it says over its
-line which version of the Market it has, and then it only gets what changed after that. It also hears how many trades you did, and when
-the newest of what you collected is from. So it only asks for those when they're different from what is here. Cloudflare remembers the
-last 1000 changes of the Market. Who was away for longer gets everything again, and who isn't logged in asks for the changes every
-minute, as long as the Market is open.
+**The Market only comes to who has it open.** The first time that you open it, HiveHub gets everything, and that stays on your computer.
+Every time after that it says which version it has, and then it only gets what is different since then. As long as you have it open,
+every change comes at the moment that it happens, and so does who comes and goes. That stops within a minute after you closed it, so you
+can look at another tab and come back without asking anything. Who never opens the Market never gets it, and as long as nobody has it
+open, Cloudflare doesn't look up what is different either. It remembers the last 1000 changes. Who was away for longer gets everything
+again, and who isn't logged in asks for the changes every minute, as long as the Market is open.
+
+**What is there already isn't asked again.** Your own trades stay on your computer too. When HiveHub starts, it hears how many trades
+you did, and when the newest of what you collected is from. So it only asks for those when they're different from what is here.
 
 **The databases are asked as little as possible.** Everything that is needed for both people of a trade is read at once, in one trip.
 How many trips and questions every click takes is in tests/line.test.mjs, so it can't become more without somebody seeing that. And
@@ -225,7 +229,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/beequips.py | Collectables > Beequips |
 | hivehub/user.py | User: your own beequips and your Sticker Book |
 | hivehub/profile.py | User > Account: your avatar, since when you're here, and what you sold and bought |
-| hivehub/market.py | What is in the Market, with every change put on top of it, and how a price looks |
+| hivehub/market.py | What is in the Market, with every change put on top of it and your own listings between it, and how a price looks |
 | hivehub/listings.py | Market: the pages, and how a listing looks |
 | hivehub/prices.py | The graph of the completed trades of an item |
 | hivehub/selling.py | What you see when you make a new offer: what it is, and what you want or give for it |

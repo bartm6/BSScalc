@@ -2,24 +2,26 @@
  * The switchboard. Every HiveHub that is open has a line to it, as long as somebody is logged in there. So an app doesn't have to ask
  * again and again whether something is different. It hears that at once, and everything goes over this one line:
  *
- *   {trades, you}        its trades, and how this person stands in the Market
+ *   {trades, you}        its trades, how this person stands in the Market, and what they have there themselves
  *   {past}               a trade that was done just now, for in the tab Account
- *   {market}             what is new, different or gone in the Market, and who came or went
  *   {newest}             there is a newer version of the app
  *   {done, collected}    only for a new line: how many trades they did, and when the newest of what they collected is from
+ *   {market}             what is new, different or gone in the Market, and who came or went. Only as long as somebody has that open there
  *
- * An app that had the Market before says which version that was. So with one question it has everything again that it missed.
+ * When somebody opens the Market, the app says {market: 1012}: the version that it had the last time. So with one question it has
+ * everything again that it missed, and after that it hears every change. When it's closed it says {market: null}.
  *
  * And who has a line, has a green monitor in the Market.
  *
  * There is only one of it, for everybody (a Durable Object). It sleeps until something happens, and the lines stay open then.
- * The app says "ping" every minute, and gets "pong" without waking it up. So all of this costs almost nothing.
+ * The app says "ping" every minute, and gets "pong" without waking it up. So all of this costs almost nothing. A line that is silent is
+ * closed as soon as there is something to say, so nobody misses anything without knowing it: the app makes a new one, and hears it then.
  *
  * It also has the alarm for everything that has to be done in time (worker/rules.js). So that goes on when nobody is there.
  */
 import { listedOf, marketAfter } from './market.js';
 import { standingOf } from './rules.js';
-import { answer, atOnce } from './talk.js';
+import { answer, atOnce, tooOften } from './talk.js';
 import { asPast, clockOf, howMany, setAway, settle, startClocks, tradesOf } from './trades.js';
 import { isNewer } from './updates.js';
 
@@ -38,6 +40,14 @@ function say(lines, what) {
   }
 }
 
+function hangUp(line) {
+  try {
+    line.close();
+  } catch {
+    // it was closed already
+  }
+}
+
 export class Switchboard {
   constructor(state, env) {
     this.state = state;
@@ -49,8 +59,8 @@ export class Switchboard {
   async fetch(request) {
     const { pathname, searchParams } = new URL(request.url);
     if (pathname === '/line') {
-      const [person, collected, market] = ['person', 'collected', 'market'].map((name) => Number(searchParams.get(name)) || 0);
-      return this.connect(person, searchParams.get('version'), { collected, market });
+      const [person, collected] = ['person', 'collected'].map((name) => Number(searchParams.get(name)) || 0);
+      return this.connect(person, searchParams.get('version'), collected, searchParams.get('market'));
     }
     if (pathname === '/there') return answer(await listedOf(this.env, [...this.there()]));
     if (pathname === '/tell') await this.tell(await request.json());
@@ -61,8 +71,11 @@ export class Switchboard {
   /** The lines that work, of everybody or of one person. */
   lines(person) {
     const works = (line) => {
-      const heard = Math.max(line.deserializeAttachment(), this.state.getWebSocketAutoResponseTimestamp(line)?.getTime() ?? 0);
-      return line.readyState === IS_OPEN && heard > Date.now() - SILENT;
+      if (line.readyState !== IS_OPEN) return false;
+      const heard = Math.max(line.deserializeAttachment()?.at ?? 0, this.state.getWebSocketAutoResponseTimestamp(line)?.getTime() ?? 0);
+      const isThere = heard > Date.now() - SILENT;
+      if (!isThere) hangUp(line);
+      return isThere;
     };
     return this.state.getWebSockets(...(person ? [String(person)] : [])).filter(works);
   }
@@ -72,14 +85,15 @@ export class Switchboard {
     return new Set(this.lines().map((line) => Number(this.state.getTags(line)[0])));
   }
 
-  /** `version` is the one of that app. Old apps don't say it, and don't understand it when they hear about a newer one. `market` is the
-   * version of the Market that it has. */
-  async connect(person, version, { collected, market }) {
+  /** `version` is the one of that app. Old apps don't say it, and don't understand it when they hear about a newer one. When somebody has
+   * the Market open already, `market` is the version of it that is there. Version 0.38 always says that. */
+  async connect(person, version, collected, market) {
     const isNew = !this.there().has(person);
     const { 0: theirs, 1: ours } = new WebSocketPair();
     this.state.acceptWebSocket(ours, version ? [String(person), UPDATES] : [String(person)]);
-    ours.serializeAttachment(Date.now());
-    await this.tell({ people: [person], moved: isNew ? [person] : [], opened: person, collected, market });
+    ours.serializeAttachment({ at: Date.now() });
+    await this.tell({ people: [person], moved: isNew ? [person] : [], opened: person, collected });
+    if (market) await this.inTurn(() => this.look(ours, market));
     const newest = version && (await this.state.storage.get('newest'));
     if (newest && isNewer(newest.version, version)) say([ours], { newest });
     return new Response(null, { status: 101, webSocket: theirs });
@@ -93,13 +107,19 @@ export class Switchboard {
     say(this.state.getWebSockets(UPDATES), { newest });
   }
 
+  /** Somebody opened or closed the Market. That is the only thing that an app says. */
+  async webSocketMessage(line, words) {
+    try {
+      const said = JSON.parse(words);
+      if ('market' in said) await this.inTurn(() => this.look(line, said.market));
+    } catch (problem) {
+      console.error(problem); // the app asks it in another way when it doesn't hear anything
+    }
+  }
+
   async webSocketClose(line) {
     const person = Number(this.state.getTags(line)[0]);
-    try {
-      line.close();
-    } catch {
-      // it was closed already
-    }
+    hangUp(line);
     if (this.there().size && !this.lines(person).some((one) => one !== line)) await this.tell({ moved: [person] });
   }
 
@@ -127,15 +147,15 @@ export class Switchboard {
     await this.busy;
   }
 
-  /** Gives these people their trades and how they stand in the Market, as far as they are there. And everybody hears what changed in the
-   * Market. The databases are far away, so everything is asked in one trip for all of them together.
+  /** Gives these people their trades and how they stand in the Market, as far as they are there. And who has the Market open hears what
+   * changed in it. The databases are far away, so everything is asked in one trip for all of them together.
    *
    *   moved     who came or went, or is away or back. That is also news for who they trade with, and for who sees their listings
    *   past      the trades that are done now
    *   clicked   who did something just now, so they aren't away anymore
-   *   opened    who has a new line, and the rest is for that one
+   *   opened    who has a new line, and `collected` is for that one
    */
-  async giveNews({ people = [], moved = [], past = [], clicked, opened, collected, market }) {
+  async giveNews({ people = [], moved = [], past = [], clicked, opened, collected }) {
     const [there, moves, found] = [this.there(), new Set(moved), new Map()];
     let clock;
     const look = async (who) => {
@@ -145,7 +165,7 @@ export class Switchboard {
       const [now, trades, standing, done] = await atOnce(this.env.MARKET, [clockOf(this.env), ...about, ...more]);
       clock = now;
       for (const person of ids) {
-        const { listed = false, away = false, you } = standing.get(person) ?? {};
+        const { listed = false, away = false, you = { offers: [] } } = standing.get(person) ?? {};
         found.set(person, { trades: trades.get(person), you, listed, away, here: there.has(person) && !away, ...(person === opened && { done }) });
       }
     };
@@ -164,36 +184,52 @@ export class Switchboard {
       const started = await startClocks(this.env, together.map(({ id }) => id));
       if (started.length) await look(started);
     }
-    // The version of the Market that everybody knows. When there was nobody, it can start with the newest.
-    const alone = this.lines().length <= (opened ? 1 : 0);
-    const told = alone ? clock.version : ((await this.state.storage.get('market')) ?? 0);
-    const has = market ? { ...(await this.changes(market, clock.version)), online: await listedOf(this.env, [...there]) } : { version: told };
     for (const [person, { trades, you, done }] of found) {
       const shown = trades.map(({ away, ...trade }) => ({ ...trade, online: isOnline({ ...trade, away }) }));
       const theirs = past.filter(({ seller, buyer }) => seller === person || buyer === person).map((one) => asPast(one, person));
-      say(this.lines(person), { trades: shown, you, ...(theirs.length && { past: theirs }), ...(person === opened && { done, collected, market: has }) });
+      say(this.lines(person), { trades: shown, you, ...(theirs.length && { past: theirs }), ...(person === opened && { done, collected }) });
     }
-    if (alone) {
-      if (opened) await this.state.storage.put('market', told);
-    } else {
-      // After their trades, because what is out should be known before it isn't in the Market anymore.
-      const sellers = [...moves].filter((person) => found.get(person).listed);
-      const [came, left] = [true, false].map((here) => sellers.filter((person) => found.get(person).here === here));
-      if (clock.version !== told || sellers.length) {
-        const news = { ...(await this.changes(told, clock.version)), came, left };
-        say(this.lines(), { market: news });
-        if (news.version !== told) await this.state.storage.put('market', news.version);
-      }
-    }
+    const sellers = [...moves].filter((person) => found.get(person).listed);
+    const [came, left] = [true, false].map((here) => sellers.filter((person) => found.get(person).here === here));
+    await this.giveMarket(clock.version, came, left);
     await this.setAlarm(clock.next);
   }
 
-  /** What is different in the Market, for an app that has the version `from`. When that is too long ago it only says the newest version,
-   * and then the app has to get everything again. */
-  async changes(from, to) {
-    if (from === to) return { from, version: to };
-    const { gone, ...market } = await marketAfter(this.env, from, { there: this.there() });
-    return gone ? { from, ...market, gone } : { version: market.version };
+  // ---------------------------------------------------------- the Market
+
+  /** The lines of who has the Market open now. They all heard the same: `market` in the storage is the version that they know. */
+  looking() {
+    return this.lines().filter((line) => line.deserializeAttachment()?.market);
+  }
+
+  /** The Market is open in this app now, where it has the version `has`. So first it hears what it missed, and after that every change. With
+   * null it was closed. */
+  async look(line, has) {
+    if (has === null) return line.serializeAttachment({ at: Date.now() });
+    if (await tooOften(this.env.MINE_RATE_LIMIT, this.state.getTags(line)[0])) return;
+    const isFirst = !this.looking().length;
+    const [news, online] = await Promise.all([this.changes(Number(has)), listedOf(this.env, [...this.there()])]);
+    line.serializeAttachment({ at: Date.now(), market: true });
+    say([line], { market: { ...news, online } });
+    if (isFirst) await this.state.storage.put('market', news.version); // nobody has to hear what was before this
+  }
+
+  /** The Market has this version now, and these people came or went. When nobody has it open, nobody has to know what is different. */
+  async giveMarket(version, came, left) {
+    const lines = this.looking();
+    if (!lines.length) return;
+    const told = (await this.state.storage.get('market')) ?? 0;
+    if (version === told && !came.length && !left.length) return;
+    const news = version === told ? { from: told, version } : await this.changes(told);
+    say(lines, { market: { ...news, came, left } });
+    if (news.version !== told) await this.state.storage.put('market', news.version);
+  }
+
+  /** What is different in the Market since the version `from`. When that is too long ago it only says the newest version, and then the app
+   * has to get everything again. */
+  async changes(from) {
+    const news = await marketAfter(this.env, from, { whole: false, there: this.there() });
+    return news.gone || news.version === from ? { from, ...news } : news;
   }
 
   /** For when the first of all those times is over. That is in whole seconds, and in the last one there is still time. */

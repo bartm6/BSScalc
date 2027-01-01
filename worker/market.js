@@ -253,8 +253,9 @@ const waits = (thing) => {
 
 /** What is different in the Market after this version: {version, offers, wanted, gone}. When that is nothing, it's only {version}. With
  * `after` 0, or when nobody knows that anymore, it's everything that is there, without `gone`. What people want to buy is apart from the
- * rest. With `there`, every listing says whether that one has HiveHub open now. And `fixed` is for how many seconds its price still stays. */
-export async function marketAfter(env, after, { whole = false, there } = {}) {
+ * rest. With `there`, every listing says whether that one has HiveHub open now. And `fixed` is for how many seconds its price still stays.
+ * When `whole` is true it's always everything, and when it's false never: then that is only {version} too. */
+export async function marketAfter(env, after, { whole, there } = {}) {
   const [db, time] = [env.MARKET, now()];
   const about = `item, about, amount, signs, wants, buying, ?2 - since AS age, ${FIXED} AS fixed, seller, name, username, rep, away`;
   const versions = db.prepare('SELECT (SELECT MIN(version) FROM changed) AS first, (SELECT MAX(version) FROM changed) AS version');
@@ -267,13 +268,14 @@ export async function marketAfter(env, after, { whole = false, there } = {}) {
          LEFT JOIN offers ON offers.id = one.offer AND shows <= ?2 LEFT JOIN sellers ON sellers.id = seller ORDER BY one.offer DESC`,
     )
     .bind(after, time);
-  const ask = async (what) => {
-    const [found, { results }] = await db.batch([versions, what]);
-    return { ...found.results[0], results };
+  const ask = async (...what) => {
+    const [found, rest] = await db.batch([versions, ...what]);
+    return { ...found.results[0], results: rest?.results };
   };
-  let { first, version, results } = await ask(after ? some : all);
+  let { first, version, results } = await (after ? ask(some) : whole === false ? ask() : ask(all));
   if (version === after) return { version };
   const everything = whole || !(after >= first - 1 && after < version);
+  if (everything && whole === false) return { version };
   if (after && everything) ({ version, results } = await ask(all));
   const read = ({ buying, away, fixed, ...one }) => {
     const online = there && { online: there.has(one.seller) && !away };
@@ -309,7 +311,7 @@ async function whoIsThere(env) {
  * everything when something changed. */
 export async function look(request, env) {
   const asked = new URL(request.url).searchParams;
-  const whole = !asked.has('after');
+  const whole = asked.has('after') ? undefined : true;
   const after = Number(asked.get(whole ? 'version' : 'after')) || 0;
   const [market, online] = await Promise.all([marketAfter(env, after, { whole }), whoIsThere(env)]);
   return answer({ ...market, online }, 200, lasts(request, SAME));
@@ -358,7 +360,7 @@ export async function offer(request, env, person) {
       different(env, 'id = ?1 AND seller = ?2 AND priced = ?3', letter.instead, person, time),
     ]);
     if (changed.meta.changes) {
-      await tell(env);
+      await tell(env, [person]);
       return answer({ id: letter.instead });
     }
     const ask = db.prepare(`SELECT ${FIXED} AS fixed FROM offers WHERE id = ?1 AND seller = ?3 AND item = ?4 AND buying = ?5`);
@@ -393,9 +395,8 @@ async function listAgain(env, person, id) {
   return results.length ? isListed(env, person, results[0]) : no(409, 'gone');
 }
 
-/** Everybody hears about it. What is out only comes over your own line. */
 async function isListed(env, person, { id, shows, why }) {
-  await tell(env, shows ? [person] : []);
+  await tell(env, [person]);
   return answer({ id, left: Math.max(0, shows - now()), ...(shows && { why }) });
 }
 
