@@ -308,8 +308,10 @@ class Tools:
         return Picture(hover.white_text(picture.pixels, self.scale()), picture.x, picture.y)
 
     def buff(self, picture: Picture) -> str:
-        """The name of the permanent buff on a picture of its square. Empty when it's none of those."""
-        return hover.buff(picture.pixels)
+        """The name of the permanent buff on a picture of its square. Empty when it's none of those, such as a buff that ends."""
+        apart, name = hover.buff(picture.pixels)
+        log.info("Buff %.0f from %s", apart, name)
+        return name if apart < hover.ALIKE else ""
 
     def find_hive(self, seconds: float = 3) -> list | None:
         """Where your open hive is: [a picture of the whole game, size, right, down, slots], or None when it isn't there. The game

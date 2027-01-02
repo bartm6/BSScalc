@@ -16,9 +16,10 @@ import {
   pendingDeployVersion,
   resultInLog,
   unsafeStagedPath,
+  wrongWithMarket,
 } from '../scripts/release/deploy.mjs';
 import { describe, tellCloudflare } from '../scripts/release/publish.mjs';
-import { CLOUDFLARE, chooseTag, sortedVersionTags } from '../scripts/release/return-version.mjs';
+import { NEWEST, chooseTag, sortedVersionTags } from '../scripts/release/return-version.mjs';
 
 test('the version counts up and never becomes 1 by itself', () => {
   const next = { '0.01': '0.02', '0.09': '0.10', '0.10': '0.11', '0.99': '0.100', '0.100': '0.101', '1.00': '1.01' };
@@ -113,10 +114,11 @@ test('return finds the right version', () => {
   assert.equal(chooseTag('hello', tags), null);
 });
 
-test('return keeps every file that the tests of the part on Cloudflare need', async () => {
-  for (const name of CLOUDFLARE.filter((one) => one.endsWith('.mjs'))) {
+test('return keeps every file that the tests need of what stays the newest one', async () => {
+  for (const name of NEWEST.filter((one) => one.endsWith('.mjs'))) {
     const code = await readFile(new URL(`../${name}`, import.meta.url), 'utf8');
-    for (const [, file] of code.matchAll(/from '\.\/([^']+)'/g)) assert.ok(CLOUDFLARE.includes(`tests/${file}`), `${name} needs ${file}`);
+    for (const [, file] of code.matchAll(/from '\.\/([^']+)'/g)) assert.ok(NEWEST.includes(`tests/${file}`), `${name} needs ${file}`);
+    for (const [, folder] of code.matchAll(/from '\.\.\/([^/']+)\//g)) assert.ok(NEWEST.includes(folder), `${name} needs ${folder}`);
   }
 });
 
@@ -138,6 +140,29 @@ test('deploy finds the address that Cloudflare gave', () => {
   assert.equal(addressIn(said('https://hivehub.some-place.workers.dev', 'schedule: 23 4 * * *')), 'https://hivehub.some-place.workers.dev');
   for (const other of ['', said(), said('schedule: 1 * * * *'), said('http://hivehub.x.workers.dev', 'https://workers.dev.example.com'), '{"type":"deploy"}', '{"type":"command-failed"}']) {
     assert.equal(addressIn(other), null);
+  }
+});
+
+test('deploy sees whether the Market works', async (t) => {
+  const [asked, answers] = [[], []];
+  t.mock.method(globalThis, 'fetch', async (address) => {
+    asked.push(address);
+    const [status, words] = answers.shift() ?? assert.fail('no internet');
+    return new Response(words, { status });
+  });
+  const fine = [200, '{"version":1000000,"offers":[],"wanted":[],"online":[]}'];
+  for (const [says, wrong, times] of [
+    [[fine], null, 1],
+    [[[500, '{"error":"something went wrong"}'], [200, '<html>'], fine], null, 3], // the new code isn't everywhere right away
+    [Array(3).fill([500, '{"error":"something went wrong"}']), '500 {"error":"something went wrong"}', 3],
+    [Array(3).fill([200, '{"hello":"This is HiveHub."}']), '200 {"hello":"This is HiveHub."}', 3],
+    [[], 'no internet', 3],
+  ]) {
+    [asked.length, answers.length] = [0, 0];
+    answers.push(...says);
+    assert.equal(await wrongWithMarket('https://hivehub.test', { tries: 3, pause: 1 }), wrong);
+    assert.deepEqual([asked.length, new Set(asked).size], [times, times]); // with the same address Cloudflare gives the same answer again
+    for (const one of asked) assert.match(one, /^https:\/\/hivehub\.test\/market\?after=0&try=[\w-]{36}$/);
   }
 });
 
@@ -188,7 +213,7 @@ test('the files that belong together agree', async () => {
   for (const file of ['HiveHub.zip', 'HiveHub.exe', 'version.json']) assert.ok(publish.includes(`'dist/${file}'`), file);
   assert.match(workflow, /^name: 'app\//m);
   const databases = [...cloudflare.matchAll(/"database_name": "([\w-]+)"/g)].map((found) => found[1]);
-  assert.deepEqual(databases, ['hivehub-userdata', 'hivehub-market']);
+  assert.deepEqual(databases, ['hivehub-userdata']);
   for (const database of databases) assert.ok(deploy.includes(`'${database}'`), database); // it gets its tables with every deploy
   for (const command of ['dev', 'build', 'check', 'deploy', 'return']) assert.ok(scripts[command], command);
 });

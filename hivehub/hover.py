@@ -19,6 +19,7 @@ EVEN, OTHER = 15, 25  # how much the colours on a ring differ at most, and how m
 LOOSE = 2.5  # so far all of them can be from where they should be
 
 BUFF, CLEAR = 38, 20  # how big a buff is, and how much of that is above its number
+ALIKE = 20  # so much its colours differ at most from the ones of its picture
 _BUFFS = Path(__file__).parent / "pictures" / "buffs"
 
 
@@ -72,11 +73,12 @@ def _buffs() -> dict[str, np.ndarray]:
     return {file.stem: _above_its_number(cv2.imdecode(np.frombuffer(file.read_bytes(), np.uint8), cv2.IMREAD_COLOR)) for file in sorted(_BUFFS.glob("*.png"))}
 
 
-def buff(pixels: np.ndarray) -> str:
-    """Which permanent buff this is, from a picture of its square. Empty for anything else, such as a buff that ends."""
+def buff(pixels: np.ndarray) -> tuple[float, str]:
+    """Which permanent buff this looks like the most, from a picture of its square, with how much it differs from that before its name."""
     square = _above_its_number(pixels)
+    found = []
     for name, known in _buffs().items():
         inside = known[2:-2, 2:-2]  # it can be a pixel off
-        if min(np.abs(square[down : down + CLEAR - 4, right : right + BUFF - 4] - inside).mean() for down in range(5) for right in range(5)) < 20:
-            return name
-    return ""
+        places = [square[down : down + CLEAR - 4, right : right + BUFF - 4] for down in range(5) for right in range(5)]
+        found.append((float(min(np.abs(place - inside).mean() for place in places)), name))
+    return min(found)

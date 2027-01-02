@@ -123,12 +123,36 @@ export function addressIn(text) {
 }
 
 /**
- * Tables and columns reach the databases before the code that needs them, and
+ * Asks for the Market, because that makes its tables the first time that the
+ * new code runs. So when something is wrong there you hear it now, and not when
+ * somebody opens it. Gives what is wrong, or null when it works. Cloudflare
+ * needs a moment before the new code is there, and it keeps an answer for some
+ * seconds. So this waits first, and the address is another one every time.
+ */
+export async function wrongWithMarket(address, { tries = 5, pause = 5000 } = {}) {
+  let why;
+  for (let i = 0; i < tries; i++) {
+    await new Promise((done) => setTimeout(done, pause));
+    try {
+      const said = await fetch(`${address}/market?after=0&try=${crypto.randomUUID()}`, { signal: AbortSignal.timeout(10_000) });
+      const words = await said.text();
+      if (said.ok && Array.isArray(JSON.parse(words).offers)) return null;
+      why = `${said.status} ${words}`;
+    } catch (error) {
+      why = error.message;
+    }
+  }
+  return why;
+}
+
+/**
+ * Tables and columns reach the database before the code that needs them, and
  * all of that before anybody can have the new version of the app. Older ones
- * keep using it too. Cloudflare takes every migration only once.
+ * keep using it too. Cloudflare takes every migration only once. The Market
+ * makes its own tables, as soon as the new code is there (worker/tables.js).
  */
 async function updateCloudflare() {
-  for (const database of ['hivehub-userdata', 'hivehub-market']) wrangler(['d1', 'migrations', 'apply', database, '--remote']);
+  wrangler(['d1', 'migrations', 'apply', 'hivehub-userdata', '--remote']);
   const said = join(tmpdir(), `hivehub-${process.pid}.json`);
   try {
     wrangler(['deploy'], { WRANGLER_OUTPUT_FILE_PATH: said });
@@ -137,6 +161,9 @@ async function updateCloudflare() {
     const text = `${JSON.stringify({ address }, null, 2)}\n`;
     if (!existsSync(CLOUD_FILE) || (await readFile(CLOUD_FILE, 'utf8')) !== text) await writeFile(CLOUD_FILE, text);
     activity.note(`Put the part for Cloudflare at ${address}`);
+    const wrong = await wrongWithMarket(address);
+    if (wrong) throw new Error(`The Market doesn't work there: ${wrong}\nYou can see why in the dashboard of Cloudflare, at Workers & Pages > hivehub > Logs.`);
+    console.log('The Market works there.');
   } finally {
     await rm(said, { force: true });
   }
@@ -300,7 +327,7 @@ async function main() {
     return;
   }
 
-  console.log('\n[2/6] Update the part on Cloudflare: your databases, and the code that uses them');
+  console.log('\n[2/6] Update the part on Cloudflare: your database, and the code that uses it');
   try {
     await updateCloudflare();
   } catch (error) {

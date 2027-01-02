@@ -295,6 +295,21 @@ def test_the_same_hive_again(there, computer):
     assert there.asked[1:] == ["GET /mine?after=1000"] and yours(window)[0] == ["Spicy"]
 
 
+def test_after_a_year(there, computer):
+    """Your account forgot what you collected, and this computer still has it. So it brings that again, and only once."""
+    window = computer()
+    log_in(window)
+    collect(window, SPICY)
+    window.close()
+    del there.accounts["4815"]
+    there.asked.clear()
+    window = computer(again=True)
+    settle()
+    settle()
+    assert there.asked == [f"GET /mine?after={there.asked[0].split('=')[-1]}", "PUT /mine"] and yours(window)[0] == ["Spicy"]
+    assert there.accounts["4815"][0] == window.mine.saved and there.accounts["4815"][1]["hive"] == window.mine.hive.bees()
+
+
 def test_the_newest_counts(there, computer):
     one = computer()
     log_in(one)

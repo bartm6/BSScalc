@@ -44,7 +44,7 @@ test('from Buy to a trade', async () => {
   assert.equal((await say(bob, { trade: id, say: 'seen' }))[0], 200);
   await close(env, his);
   assert.deepEqual(last(await open(env, bob)), []);
-  assert.deepEqual(env.MARKET.rows('trades').map(({ state, seller_name, buyer_name, item }) => [state, seller_name, buyer_name, item]), [['done', 'Zoë', 'Bob', 'Warm Scarf']]);
+  assert.deepEqual(env.market.rows('trades').map(({ state, seller_name, buyer_name, item }) => [state, seller_name, buyer_name, item]), [['done', 'Zoë', 'Bob', 'Warm Scarf']]);
 });
 
 test('who goes to whom', async () => {
@@ -92,8 +92,8 @@ test('two minutes to click Join', async () => {
   const again = await open(env, zoe); // HiveHub starts again on her computer. That gives no more time
   assert.ok(last(again)[0].left <= 20 && last(again)[0].left > 0 && last(again)[0].ready);
   await say(bob, { trade: id, say: 'join', server: TWO }); // and this doesn't either
-  assert.deepEqual([last(his)[0].left <= 20, await startClocks(env, [id])], [true, []]);
-  env.MARKET.sqlite.exec(`UPDATE trades SET until = ${now() + 1}`);
+  assert.deepEqual([last(his)[0].left <= 20, startClocks(env.board.market, [id])], [true, []]);
+  env.market.sqlite.exec(`UPDATE trades SET until = ${now() + 1}`);
   await say(bob, { trade: id, say: 'join', server: TWO }); // his app said just now that the time is over
   assert.deepEqual([last(his)[0].left > 100, last(hers)[0].ready], [true, true]);
   await later(env, 150); // and now it's too late
@@ -139,7 +139,7 @@ test('one trade at a time', async () => {
   assert.deepEqual(about(hers), [[first, 'meeting', true, true, true], [second, 'yes', false, false, true]]);
   await say(zoe, { trade: first, say: 'done' });
   assert.deepEqual(about(hers), [[second, 'yes', false, false, true]]);
-  assert.deepEqual(['server', 'until', 'ends', 'said', 'seller_at', 'buyer_at'].map((name) => env.MARKET.rows('trades')[0][name]), Array(6).fill(null)); // nobody has to know that anymore
+  assert.deepEqual(['server', 'until', 'ends', 'said', 'seller_at', 'buyer_at'].map((name) => env.market.rows('trades')[0][name]), Array(6).fill(null)); // nobody has to know that anymore
 });
 
 test('the next one does not wait forever', async () => {
@@ -165,36 +165,31 @@ test('an app that does not know Join', async () => {
   assert.deepEqual(await say(zoe, { trade: id, say: 'meet', server: TWO }), [200, { server: ONE }]); // he was faster, so she goes there
 });
 
-test('something new never comes before something old', async () => {
+test('all of it happens, or nothing', async (t) => {
+  t.mock.method(console, 'error', () => {});
   const { env, zoe, bob, moai, buy, say } = await market();
-  const his = await open(env, bob);
+  const [hers, his] = [await open(env, zoe), await open(env, bob)];
   const { id } = (await buy(bob, moai))[1];
-  const looks = env.MARKET.prepare.bind(env.MARKET);
-  let slow = true;
-  env.MARKET.prepare = (words) => {
-    const one = looks(words);
-    if (!/AS seller_rep/.test(words) || !slow) return one;
-    slow = false; // only the first look takes a while
-    const bind = one.bind.bind(one);
-    one.bind = (...values) => {
-      const bound = bind(...values);
-      const all = bound.all.bind(bound);
-      bound.all = async () => {
-        const found = await all();
-        await new Promise((then) => setTimeout(then, 30));
-        return found;
-      };
-      return bound;
-    };
-    return one;
+  /** From now on there is a problem with what has these words in it. */
+  const breaks = (words) => {
+    delete env.market.exec;
+    const { exec } = env.market;
+    if (words) env.market.exec = (said, ...values) => (words.test(said) ? assert.fail('there is a problem') : exec.call(env.market, said, ...values));
   };
-  const before = env.board.tell([99]);
-  await Promise.all([before, say(zoe, { trade: id, say: 'yes' })]);
-  assert.deepEqual(heard(his).slice(-2).map(({ trades }) => trades[0].state), ['asked', 'yes']);
-  env.MARKET.prepare = () => assert.fail('the database has a problem');
-  await assert.rejects(env.board.tell([99]));
-  env.MARKET.prepare = looks;
-  await env.board.tell([99]); // the next one just works
+  const before = [hers.heard.length, his.heard.length];
+  for (const words of [/INSERT INTO faults/, /UPDATE offers SET why/, /state = 'gone', tell = NULLIF/]) {
+    breaks(words);
+    assert.deepEqual(await say(zoe, { trade: id, say: 'no' }), [500, { error: 'something went wrong' }]);
+    breaks();
+    const [one] = env.market.rows('trades');
+    assert.deepEqual([one.state, one.fault, env.market.rows('faults'), env.market.rows('offers').map(({ shows }) => shows)], ['asked', null, [], [0, 0]], String(words));
+  }
+  assert.deepEqual([hers.heard.length, his.heard.length], before); // and nobody heard something that didn't happen
+  breaks(/AS seller_rep/);
+  assert.equal((await say(zoe, { trade: id, say: 'yes' }))[0], 200); // this is only what they hear about it
+  assert.equal(last(his)[0].state, 'asked');
+  breaks();
+  await env.board.act((all) => all.tell([99])); // the next one just works
   assert.equal(last(his)[0].state, 'yes');
 });
 
@@ -242,13 +237,19 @@ test('rep', async () => {
     await trades(key, offer);
     return (await ask(env, 'GET /market'))[1].offers[0].rep;
   };
+  const changes = () => env.market.rows('changed').length;
   await sell();
-  assert.deepEqual([await trade(bob, moai), await trade(bob, scarf), await trade(zoe, await sell())], [1, 1, 1]); // the same person, and herself
+  const before = changes();
+  assert.equal(await trade(bob, moai), 1);
+  assert.equal(changes() - before, 3); // that is on all of her listings
+  assert.equal(await trade(bob, scarf), 1);
+  assert.equal(changes() - before, 4); // the same person, so only this one is gone
+  assert.equal(await trade(zoe, await sell()), 1); // and herself
   assert.equal(await trade(eve, await sell()), 2);
   const his = await open(env, bob);
   await buy(bob, await sell());
   assert.equal(last(his).at(-1).rep, 2);
-  env.MARKET.sqlite.exec('DELETE FROM sellers'); // she was gone for a while
+  env.market.sqlite.exec('DELETE FROM sellers'); // she was gone for a while
   await sell();
   assert.equal((await ask(env, 'GET /market'))[1].offers[0].rep, 2);
 });
@@ -260,7 +261,7 @@ async function practice() {
   await ask(env, 'PUT /mine', { key: zoe, body: { ...MINE, hive: [SCARF, ...THEIRS.hive], book: { Moai: 40, 'Red X': 9 } } });
   const sell = (what) => all.sell({ item: 'Moai', signs: 0, ...what });
   const sold = async (item) => (await ask(env, `GET /prices?item=${encodeURIComponent(item)}`))[1].sold.map(([age, ...rest]) => (assert.ok(age >= 0 && age < 3), rest));
-  const worth = () => Object.fromEntries(env.MARKET.rows('worth').map(({ item, signs }) => [item, Math.round(signs * 100) / 100]));
+  const worth = () => Object.fromEntries(env.market.rows('worth').map(({ item, signs }) => [item, Math.round(signs * 100) / 100]));
   return { ...all, sell, done, sold, worth };
 }
 
@@ -275,7 +276,7 @@ test('what you sold and bought', async () => {
   await say(zoe, { trade: (await buy(eve, await sell({ signs: 8 })))[1].id, say: 'no' });
   await later(env, 16 * 60);
   await done(zoe, await sell({ signs: 7 })); // with herself, to try it
-  env.MARKET.sqlite.exec(`UPDATE trades SET changed = id * 100 WHERE state = 'done'`);
+  env.market.sqlite.exec(`UPDATE trades SET changed = id * 100 WHERE state = 'done'`);
 
   const about = { Potential: '1/5', Modifiers: ['+26% Energy'], Waxes: 0, WaxKinds: [] };
   const [first, second] = [{ id: 1, at: 100, item: 'Warm Scarf', about, amount: 1, signs: 3, wants: [['Kazoo', 1, BAD]] }, { id: 2, at: 200, item: 'Moai', about: null, amount: 1, signs: 5, wants: [] }];
@@ -295,11 +296,12 @@ test('what you sold and bought', async () => {
 });
 
 test('what something sold for', async () => {
-  const { env, zoe, bob, moai, scarf, buy, say, sell, done, sold } = await practice();
+  const { env, zoe, bob, moai, scarf, buy, say, sell, done, sold, worth } = await practice();
   assert.deepEqual(await sold('Moai'), []);
   await done(bob, moai);
   await buy(bob, await sell({ signs: 9 })); // nobody said that this one is done
   await done(bob, await sell({ signs: 1, wants: [['Leo Star Sign', 2]], amount: 2 })); // those are Star Signs too
+  assert.equal(worth().Moai, 3.25); // the first one was 5, and these two are 1.5 each
   await done(bob, await sell({ signs: 30 }), { gives: { signs: 20, wants: [] } }); // what he really paid
   await done(zoe, await sell({ signs: 7 }));
   assert.deepEqual(await sold('Moai'), [[1, 0, 5, 5, []], [2, 0, 3, 1, [['Leo Star Sign', 2]]], [1, 0, 20, 20, []], [1, 0, 7, 7, []]]);
@@ -307,12 +309,12 @@ test('what something sold for', async () => {
   assert.deepEqual((await sold('Moai')).at(-1), [1, 0, 20, 20, []]);
   await done(bob, scarf, { gives: { signs: 4, wants: [] } });
   assert.deepEqual(await sold('Warm Scarf'), [[1, 1, 4, 4, []]]);
-  env.MARKET.sqlite.exec(`UPDATE trades SET changed = ${now() - 5 * DAY}, tell = 4815 WHERE item = 'Warm Scarf'`);
+  env.market.sqlite.exec(`UPDATE trades SET changed = ${now() - 5 * DAY}, tell = 4815 WHERE item = 'Warm Scarf'`);
   const trades = last(await open(env, zoe)); // she only opens HiveHub days later
   await say(zoe, { trade: trades.find((one) => one.item === 'Warm Scarf').id, say: 'seen' });
   assert.equal(Math.round((await ask(env, 'GET /prices?item=Warm%20Scarf'))[1].sold[0][0] / DAY), 5); // it was done before that
   for (const wrong of ['', '?item=', '?item=Something', '?item=constructor']) assert.equal((await ask(env, `GET /prices${wrong}`))[0], 400);
-  const plan = env.MARKET.sqlite.prepare(`EXPLAIN QUERY PLAN SELECT changed FROM trades WHERE item = 'Moai' AND state = 'done' AND (seller <> buyer OR 0) ORDER BY id DESC LIMIT 500`).all();
+  const plan = env.market.sqlite.prepare(`EXPLAIN QUERY PLAN SELECT changed FROM trades WHERE item = 'Moai' AND state = 'done' AND (seller <> buyer OR 0) ORDER BY id DESC LIMIT 500`).all();
   assert.match(plan.map((one) => one.detail).join(), /^SEARCH trades USING INDEX trades_done \(item=\?\)$/); // it doesn't have to go over all trades
 });
 
@@ -343,7 +345,7 @@ test('what the items in a price are worth', async (t) => {
   assert.ok(worth().Moai > 4 && worth().Moai < 8); // the newest ones say the most
 
   env.TESTING = undefined;
-  env.MARKET.sqlite.exec('DELETE FROM worth');
+  env.market.sqlite.exec('DELETE FROM worth');
   const hers = await sell({ signs: 8 });
   env.TESTING = 'yes';
   await open(env, zoe);
@@ -353,7 +355,7 @@ test('what the items in a price are worth', async (t) => {
   assert.equal((await ask(env, 'POST /trades', { key: zoe, body: { trade: id, say: 'done' } }))[0], 200);
   assert.deepEqual(worth(), {}); // a trade with yourself says nothing
   t.mock.method(console, 'error', () => {});
-  env.MARKET.sqlite.exec('DROP TABLE worth');
+  env.market.sqlite.exec('DROP TABLE worth');
   await done(bob, await sell({ signs: 5 })); // and a problem with this never stops a trade
 });
 
@@ -436,7 +438,7 @@ test('an offer to the seller', async () => {
 test('another price just before you press Buy', async () => {
   const { env, bob, scarf, buy } = await market();
   for (const old of [{ signs: 4 }, { amount: 2 }, { wants: [] }, { wants: undefined }]) assert.deepEqual(await buy(bob, scarf, old), [409, { error: 'changed' }]);
-  assert.equal(env.MARKET.rows('trades').length, 0);
+  assert.equal(env.market.rows('trades').length, 0);
 });
 
 test('stopping', async () => {
@@ -485,7 +487,9 @@ test('only what is yours to say, at the right moment', async () => {
   const { id } = (await buy(bob, moai))[1];
   const GONE = [409, { error: 'gone' }];
   const nobody = async (people, ...all) => {
+    const before = env.market.rows('trades');
     for (const who of people) for (const what of all) assert.deepEqual(await say(who, { trade: id, say: what, server: ONE }), GONE, what);
+    assert.deepEqual(env.market.rows('trades'), before);
   };
   const EVERYTHING = ['yes', 'no', 'stop', 'join', 'again', 'meet', 'here', 'done', 'not done'];
   await nobody([bob], 'yes', 'no');
@@ -497,6 +501,8 @@ test('only what is yours to say, at the right moment', async () => {
   for (const who of [zoe, bob]) await open(env, who);
   await nobody([zoe, bob], 'yes', 'no', 'here', 'done', 'not done');
   await nobody([eve], ...EVERYTHING);
+  await later(env, 130);
+  await nobody([eve], ...EVERYTHING); // she can't give them more time either
   await does(bob, id, 'meet', ONE);
   await nobody([zoe, bob], 'yes', 'no', 'not done');
   await nobody([eve], ...EVERYTHING);
@@ -504,7 +510,7 @@ test('only what is yours to say, at the right moment', async () => {
     assert.equal((await say(bob, body))[0], 400, JSON.stringify(body));
   }
   assert.equal((await ask(env, 'POST /trades', { body: { offer: moai } }))[0], 401);
-  assert.equal(env.MARKET.rows('trades')[0].state, 'meeting');
+  assert.equal(env.market.rows('trades')[0].state, 'meeting');
   assert.equal(await open(env, 'x'.repeat(64)), 401);
   assert.equal((await ask(env, 'GET /line', { key: bob }))[0], 426);
 });
@@ -530,7 +536,7 @@ test('the offer is gone', async () => {
   const { id } = (await other.buy(other.eve, other.moai))[1];
   await other.trades(other.bob, other.moai);
   assert.deepEqual(last(eves).map((one) => [one.id, one.state, one.fault]), [[id, 'gone', null]]);
-  assert.deepEqual(other.env.MARKET.rows('faults'), []);
+  assert.deepEqual(other.env.market.rows('faults'), []);
 });
 
 test('not everything at the same time, and not forever', async () => {
@@ -543,7 +549,16 @@ test('not everything at the same time, and not forever', async () => {
   await does(zoe, said[0][1].id, 'no');
   await later(env, 4 * DAY);
   await once_a_day(env);
-  assert.deepEqual(env.MARKET.rows('trades').map((one) => one.state), ['done']);
+  assert.deepEqual(env.market.rows('trades').map((one) => one.state), ['done']);
+});
+
+test('the seller is gone for two weeks', async () => {
+  const { env, bob, moai, buy } = await market();
+  await buy(bob, moai);
+  env.market.sqlite.exec(`UPDATE sellers SET seen = ${now() - 15 * DAY}`);
+  await once_a_day(env);
+  assert.deepEqual(env.market.rows('trades').map(({ state, fault }) => [state, fault]), [['gone', null]]);
+  assert.deepEqual([env.market.rows('offers'), env.market.rows('faults')], [[], []]); // and nobody did something wrong
 });
 
 test('buying something from yourself, to try it', async () => {
@@ -556,20 +571,28 @@ test('buying something from yourself, to try it', async () => {
   await does(zoe, id, 'again'); // with one click it's another server
   assert.deepEqual([states()[0], last(line)[0].server], [['seller', 'meeting', null], null]);
   await does(zoe, id, 'done'); // and that is one click too
-  assert.deepEqual([last(line), env.MARKET.rows('trades')[0].state], [[], 'done']);
+  assert.deepEqual([last(line), env.market.rows('trades')[0].state], [[], 'done']);
+  assert.deepEqual(env.market.rows('worth'), [{ item: 'Moai', signs: 5, trades: 1 }]);
 
   const { id: other } = (await buy(zoe, scarf))[1];
   await later(env, 400);
   assert.deepEqual(states(), [['seller', 'late', 'me'], ['buyer', 'late', 'me']]);
   await does(zoe, other, 'seen');
-  assert.deepEqual([last(line), env.MARKET.rows('faults').length], [[], 1]);
+  assert.deepEqual([last(line), env.market.rows('faults').length], [[], 1]);
 });
 
 test('when the switchboard has a problem, the rest still works', async (t) => {
   t.mock.method(console, 'error', () => {});
   const { env, bob, moai, buy } = await market();
+  const works = env.SWITCHBOARD;
   env.SWITCHBOARD = { idFromName: () => assert.fail('it does not answer') };
-  assert.equal((await buy(bob, moai))[0], 200);
-  assert.deepEqual((await ask(env, 'GET /market'))[1].online, []);
-  assert.equal(env.MARKET.rows('trades').length, 1);
+  const key = await logIn(env, { sub: '99', name: 'Bobby', preferred_username: 'bob' });
+  assert.deepEqual(await ask(env, 'GET /mine?after=9999999999', { key }), await ask(env, 'GET /mine?after=9999999999', { key: bob }));
+  assert.equal((await ask(env, 'PUT /mine', { key, body: { ...THEIRS, age: 0, stack: {} } }))[0], 200);
+  for (const way of ['GET /market', 'GET /prices?item=Moai', 'GET /account', `DELETE /market?id=${moai}`]) {
+    assert.deepEqual(await ask(env, way, { key }), [500, { error: 'something went wrong' }], way);
+  }
+  await once_a_day(env).catch(() => {}); // Cloudflare writes that down
+  env.SWITCHBOARD = works;
+  assert.equal((await buy(key, moai))[0], 200);
 });

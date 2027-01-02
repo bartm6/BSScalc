@@ -1,4 +1,4 @@
-"""What you wear, your vouchers, the buffs that stay, your badges and your stats. It plays the real macro in pretend menus with a clock of
+"""The buffs that stay, your vouchers, what you wear, your badges and your stats. It plays the real macro in pretend menus with a clock of
 their own, and then there is the tab Equipment that shows it."""
 import json
 import threading
@@ -13,7 +13,7 @@ from PySide6.QtTest import QTest
 from test_storage import Pretend
 
 from hivehub import equipment, facts, files, gear, hover
-from hivehub.draw import PICTURES
+from hivehub.draw import PICTURES, grayed, picture
 from hivehub.gear import Gear
 from hivehub.mine import Mine
 from hivehub.tools import Line, Picture, Tools
@@ -23,7 +23,7 @@ SILVER, ORANGE, GREEN = (190, 190, 192), (243, 148, 25), (50, 225, 50)
 TOP, BOTTOM = 169, 1080 - 69  # where a menu is, in a window of 1920 x 1080
 STATS = [name for names in facts.gear_names().stats.values() for name in names]
 WORN = [["Demon Mask", "x1.5 Red Pollen", "+25% Pollen"], ["Silver Cog Amulet", "+45,500 Capacity"], ["Gummy Boots", "+6 Movespeed"], ["Petal Belt"], ["Cobalt Guard", "+10% Defense"]]
-VOUCHERS = [["x2 Bee Gather", "x2 Bee Gather Pollen"], ["x2 Convert Speed"]]
+VOUCHERS = [["x2 Bee Gather Voucher", "x2 Bee Gather Pollen"], ["x2 Convert Speed Voucher"]]
 
 
 # ---------------------------------------------------------- what the program knows about the names
@@ -114,9 +114,9 @@ def test_the_buffs_that_stay(scale):
         known = cv2.imdecode(np.frombuffer((PICTURES / "buffs" / f"{name}.png").read_bytes(), np.uint8), cv2.IMREAD_COLOR)
         square = cv2.resize(known, (size, size), interpolation=cv2.INTER_AREA)
         cv2.putText(square, "x316", (2, size - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.35 * scale, (255, 255, 255), 2)
-        assert hover.buff(square) == name
-        assert hover.buff(np.roll(square, 1, axis=0)) == name  # a pixel lower
-        assert hover.buff(np.full_like(square, known[0, 0])) == "" == hover.buff(cv2.flip(square, 0))
+        which = lambda pixels: Tools.buff(None, Picture(pixels, 0, 0))
+        assert which(square) == name == which(np.roll(square, 1, axis=0))  # also a pixel lower
+        assert which(np.full_like(square, known[0, 0])) == "" == which(cv2.flip(square, 0))
 
 
 # ---------------------------------------------------------- the macro
@@ -128,15 +128,16 @@ class Game(Pretend):
 
     `grid` is whether the check at Grid View is there, `at` how far the menus are scrolled when you open them, `wheel` how far one notch
     goes, `deaf` which one out of so many things the game misses, `misses` what it doesn't notice the first time (a click on one of those, or
-    the mouse on that icon), `lag` how long everything takes, and `slow` how much longer a text takes."""
+    the mouse on that icon), `lag` how long everything takes, `slow` how much longer a text takes, and `gone` how long the buffs aren't there."""
 
     HEAD, CARD, NEXT = 82, 107, 114  # above the first badge, how high one is, and from one to the next one
     beside, numbers = False, {0: "x31", 38: "x1000", 76: "x316"}  # of the buffs
     ICONS = [(2, 0, SILVER), (1, 0, ORANGE), (1, 1, ORANGE), (1, 2, ORANGE), (1, 3, ORANGE), (0, 0, GREEN), (0, 1, GREEN)]
 
-    def __init__(self, grid=False, at=0, wheel=100, deaf=0, lag=0.05, badges=26, stats=STATS, silent=(), known_wheel=0, misses=(), slow=0):
+    def __init__(self, grid=False, at=0, wheel=100, deaf=0, lag=0.05, badges=26, stats=STATS, silent=(), known_wheel=0, misses=(), slow=0, gone=0):
         self.grid, self.at, self.wheel, self.deaf, self.lag, self.silent, self.known_wheel = grid, {"badges": at, "settings": at}, wheel, deaf, lag, silent, known_wheel
         self.misses, self.turns, self.since, self.slow, self.pointed, self.spot, self.on = list(misses), [], 0, slow, [], (0, 0), None
+        self.back, self.tip, self.covered = self.now + gone, None, None
         self.names, self.stats = facts.gear_names().badges[:badges], list(stats)
         self.texts, self.mouse, self.over, self.tab, self.events, self.calls, self.clicks, self.pictures = [], (0, 0), None, None, [], 0, [], 0
         self.says = [WORN[1], WORN[0], *WORN[2:], *VOUCHERS]
@@ -144,6 +145,9 @@ class Game(Pretend):
         self.lines = [line for one in self.says for line in one]
         self.behind = noise(1080, 1920).clip(10)
         self.menus = {"grid": self.draw_grid(), "badges": self.draw_badges(), "settings": self.draw_settings()}
+        self.box = np.full((52, 200, 3), (40, 40, 45), np.uint8)
+        for i, text in enumerate(("tle Badge - Master", "0% Critical Power", "/ 500,000 Battle Points")):
+            self.write(self.box, 84, 8 + 17 * i, text, 100)
 
     # ---------- the game does what you did a moment later, and sometimes it misses that
 
@@ -172,6 +176,8 @@ class Game(Pretend):
 
     def point(self, x, y, over):
         self.spot, self.on = (x, y), over
+        on_a_badge = self.tab == "badges" and not self.grid and 4 <= x < 301 and y > TOP and (y - TOP + self.at["badges"] - self.HEAD) % self.NEXT < self.CARD
+        self.tip = (round(x), round(y)) if on_a_badge else None  # and that stays when it scrolls
         self.events.append((self.now + self.slow, lambda: self.say(over)))
 
     def say(self, over):
@@ -282,6 +288,8 @@ class Game(Pretend):
             shown, rows = pixels[far : far + BOTTOM - TOP], solid[far : far + BOTTOM - TOP, None, None]
             under = whole[TOP : TOP + len(shown), :306]
             whole[TOP : TOP + len(shown), :306] = np.where(rows | self.words(shown)[:, :, None] | (far < 80 and np.arange(len(shown))[:, None, None] < 70 - far), shown, shown // 2 + under // 2)
+        for left, top in filter(None, (self.tip, self.covered if self.tab == "badges" else None)):  # what it says about a badge, and something else
+            whole[top : top + 52, left : left + 200] = self.box
         for left, top, colour in self.icons:
             draw_icon(whole, left, top, 1, colour)
         if self.over is not None and self.over not in self.silent:
@@ -331,7 +339,7 @@ class Game(Pretend):
         return " ".join(one.text for one in found)
 
     def buff(self, picture):
-        return {0: "Science Enhancement", 38: "Tabby Love"}.get(picture.x, "")
+        return {0: "Science Enhancement", 38: "Tabby Love"}.get(picture.x, "") if self.now > self.back else ""
 
     def go(self, question="look_at_equipment()\nsettings(False)\nproblems = equipment_problems()\nadd(Problems=problems)"):
         notes = []
@@ -350,6 +358,7 @@ def right(game):
 
 @pytest.mark.parametrize("more", [
     {}, {"grid": True}, {"at": 1500}, {"grid": True, "deaf": 9}, {"wheel": 37}, {"wheel": 300, "grid": True}, {"lag": 0.2}, {"known_wheel": 100},
+    {"lag": 0.2, "known_wheel": 100}, {"lag": 0.2, "known_wheel": 100, "grid": True},
     {"known_wheel": 60, "wheel": 100}, {"known_wheel": 250, "wheel": 100}, {"deaf": 5, "at": 700, "known_wheel": 100}, {"badges": 12},
     {"stats": [*STATS[:20], "Something New", *STATS[20:]]},
 ])  # fmt: skip
@@ -363,6 +372,7 @@ def test_all_of_your_equipment(more):
     assert all(abs(one[5] - one[1] / 5) < 0.03 for one in found["Badges"])
     assert set(game.clicks) <= {"badges", "settings", "check"} and game.grid == more.get("grid", False) and game.tab is None
     assert "check" in game.clicks or not game.grid
+    assert "deaf" in more or len(game.clicks) == 4 + 2 * game.grid  # so nothing had to be done once more
 
 
 @pytest.mark.parametrize("breaks, clicks", [
@@ -386,6 +396,48 @@ def test_when_the_second_time_is_worse():
     )
     assert (len(found["Badges"]), len(found["Stats"])) == (25, 57)
     assert found["Problems"] == ["not all badges could be read", "not all stats could be read"]
+
+
+@pytest.mark.parametrize("covered", [(40, 520), (120, 505), (120, 545)])
+def test_something_in_front_of_a_badge(covered):
+    """It's always at the same place on the screen: in front of the whole badge, of most of its texts, or only of how far you are. So it looks
+    once more, in smaller steps, and then that badge is somewhere else."""
+    game = Game(known_wheel=100)
+    game.covered = covered
+    found, notes = game.go("collect_badges()\neverything_read()\nadd(First=sure_badges())\nadd(Problems=equipment_problems())")
+    assert [one[:5] for one in found["Badges"]] == right(game)["Badges"] and found["Problems"] == [] and found["First"] < 26
+
+
+def test_how_many_ranks_you_have():
+    """The game says that at the top. When it isn't the same in the end, something went wrong, but what it has is still there."""
+    for says, problems in (("66 / 120 Badges", []), ("67 / 120 Badges", ["not all badges could be read"]), ("Badges", [])):
+        game = Game(known_wheel=100, badges=24)
+        game.texts = [says if text.endswith("/ 120 Badges") else text for text in game.texts]
+        found, _ = game.go()
+        assert [one[:5] for one in found["Badges"]] == right(game)["Badges"] and found["Problems"] == problems, says
+
+
+def test_badges_that_it_is_not_sure_about():
+    """When what it gives, your rank or how far you are can't be read, it looks once more, and it keeps what it has when that is no better."""
+    for lost in ("Badge Bonus: Thing6", gear.RANKS[4], "2,000 / 5,000 Things"):
+        game = Game(known_wheel=100)
+        game.read = lambda *about, lost=lost, read=game.read: [one for one in read(*about) if one.text != lost]
+        found, notes = game.go()
+        assert game.clicks.count("badges") == 4 and len(found["Badges"]) == 26 and found["Problems"] == []
+    game = Game(known_wheel=100)
+    top = game.HEAD + game.NEXT * 4  # the green one of its ranks is in front of nothing, but its color is another one
+    game.menus["badges"][0][top + 50 : top + 67][(game.menus["badges"][0][top + 50 : top + 67] == LIME[::-1]).all(axis=2)] = (178, 195, 204)
+    found, notes = game.go()
+    assert found["Badges"][4][:4] == [game.names[4], 5, "Thing4", ""] and found["Problems"] == []  # then it's what the word says
+
+
+@pytest.mark.parametrize("gone, question", [
+    (0.1, "collect_items()"), (0.6, "collect_items()"), (2, "collect_items()\nwait(2)\nequipment_problems()"), (2, "collect_items()\nwait(2)\nsays.pop(3)\nequipment_problems()"),
+])  # fmt: skip
+def test_the_buffs_are_not_back_yet(gone, question):
+    """Your hive was open until now, and then they come back a moment later than the rest."""
+    found, _ = Game(gone=gone).go(f"badges_seen = stats_seen = True\n{question}\neverything_read()")
+    assert found["Buffs"] == {"Science Enhancement": 31, "Tabby Love": 1000}
 
 
 def test_it_does_not_take_long():
@@ -431,17 +483,18 @@ def test_a_click_that_the_game_misses(misses):
     assert game.clicks.index("settings") == len(game.clicks) - 2 - misses.count("settings")  # so the badges were done by then
 
 
-@pytest.mark.parametrize("read", ["", ":", None])
-def test_a_name_that_can_not_be_read(read):
-    """Then that badge isn't there, and it says so. Something else on it is never seen as its name."""
-    game = Game()
-    number = game.texts.index(game.names[5])
+@pytest.mark.parametrize("read, which", [("", 5), (":", 5), (None, 5), ("", 23)])
+def test_a_name_that_can_not_be_read(read, which):
+    """Then that badge isn't there, and it says so. Something else on it is never seen as its name. Also when it's the last one, and you don't
+    have a rank there."""
+    game = Game(badges=24)
+    number = game.texts.index(game.names[which])
     game.texts[number] = read
     if read is None:  # it isn't even seen that there is something
         pixels = game.menus["badges"][0]
         pixels[(pixels == (77, *divmod(number, 250))).all(axis=2)] = CREAM[::-1]
     found, _ = game.go()
-    assert [one[0] for one in found["Badges"]] == [*game.names[:5], *game.names[6:]] and found["Problems"] == ["not all badges could be read"]
+    assert [one[0] for one in found["Badges"]] == [*game.names[:which], *game.names[which + 1 :]] and found["Problems"] == ["not all badges could be read"]
 
 
 def test_after_the_badge_menu():
@@ -462,10 +515,11 @@ def test_an_icon_that_says_nothing():
 
 def test_a_buff_without_a_number():
     """Then none of them is there, because without it you can't see whether you have that one."""
-    game = Game()
-    game.numbers = {0: "x31"}
-    found, _ = game.go()
-    assert "Buffs" not in found and found["Problems"] == ["not all buffs could be read"]
+    for question in ("", "def buff(p):\n    return 'Science Enhancement' if p.x == 0 else ''\ncollect_items(True)\neverything_read()\n"):  # also when it's gone later
+        game = Game()
+        game.numbers = {0: "x31"}
+        found, _ = game.go(f"look_at_equipment()\nsettings(False)\n{question}problems = equipment_problems()\nadd(Problems=problems)")
+        assert "Buffs" not in found and found["Problems"] == ["not all buffs could be read"]
 
 
 def test_the_mouse_is_not_noticed():
@@ -633,11 +687,12 @@ def test_the_tabs_of_character(make_window):
 
 def test_everything_is_on_the_page(page):
     assert shown(page) == {
-        "Permanent Buffs": ["Science Enhancement", "Tabby Love", "Polar Power"], "Items": [one[0] for one in WORN], "Vouchers": [one[0] for one in VOUCHERS],
+        "Permanent Buffs": ["Science Enhancement", "Tabby Love", "Polar Power", *(one[0] for one in VOUCHERS)], "Items": [one[0] for one in WORN],
         "Badges": ["Quest", "Goo", "Hive Combo"],
     }  # fmt: skip
-    buffs = page.grid.items[:3]
-    assert [one.amount for one in buffs] == [31, 1000, 0] and buffs[1].gives == "+1,000% Tabby Bee"
+    assert [(one.amount, one.gives) for one in page.grid.items[:5]] == [
+        ("x31", "Convert Rate"), ("x1,000", "+1,000% Tabby Bee"), ("", "Not unlocked yet"), ("x2", "Bee Gather Pollen"), ("x2", "Convert Speed"),
+    ]  # fmt: skip
     assert [one.value for one in page.stats.items] == ["6938%", "4", "33.35", "5", "3"]
     page.grab()
     before = [*page.grid.items, *page.stats.items]
@@ -648,12 +703,13 @@ def test_everything_is_on_the_page(page):
 
 def test_a_click_on_what_you_wear(page):
     """Shows what that gives in place of your stats. The X, Escape and other data close it."""
-    mask, belt, badge = page.grid.items[3], page.grid.items[6], page.grid.items[-1]
+    voucher, mask, belt, badge = page.grid.items[4], page.grid.items[5], page.grid.items[8], page.grid.items[-1]
     for close in (lambda: press_x(page.card), lambda: press_escape(page.window())):
         click(page.grid, mask)
-        assert page.card.isVisible() and not page.stats.isVisible() and page.card.values["Worn"].item.gives == tuple(WORN[0][1:])
+        assert page.card.isVisible() and not page.stats.isVisible() and page.card.values["Item"].gives == tuple(WORN[0][1:])
         page.card.grab()
-        click(page.grid, badge)  # everything about that is on it already
+        for other in (badge, voucher):  # everything about those is on it already
+            click(page.grid, other)
         assert page.grid.chosen is mask
         close()
         assert page.card.isHidden() and page.stats.isVisible() and page.grid.chosen is None
@@ -661,7 +717,7 @@ def test_a_click_on_what_you_wear(page):
     page.grab()  # it says nothing about that one
     page.window()._on_row({"Items": WORN[:2]})
     assert page.card.isHidden() and shown(page)["Items"] == ["Demon Mask", "Silver Cog Amulet"]
-    click(page.grid, page.grid.items[3])
+    click(page.grid, page.grid.items[5])
     page.window()._on_row({"Stats": [["Convert Rate", "1%"]]})
     assert page.card.isVisible() and page.stats.isHidden()  # that one is still there
     page.open(None)
@@ -670,11 +726,11 @@ def test_a_click_on_what_you_wear(page):
 
 def test_searching_your_equipment(page):
     page.search.entry.setText("red")
-    assert shown(page) == {"Permanent Buffs": [], "Items": ["Demon Mask"], "Vouchers": [], "Badges": []} and [one.name for one in page.stats.items] == ["Red Attack"]
+    assert shown(page) == {"Permanent Buffs": [], "Items": ["Demon Mask"], "Badges": []} and [one.name for one in page.stats.items] == ["Red Attack"]
     page.search.entry.setText("master")
     assert shown(page)["Badges"] == ["Quest", "Goo"] and not page.stats.items and page.stats.words == "Nothing found."
     page.search.entry.setText("voucher")
-    assert shown(page)["Vouchers"] == [one[0] for one in VOUCHERS]
+    assert shown(page) == {"Permanent Buffs": [one[0] for one in VOUCHERS], "Items": [], "Badges": []}
     page.search.entry.setText("")
     assert len(page.stats.items) == 5
 
@@ -685,12 +741,13 @@ def test_the_pictures(page):
     missing = lambda kind, names: set(names) - {file.stem for file in (PICTURES / kind).glob("*.png")}
     assert missing("equipment", known.worn) <= {"Strange Goggles", "Brave Guard", "Hasty Guard", "Bomber Guard", "Looker Guard"}
     amulets = [f"{tier} {one}" for tier in known.tiers for one in known.amulets]
-    assert all(equipment.Worn(gear.Item(one, ()), False).picture() for one in amulets if one != "Supreme Stick Bug Amulet")  # that one isn't in the game
+    of = lambda name: equipment.round_icon(gear.Item(name, ()))
+    assert all(of(one) for one in amulets if one != "Supreme Stick Bug Amulet")  # that one isn't in the game
     assert not missing("badges", (f"{name} {rank}" for name in known.badges for rank in gear.RANKS[1:])) and not missing("buffs", known.buffs)
-    worn = [one for one in page.grid.items if isinstance(one, equipment.Worn)]
-    assert all(one.picture() and not one.ticket() for one in worn[:-2]) and all(one.ticket() and not one.picture() for one in worn[-2:])
-    assert [one.colours for one in (worn[0], worn[1], worn[-1])] == [equipment.WORN, equipment.AMULET, equipment.VOUCHER]
-    of = lambda name: equipment.Worn(gear.Item(name, ()), False).picture()
+    assert all(equipment.round_icon(one) for one in page.grid.items if isinstance(one, gear.Item))
+    buffs = [one.picture() for one in page.grid.items[:5]]
+    assert buffs[0] is picture("buffs", "Science Enhancement") and buffs[2] is grayed("buffs", "Polar Power")
+    assert [buffs[3], buffs[4]] == [picture("stickers", one[0]) for one in VOUCHERS] and equipment.Buff.ticket(gear.Item("Something New", ())).picture() is None
     assert of("Gold Moon Amulet") is of("Moon Amulet") is not of("Gold Cog Amulet") is not of("Silver Cog Amulet") and of("Something New") is None
     assert equipment._initials("Silver Cog Amulet") == "SC" and equipment._initials("Mondo B.B.M. Mask") == "MBM"
 
@@ -711,27 +768,41 @@ def test_the_ring_of_an_icon(monkeypatch, app):
     """It isn't the one of the picture, because that isn't sharp. Nothing of the picture is outside of it."""
     icon = QPixmap(98, 98)
     icon.fill(QColor("#123456"))
-    for name, found, inside in (("Demon Mask", icon, "#123456"), ("Something New", None, equipment.WORN[1])):
+    for name, found, ring, inside in (
+        ("Demon Mask", icon, equipment.WORN[0], "#123456"), ("Moon Amulet", icon, equipment.AMULET[0], "#123456"), ("Something New", None, *equipment.WORN),
+    ):  # fmt: skip
         monkeypatch.setattr(equipment, "picture", lambda kind, name, found=found: found)
-        at = drawn(200, 200, lambda p: equipment.draw_ring(p, equipment.Worn(gear.Item(name, ()), False), QPointF(100, 100), 200))
-        assert [at(x, 100) for x in (26, 33)] == [equipment.WORN[0], inside] and [at(100, y) for y in (14, 5)] == [equipment.WORN[0], equipment.EDGE]
+        at = drawn(200, 200, lambda p: equipment.draw_ring(p, gear.Item(name, ()), QPointF(100, 100), 200))
+        assert [at(x, 100) for x in (26, 33)] == [ring, inside] and [at(100, y) for y in (14, 5)] == [ring, equipment.EDGE]
         assert at(3, 3) == "#FFFFFF" == at(196, 196)
 
 
 def test_the_medal_of_a_badge(app):
-    """It's the one of your rank. Without one you see the first one, and that is dark."""
+    """It's the one of your rank. Without one you see the first one, and that isn't darker."""
     bright = {}
     for rank in range(6):
         one = gear.Badge("Honey", rank, "Convert Rate", "x1.3", "1 / 2", 0.5)
         at = drawn(232, 92, lambda p: equipment.Things.draw(p, one, 232, 92, ""))
         bright[rank] = [sum(int(at(36, y)[i : i + 2], 16) for i in (1, 3, 5)) for y in (21, 40)]  # on its ring, and in the middle
         assert at(8, 12) == equipment.RANK[rank]
-    assert all(dark < 0.7 * light for dark, light in zip(bright[0], bright[1])) and len({tuple(one) for one in bright.values()}) == 6
+    assert bright[0] == bright[1] and len({tuple(one) for one in bright.values()}) == 5
 
 
 def test_a_buff_that_you_do_not_have(app):
     """Then it has no colours."""
     for amount in (0, 5):
-        at = drawn(232, 70, lambda p: equipment.Things.draw(p, equipment.Buff("Tabby Love", amount), 232, 70, ""))
+        at = drawn(232, 70, lambda p: equipment.Things.draw(p, equipment.Buff.of("Tabby Love", amount), 232, 70, ""))
         colours = [int(at(12, 50)[i : i + 2], 16) for i in (1, 3, 5)]
         assert max(colours) - min(colours) > 100 if amount else max(colours) - min(colours) < 8
+
+
+@pytest.mark.parametrize("name, lines, amount, gives", [
+    ("x2 Bee Gather Voucher", ("x2 Bee Gather Pollen",), "x2", "Bee Gather Pollen"), ("x2 Convert Speed Voucher", (), "x2", "Convert Speed"),
+    ("Something Voucher", ("+2.5% Honey At Hive", "And more"), "+2.5%", "Honey At Hive, And more"), ("Something Voucher", ("A bee for your hive",), "", "A bee for your hive"),
+])  # fmt: skip
+def test_a_voucher(app, name, lines, amount, gives):
+    """It looks like the other permanent buffs, with what it gives behind how much that is. Without a picture there are letters."""
+    one = equipment.Buff.ticket(gear.Item(name, lines))
+    assert (one.name, one.amount, one.gives) == (name, amount, gives)
+    at = drawn(232, 70, lambda p: equipment.Things.draw(p, one, 232, 70, ""))
+    assert at(8, 9) == equipment.VOUCHER and len({at(x, 35) for x in range(12, 60)}) > 5

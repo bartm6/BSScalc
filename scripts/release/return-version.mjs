@@ -12,8 +12,9 @@
  * nothing is lost. app-version.json keeps its current number, so the next
  * deploy always counts upwards.
  *
- * The part that runs on Cloudflare stays the newest one. The databases can't
- * go back, and that part works with every version of the app.
+ * The part that runs on Cloudflare stays the newest one. Its tables can't go
+ * back, and that part works with every version of the app. How a version is
+ * published belongs to that, so that stays the newest one too.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -24,15 +25,18 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const VERSION_TAG = /^v(\d+)\.(\d+)$/;
 const SCRIPT_FILE = 'scripts/release/return-version.mjs';
 const SCRIPT_COMMAND = 'node scripts/release/return-version.mjs';
-/** Everything of the part on Cloudflare, with its own tests. */
-export const CLOUDFLARE = [
+/** Everything that stays the newest one, with its own tests. */
+export const NEWEST = [
   'worker',
   'migrations',
   'wrangler.jsonc',
+  'scripts',
+  'package.json',
+  '.github',
   'tests/cloudflare.mjs',
   'tests/needs.json',
   'tests/people.mjs',
-  ...['worker', 'market', 'trades', 'rules', 'line'].map((name) => `tests/${name}.test.mjs`),
+  ...['worker', 'market', 'trades', 'rules', 'line', 'release'].map((name) => `tests/${name}.test.mjs`),
 ];
 
 function run(args, { allowFailure = false } = {}) {
@@ -140,7 +144,7 @@ function main() {
   // Before 0.14 there was no such part.
   const hasCloudflare = run(['cat-file', '-e', `${tag}:wrangler.jsonc`], { allowFailure: true }).ok;
   const kept = hasCloudflare
-    ? run(['ls-tree', '--name-only', 'HEAD', '--', ...CLOUDFLARE]).text.split('\n').filter(Boolean)
+    ? run(['ls-tree', '--name-only', 'HEAD', '--', ...NEWEST]).text.split('\n').filter(Boolean)
     : [];
   const sameCode =
     run(

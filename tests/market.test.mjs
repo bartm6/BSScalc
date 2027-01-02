@@ -1,9 +1,10 @@
 /* The Market on Cloudflare: only what you have, for a price of Star Signs and items, and nothing that somebody made up. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Switchboard } from '../worker/index.js';
 import { answerWith, bonusOf, paid } from '../worker/market.js';
 import needs from './needs.json' with { type: 'json' };
-import { DAY, ask, later, logIn, looks, now, once_a_day, open, place } from './cloudflare.mjs';
+import { DAY, Lines, ask, later, logIn, looks, now, once_a_day, open, place } from './cloudflare.mjs';
 
 const SCARF = {
   Column: 4, Row: 7, Bee: 'Rad', Level: 16, Beequip: 'Warm Scarf', BeequipLevel: 5, BeequipColor: 'Any', Potential: '1/5', OnlyFor: ['Rad'],
@@ -28,7 +29,7 @@ const offers = async (env) => (await ask(env, 'GET /market'))[1].offers;
 
 test('everybody sees what somebody sells', async () => {
   const env = place();
-  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1001, online: [], offers: [], wanted: [] }]);
+  assert.deepEqual(await ask(env, 'GET /market'), [200, { version: 1_000_000, online: [], offers: [], wanted: [] }]);
   const key = await somebody(env);
   const [status, { id }] = await sell(env, key, { item: 'Moai', amount: 2, ...price(3, ['Kazoo', 1], ['Aries Star Sign', 2]) });
   assert.equal(status, 200);
@@ -44,13 +45,17 @@ test('everybody sees what somebody sells', async () => {
 test('a beequip with what is on it', async () => {
   const env = place();
   const key = await somebody(env);
-  assert.equal((await sell(env, key, { item: 'Warm Scarf', bee: [4, 7] }))[0], 200);
+  const [, { id }] = await sell(env, key, { item: 'Warm Scarf', bee: [4, 7] });
   const [found] = await offers(env);
   assert.deepEqual(found.about, { Potential: '1/5', Modifiers: SCARF.Modifiers, Waxes: 1, WaxKinds: ['Soft Wax'] });
   assert.deepEqual(await sell(env, key, { item: 'Warm Scarf', bee: [4, 7] }), [409, { error: 'gone' }]); // only once
   for (const bee of [undefined, [1, 1], [4, 8], 'x']) {
     assert.deepEqual(await sell(env, key, { item: 'Warm Scarf', bee }), [409, { error: 'gone' }]);
   }
+  await later(env, 5 * MINUTE);
+  await ask(env, 'PUT /mine', { key, body: mine({ hive: [SCARF, { ...SCARF, Column: 5, Potential: '5/5' }] }) });
+  const change = (bee) => sell(env, key, { item: 'Warm Scarf', bee, signs: 9, instead: id });
+  assert.deepEqual([await change([5, 7]), await change([4, 7])], [[409, { error: 'gone' }], [200, { id }]]); // only its price, because this one is another scarf
 });
 
 test('an app that has the newest offers does not get them again', async () => {
@@ -61,6 +66,7 @@ test('an app that has the newest offers does not get them again', async () => {
   const [, { id }] = await sell(env, key, { item: 'Moai' });
   const [, newer] = await ask(env, `GET /market?version=${version}`);
   assert.ok(newer.version > version && newer.offers.length === 1);
+  for (const way of ['market', 'prices?item=Moai']) assert.equal((await ask(env, `GET /${way}`, { key }))[0], 200); // with your key it's always new, see ask()
   await ask(env, `DELETE /market?id=${id}`, { key });
   const [, empty] = await ask(env, `GET /market?version=${newer.version}`);
   assert.ok(empty.version > newer.version && empty.offers.length === 0);
@@ -107,7 +113,11 @@ test('another price', async () => {
   for (const [who, more] of [[key, { amount: 4 }], [other, {}], [key, { item: 'Leo Star Sign' }], [key, { instead: 500 }]]) {
     assert.deepEqual(await sell(env, who, { item: 'Moai', instead: id, ...more }), [409, { error: 'gone' }]);
   }
+  for (const instead of ['x', `${id}`, -1, 1.5, {}, [id], true]) {
+    assert.deepEqual(await sell(env, key, { item: 'Moai', instead }), [400, { error: 'this is not an offer' }]);
+  }
   assert.equal((await offers(env)).length, 1);
+  for (const instead of ['', false]) assert.equal((await sell(env, other, { item: 'Cub Buddy Voucher', instead }))[0], 200); // then it's just a new one
 });
 
 test('a price stays for five minutes', async () => {
@@ -153,11 +163,14 @@ test('unlisting it is no way around that', async () => {
   assert.deepEqual([first.minutes, first.why, sign.minutes], [0, undefined, 0]);
   await later(env, 2 * MINUTE);
   await unlist(first.id, other); // that isn't his, so nothing happens
-  assert.deepEqual(env.MARKET.rows('unlisted'), []);
+  assert.deepEqual(env.market.rows('unlisted'), []);
   await unlist(first.id);
-  assert.deepEqual(env.MARKET.rows('unlisted').map(({ person, thing }) => [person, thing]), [[4815, 'Moai']]);
+  assert.deepEqual(env.market.rows('unlisted').map(({ person, thing }) => [person, thing]), [[4815, 'Moai']]);
+  await once_a_day(env); // that only forgets the ones that don't have to wait anymore
+  const { version } = (await ask(env, 'GET /market'))[1];
   const second = await again(6);
   assert.deepEqual([second.minutes, second.why], [3, 'unlisted']); // what is left of those five minutes
+  assert.equal((await ask(env, 'GET /market'))[1].version, version); // so for everybody else there is nothing new yet
   await later(env, 1 * MINUTE);
   const third = await again(7); // she has more of them
   await unlist(third.id);
@@ -178,9 +191,9 @@ test('unlisting it is no way around that', async () => {
   await ask(env, 'PUT /mine', { key, body: mine({ book: {} }) }); // she doesn't have it anymore, and that isn't the same as unlisting it
   await ask(env, 'PUT /mine', { key, body: mine() });
   assert.deepEqual([(await there()).filter(([seller]) => seller === 4815), (await again(9)).minutes], [[], 0]);
-  assert.equal(env.MARKET.rows('unlisted').length, 1);
+  assert.equal(env.market.rows('unlisted').length, 1);
   await once_a_day(env);
-  assert.deepEqual(env.MARKET.rows('unlisted'), []);
+  assert.deepEqual(env.market.rows('unlisted'), []);
 });
 
 test('only you can take it out', async () => {
@@ -384,11 +397,15 @@ test('your new name, and two weeks away', async () => {
   const [key, other] = [await somebody(env), await somebody(env, OTHER)];
   await sell(env, key, { item: 'Moai' });
   await sell(env, other, { item: 'Moai' });
-  await logIn(env, { name: 'Zed' });
+  const { version } = (await ask(env, 'GET /market'))[1];
+  for (const again of [false, true]) {
+    await logIn(env, { name: 'Zed' });
+    assert.equal((await ask(env, 'GET /market'))[1].version, version + 1, `${again}`); // the same name again is nothing new
+  }
   assert.deepEqual((await offers(env)).map((one) => one.name), ['Bob', 'Zed']);
   const away = (days) => {
     env.USERDATA.sqlite.exec(`UPDATE logins SET used = ${now() - days * DAY}`);
-    env.MARKET.sqlite.exec(`UPDATE sellers SET seen = ${now() - days * DAY}`);
+    env.market.sqlite.exec(`UPDATE sellers SET seen = ${now() - days * DAY}`);
   };
   away(10);
   await once_a_day(env);
@@ -397,19 +414,37 @@ test('your new name, and two weeks away', async () => {
   await ask(env, 'GET /mine', { key }); // one of them is back
   await once_a_day(env);
   assert.deepEqual((await offers(env)).map((one) => one.name), ['Zed']);
-  assert.deepEqual(env.MARKET.rows('sellers').map((one) => one.name), ['Zed']); // and Bob's name is gone too
+  assert.deepEqual(env.market.rows('sellers').map((one) => one.name), ['Zed']); // and Bob's name is gone too
   assert.equal((await sell(env, await logIn(env, OTHER), { item: 'Moai' }))[0], 200); // until he comes back
+});
+
+test('its tables are only made once', async () => {
+  const env = place();
+  await sell(env, await somebody(env), { item: 'Moai' });
+  const before = env.market.asked.length;
+  new Switchboard(env.board.state, env); // it slept for a while, or there is new code
+  assert.equal(env.market.asked.length - before, 2);
+  assert.deepEqual([env.market.rows('offers').length, env.market.rows('steps')], [1, [{ step: 1 }]]);
+
+  // When there is a problem halfway, none of them is there. So the next time it starts all over.
+  const state = new Lines();
+  const { sql } = state.storage;
+  sql.exec = (words, ...values) => (/INTO steps/.test(words) ? assert.fail('there is a problem') : Object.getPrototypeOf(sql).exec.call(sql, words, ...values));
+  assert.throws(() => new Switchboard(state, env), /there is a problem/);
+  assert.deepEqual(sql.rows("sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite%'"), []);
+  delete sql.exec;
+  new Switchboard(state, env);
+  assert.deepEqual([sql.rows('offers'), sql.rows('changed')], [[], [{ version: 1_000_000, offer: 0 }]]);
 });
 
 test('when the Market has a problem, the rest still works', async (t) => {
   t.mock.method(console, 'error', () => {});
   const env = place();
-  const works = env.MARKET;
-  env.MARKET = { prepare: () => ({ bind: () => ({ all: async () => assert.fail('no database'), run: async () => assert.fail('no database') }), first: async () => assert.fail('no database') }) };
+  env.market.exec = () => assert.fail('no database');
   const key = await somebody(env);
   assert.deepEqual((await ask(env, 'GET /mine?after=9999999999', { key }))[0], 200);
   assert.deepEqual(await ask(env, 'GET /market'), [500, { error: 'something went wrong' }]);
-  env.MARKET = works;
+  delete env.market.exec;
   env.MARKET_RATE_LIMIT = { limit: async () => ({ success: false }) };
   assert.equal((await ask(env, 'GET /market'))[0], 200); // without an address nobody is counted
 });

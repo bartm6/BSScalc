@@ -22,23 +22,24 @@
  * That is {hive, book, stack, case, storage, buffs, items, vouchers, badges, stats}: your bees, your Sticker Book and Sticker Stack, the
  * beequips that no bee wears, and what is in the tab Equipment.
  *
+ * Who you are and what you collected is in the database hivehub-userdata. The Market is in the switchboard. So this looks up who asks it and
+ * what they have, and the switchboard does the rest in one go.
+ *
  * People can have an older app for a while. So this always has to work with those too.
  */
-import { forgetOldLogins, logIn, logOut, now, personOf } from './logins.js';
-import { forgetOldChanges, forgetOldSellers, look, offer, onlyWhatIsThere, stillHere, takeOut, unlistOld } from './market.js';
-import { prices } from './prices.js';
+import { forgetOldLogins, forgetOldThings, logIn, logOut, now, personOf } from './logins.js';
+import { isItem } from './market.js';
 import { whoIs } from './roblox.js';
-import { forgetOldFaults } from './rules.js';
-import { answer, isObject, no, sent, switchboard, tell, tooOften } from './talk.js';
-import { forgetOldTrades, history, offersGone, trade } from './trades.js';
+import { answer, askMarket, isObject, no, sent, switchboard, tooOften } from './talk.js';
 import { published } from './updates.js';
 
 export { Switchboard } from './switchboard.js';
 
 const LONG_AGO = 10 * 365 * 24 * 3600;
+const [MARKET, PRICES] = [10, 60]; // so many seconds everybody gets the same answer
 const PLACES = ['case', 'storage']; // where the beequips are that no bee wears. Apps before 0.28 don't know those
 const ABOUT_YOU = ['items', 'vouchers', 'badges', 'stats']; // what you wear and so on, as lists of texts and numbers. Apps before 0.41 don't know those
-/** Something extra for the Market. When that has a problem, the rest goes on. */
+/** Something extra. When that has a problem, the rest goes on. */
 const extra = (what) => what.catch((problem) => console.error(problem));
 
 async function login(request, env) {
@@ -48,22 +49,19 @@ async function login(request, env) {
     return no(403, person.wrong);
   }
   const key = await logIn(env, person);
-  await extra(stillHere(env, person.id, person));
+  await extra(askMarket(env, 'here', { person: person.id, names: { username: person.username, name: person.name } }));
   return answer({ key });
 }
 
-/** The newest that this person has, when the app has something older. `has` is what the app has, when that is known. */
-async function newest(env, person, after, has = null) {
-  const found = await env.USERDATA.prepare('SELECT collected, CASE WHEN collected > ?2 AND mine IS NOT ?3 THEN mine END AS mine FROM people WHERE id = ?1')
-    .bind(person, after, has)
-    .first();
-  // mine is already JSON
-  return answer(`{"collected":${found.collected ?? 0}${found.mine ? `,"mine":${found.mine}` : ''}}`);
-}
+/** Asks for the newest that this person has, when the app has something older. `has` is what the app has, when that is known. */
+const newestOf = (env, person, after, has = null) =>
+  env.USERDATA.prepare('SELECT collected, CASE WHEN collected > ?2 AND mine IS NOT ?3 THEN mine END AS mine FROM people WHERE id = ?1').bind(person, after, has);
+/** And gives that. `mine` is already JSON. */
+const newest = ({ collected, mine }) => answer(`{"collected":${collected ?? 0}${mine ? `,"mine":${mine}` : ''}}`);
 
 async function give(request, env, person, { collected }) {
   const after = Number(new URL(request.url).searchParams.get('after')) || 0;
-  return collected > after ? newest(env, person, after) : answer({ collected: collected ?? 0 });
+  return newest(collected > after ? await newestOf(env, person, after).first() : { collected });
 }
 
 /** The same things always become the same text, in whatever order they were read. */
@@ -93,30 +91,51 @@ async function take(request, env, person) {
   const hive = letter.hive.toSorted((one, other) => one.Column - other.Column || one.Row - other.Row);
   const kept = Object.fromEntries([...PLACES, 'buffs', ...ABOUT_YOU].filter((name) => letter[name]).map((name) => [name, letter[name]]));
   const mine = JSON.stringify(inOrder({ hive, book: letter.book, stack: letter.stack, ...kept }));
-  const saved = await env.USERDATA.prepare(
-    'UPDATE people SET collected = ?2, mine = ?3 WHERE id = ?1 AND (collected IS NULL OR collected <= ?2) AND mine IS NOT ?3',
-  )
-    .bind(person, collected, mine)
-    .run();
-  if (!saved.meta.changes) return newest(env, person, 0, mine); // it's the same, or another computer has something newer
-  await extra(onlyWhatIsThere(env, person, letter).then((gone) => tellGone(env, person, gone)));
+  const save = env.USERDATA.prepare('UPDATE people SET collected = ?2, mine = ?3 WHERE id = ?1 AND (collected IS NULL OR collected <= ?2) AND mine IS NOT ?3');
+  const [{ meta }, { results }] = await env.USERDATA.batch([save.bind(person, collected, mine), newestOf(env, person, 0, mine)]);
+  if (!meta.changes) return newest(results[0]); // it's the same, or another computer has something newer
+  const { book, case: in_case, storage } = letter;
+  await extra(askMarket(env, 'collected', { person, mine: { hive, book, case: in_case, storage } }));
   return answer({ collected });
 }
 
-/** These listings of this person are gone. */
-const tellGone = async (env, person, gone) => gone.length && tell(env, [person, ...(await offersGone(env, gone))]);
+/** Everybody can look in the Market, also without logging in. Apps before 0.38 say `version` in place of `after`, and those get everything
+ * when something changed. */
+async function look(request, env) {
+  const said = new URL(request.url).searchParams;
+  const whole = said.has('after') ? undefined : true;
+  const found = await askMarket(env, 'look', { after: Number(said.get(whole ? 'version' : 'after')) || 0, whole });
+  return answer(await found.text(), 200, lasts(request, MARKET));
+}
+
+async function prices(request, env) {
+  const item = new URL(request.url).searchParams.get('item');
+  if (!isItem(item)) return no(400, 'this is not an item');
+  const found = await askMarket(env, 'prices', { item });
+  return answer(await found.text(), 200, lasts(request, PRICES));
+}
+
+/** After something of your own the app asks those two with its key, although everybody can ask them. Then it gets a new answer. */
+const lasts = (request, seconds) => (request.headers.has('Authorization') ? 0 : seconds);
+
+/** Somebody does something in the Market. What they have goes with it when that matters: for something new, or to answer somebody. */
+const inMarket = (what) => async (request, env, person, { username, name, mine }) => {
+  const letter = (await sent(request)) ?? {};
+  const me = 'item' in letter || 'offer' in letter ? { username, name, mine } : null;
+  return askMarket(env, what, { person, me, letter });
+};
+const WHAT_THEY_HAVE = ['username', 'name', 'mine'];
 
 async function without(request, env, person) {
-  const gone = await takeOut(request, env, person);
-  if (!gone) return no(400, 'this is not an offer');
-  await extra(tellGone(env, person, gone));
-  return answer({});
+  const id = Number(new URL(request.url).searchParams.get('id'));
+  return Number.isSafeInteger(id) && id > 0 ? askMarket(env, 'without', { person, id }) : no(400, 'this is not an offer');
 }
 
 /** What is in the tab Account: {since, trades, done}. Who has most of it already says `after`, and then it's only what is new. */
 async function account(request, env, person, { since }) {
   const after = Number(new URL(request.url).searchParams.get('after')) || 0;
-  return answer({ since, ...(await history(env, person, after)) });
+  const past = await askMarket(env, 'account', { person, after });
+  return answer({ since, ...(await past.json()) });
 }
 
 async function line(request, env, person, { collected }) {
@@ -137,9 +156,9 @@ const forEverybody = (limit, what) => async (request, env) => {
   return what(request, env);
 };
 
-/** Only for who shows a key that works. */
-const withKey = (what) => async (request, env) => {
-  const me = await personOf(request, env, (somebody) => extra(stillHere(env, somebody)));
+/** Only for who shows a key that works. What else it has to know about them, is `more`. */
+const withKey = (what, more) => async (request, env) => {
+  const me = await personOf(request, env, (somebody) => extra(askMarket(env, 'here', { person: somebody })), more);
   if (me === null) return no(401, 'log in again');
   if (await tooOften(env.MINE_RATE_LIMIT, me.id)) return no(429, 'too often');
   return what(request, env, me.id, me);
@@ -152,10 +171,10 @@ const WAYS = {
   'GET /mine': withKey(give),
   'PUT /mine': withKey(take),
   'GET /market': forEverybody('MARKET_RATE_LIMIT', look),
-  'POST /market': withKey(offer),
+  'POST /market': withKey(inMarket('offer'), WHAT_THEY_HAVE),
   'DELETE /market': withKey(without),
   'GET /prices': forEverybody('MARKET_RATE_LIMIT', prices),
-  'POST /trades': withKey(trade),
+  'POST /trades': withKey(inMarket('trade'), WHAT_THEY_HAVE),
   'GET /account': withKey(account),
   'GET /line': withKey(line),
   'POST /newest': forEverybody('LOGIN_RATE_LIMIT', published),
@@ -172,13 +191,9 @@ export default {
       return no(500, 'something went wrong');
     }
   },
+  /** Once a day, see wrangler.jsonc. */
   async scheduled(_, env) {
-    await forgetOldLogins(env);
-    await forgetOldSellers(env);
-    const heard = [...(await offersGone(env, null, false)), ...(await forgetOldTrades(env))];
-    await forgetOldFaults(env);
-    heard.push(...(await unlistOld(env)));
-    await forgetOldChanges(env);
-    await tell(env, heard);
+    await extra(forgetOldLogins(env).then(() => forgetOldThings(env)));
+    await askMarket(env, 'daily');
   },
 };

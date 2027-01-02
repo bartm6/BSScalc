@@ -11,7 +11,7 @@ const you = (line) => heard(line).at(-1).you ?? { away: false, wait: 0, locked: 
 const out = (line) => you(line).out.map(({ item, left, why, times }) => [item, left === null ? null : Math.round(left / MINUTE), why, times]);
 const states = (line) => last(line).map(({ state, fault }) => [state, fault]);
 const listed = async (env) => (await ask(env, 'GET /market'))[1].offers.map((one) => one.item);
-const faults = (env, thing) => env.MARKET.rows('faults').filter((one) => one.thing === thing && one.warning === null).length;
+const faults = (env, thing) => env.market.rows('faults').filter((one) => one.thing === thing && one.warning === null).length;
 
 /** The same market, with everybody's HiveHub open. */
 async function everybody(more) {
@@ -33,7 +33,7 @@ test('five minutes to say yes', async () => {
   const { storage } = env.board.state;
   const { setAlarm } = storage;
   storage.setAlarm = () => assert.fail('Cloudflare knows that one already, and telling it again is not for free');
-  await env.board.tell({ people: [4815] });
+  await env.board.act((all) => all.tell([4815]));
   storage.setAlarm = setAlarm;
   await later(env, 4 * MINUTE);
   assert.deepEqual([states(hers), await listed(env)], [[['asked', null]], ['Warm Scarf', 'Moai']]);
@@ -45,7 +45,9 @@ test('five minutes to say yes', async () => {
   const without = (await ask(env, `GET /market?version=${version}`))[1];
   assert.ok(without.offers); // every app hears that there is something new
   assert.deepEqual(await buy(bob, moai), [409, { error: 'sold' }]);
+  const before = his.heard.length;
   await does(zoe, id, 'seen');
+  assert.equal(his.heard.length, before); // that is nothing new for him
   assert.deepEqual([last(hers), last(await open(env, bob)).length, you(hers).away], [[], 1, false]); // they both have to hear it
   await does(bob, id, 'seen');
   assert.deepEqual(last(his), []);
@@ -59,7 +61,7 @@ test('closing HiveHub does not help', async () => {
   await buys(bob, moai);
   for (const line of [hers, his]) await close(env, line);
   await later(env, 6 * MINUTE); // there is nobody now
-  assert.deepEqual([env.MARKET.rows('trades')[0].state, await listed(env)], ['late', ['Warm Scarf']]);
+  assert.deepEqual([env.market.rows('trades')[0].state, await listed(env)], ['late', ['Warm Scarf']]);
   await later(env, 15 * MINUTE);
   assert.deepEqual(await listed(env), ['Warm Scarf', 'Moai']);
   assert.deepEqual(states(await open(env, zoe)), [['late', 'me']]);
@@ -119,6 +121,20 @@ test('listing it again right after the third time', async () => {
   assert.deepEqual([status, Math.round(left / MINUTE), out(hers), await listed(env)], [200, 15, [['Moai', 15, 'no', 0]], ['Warm Scarf']]); // otherwise the third time is easier than the first
   await later(env, 16 * MINUTE);
   assert.deepEqual(await listed(env), ['Warm Scarf', 'Moai']);
+  for (let i = 0; i < 3; i++) {
+    await does(zoe, await buys(bob, moai), 'no');
+    await later(env, 16 * MINUTE);
+  }
+  assert.deepEqual([you(hers).warnings, out(hers)], [2, [['Moai', null, 'no', 0]]]); // and the warning of before still counts
+});
+
+test('too late for one of them, so it is gone for the other one', async () => {
+  const { env, bob, eve, moai, buys, his, eves } = await everybody();
+  await buys(bob, moai);
+  await later(env, 2 * MINUTE);
+  await buys(eve, moai);
+  await later(env, 4 * MINUTE);
+  assert.deepEqual([states(his), states(eves)], [[['late', 'other']], [['gone', null]]]);
 });
 
 test('unlisting it in place of saying no does not help', async () => {
@@ -135,6 +151,15 @@ test('unlisting it in place of saying no does not help', async () => {
   assert.deepEqual([out(hers).map(([item, , why]) => [item, why]), await listed(env)], [[['Warm Scarf', 'gone'], ['Moai', 'gone']], []]);
 });
 
+test('unlisting it is also a no to who wants another one of it', async () => {
+  const { env, zoe, bob, eve, moai, buys, sell, his, eves } = await everybody();
+  await ask(env, 'PUT /mine', { key: zoe, body: { ...MINE, book: { Moai: 5 } } });
+  await buys(eve, await sell({ item: 'Moai', amount: 3, signs: 9 }));
+  await buys(bob, moai);
+  await ask(env, `DELETE /market?id=${moai}`, { key: zoe });
+  assert.deepEqual([states(his), states(eves)], [[['gone', 'other']], [['gone', null]]]);
+});
+
 test('changing the price does not help either', async () => {
   const { env, zoe, bob, moai, buys, does, sell, hers } = await everybody();
   await later(env, 5 * MINUTE);
@@ -146,7 +171,7 @@ test('changing the price does not help either', async () => {
   assert.deepEqual([out(hers), you(hers).out[0].signs], [[['Moai', 15, 'no', 1]], 50]);
   await later(env, 16 * MINUTE);
   await sell({ item: 'Moai' });
-  assert.deepEqual(env.MARKET.rows('offers').map(({ shows, why }) => [shows, why]), Array(3).fill([0, null])); // and then it's as if nothing happened
+  assert.deepEqual(env.market.rows('offers').map(({ shows, why }) => [shows, why]), Array(3).fill([0, null])); // and then it's as if nothing happened
 });
 
 /** Zoë says no three times to everything on this list, and gets a warning for each. */
@@ -185,9 +210,9 @@ test('five warnings close the Market', async () => {
   await ask(env, `DELETE /market?id=${offers[0]}`, { key: zoe }); // what she doesn't want to have there anymore can go
   assert.equal(you(hers).out.length, 6);
 
-  env.MARKET.sqlite.exec(`UPDATE sellers SET seen = ${now() - 20 * DAY}`); // staying away doesn't make it shorter
+  env.market.sqlite.exec(`UPDATE sellers SET seen = ${now() - 20 * DAY}`); // staying away doesn't make it shorter
   await once_a_day(env);
-  assert.deepEqual(env.MARKET.rows('sellers').map((one) => one.name), ['Zoë']);
+  assert.deepEqual(env.market.rows('sellers').map((one) => one.name), ['Zoë']);
   await later(env, month);
   assert.deepEqual([(await put({ again: scarf }))[0], await listed(env), you(await open(env, zoe)).locked], [200, ['Warm Scarf'], 0]);
 });
@@ -210,7 +235,7 @@ test('one or two people can not close the Market for somebody', async () => {
     await annoys(bob, await sell({ item }));
     assert.deepEqual(out(hers)[0], [item, null, 'late', 0]);
   }
-  const many = () => env.MARKET.rows('faults').filter((one) => one.id === one.warning).length;
+  const many = () => env.market.rows('faults').filter((one) => one.id === one.warning).length;
   assert.deepEqual([many(), you(hers).warnings, you(hers).locked], [5, 4, 0]);
   await annoys(dan, moai, 1);
   await annoys(eve, scarf);
@@ -305,7 +330,7 @@ test('a no to your own price always counts', async () => {
   const id = await buys(bob, scarf);
   await does(zoe, id, 'yes');
   await does(bob, id, 'stop'); // she isn't there, so he doesn't have to wait for her
-  assert.deepEqual([(await buy(bob, scarf))[0], env.MARKET.rows('faults')], [200, []]);
+  assert.deepEqual([(await buy(bob, scarf))[0], env.market.rows('faults')], [200, []]);
 
   const offer = (await buy(eve, moai, { gives: { signs: 3, wants: [] } }))[1].id; // that isn't her price
   const line = await open(env, zoe);
@@ -317,7 +342,7 @@ test('a no to your own price always counts', async () => {
   await does(bob, last(line).at(-1).id, 'stop');
   await buy(eve, scarf, { gives: { signs: 1, wants: [] } });
   await ask(env, `DELETE /market?id=${scarf}`, { key: zoe });
-  assert.equal(env.MARKET.rows('faults').length, 1); // and unlisting it is fine too then
+  assert.equal(env.market.rows('faults').length, 1); // and unlisting it is fine too then
 });
 
 test('what is no reason to let somebody wait', async () => {
@@ -429,7 +454,7 @@ test('they both have to say that it is done', async () => {
   assert.deepEqual([last(his)[0].said, last(his)[0].state, last(his)[0].left <= 240], ['other', 'meeting', true]);
   assert.deepEqual(await say(zoe, { trade: id, say: 'not done' }), [409, { error: 'gone' }]); // that is for him to say
   await does(bob, id, 'not done');
-  assert.deepEqual([last(hers)[0].said, last(hers)[0].left, last(hers)[0].state, env.MARKET.rows('worth')], [null, null, 'meeting', []]);
+  assert.deepEqual([last(hers)[0].said, last(hers)[0].left, last(hers)[0].state, env.market.rows('worth')], [null, null, 'meeting', []]);
   await does(bob, id, 'done');
   await later(env, 4 * MINUTE);
   assert.equal(last(hers)[0].said, 'other');
@@ -458,7 +483,7 @@ test('somebody who sleeps', async () => {
   for (const offer of [scarf, ...others]) await buys(eve, offer);
   await later(env, 8 * 60 * MINUTE);
   assert.deepEqual([states(hers).map(([state]) => state), last(eves).map(({ online, left }) => [online, left])], [['late', 'asked', 'asked', 'asked'], Array(3).fill([false, null])]);
-  assert.equal(env.MARKET.rows('faults').length, 1); // that is only once, whatever they ask
+  assert.equal(env.market.rows('faults').length, 1); // that is only once, whatever they ask
   assert.deepEqual([(await ask(env, 'GET /market'))[1].online, (await listed(env)).length], [[], 4]);
   const more = await buys(bob, others[0]);
   await later(env, 60 * MINUTE);
@@ -537,7 +562,7 @@ test('what is on hold waits too when one of them trades with somebody else', asy
   await meet(eve, second);
   assert.equal((await say(bob, { trade: first, say: 'join', server: '' }))[0], 409); // now he is there, but she can't come
   await later(env, 10 * MINUTE);
-  assert.deepEqual([states(his), env.MARKET.rows('faults')], [[['yes', null]], []]);
+  assert.deepEqual([states(his), env.market.rows('faults')], [[['yes', null]], []]);
   for (const who of [eve, zoe]) await does(who, second, 'done');
   assert.deepEqual([last(his)[0].left, last(his)[0].ends], [120, 900]);
 });
@@ -609,9 +634,9 @@ test('nobody wants it, or you never answer', async () => {
   assert.deepEqual(await listed(env), ['Red X', 'Warm Scarf', 'Moai']);
   await later(env, 2 * DAY);
   await once_a_day(env);
-  assert.deepEqual([await listed(env), env.MARKET.rows('trades'), env.MARKET.rows('faults')], [['Red X', 'Warm Scarf'], [], []]);
+  assert.deepEqual([await listed(env), env.market.rows('trades'), env.market.rows('faults')], [['Red X', 'Warm Scarf'], [], []]);
   await later(env, 27 * DAY);
-  env.MARKET.sqlite.exec(`UPDATE sellers SET seen = ${now()}`);
+  env.market.sqlite.exec(`UPDATE sellers SET seen = ${now()}`);
   await once_a_day(env);
   const line = await open(env, zoe);
   assert.deepEqual([await listed(env), out(line)], [[], [['Red X', null, 'month', 0], ['Warm Scarf', null, 'month', 0], ['Moai', null, 'silent', 0]]]);
@@ -648,16 +673,15 @@ test('what went wrong is forgotten after a month', async () => {
   await later(all.env, 2 * DAY);
   assert.equal(you(await open(all.env, all.zoe)).warnings, 0);
   await once_a_day(all.env);
-  assert.deepEqual(all.env.MARKET.rows('faults'), []);
+  assert.deepEqual(all.env.market.rows('faults'), []);
 });
 
 test('after a problem with the database it goes on', async () => {
   const { env, bob, moai, buys, hers } = await everybody();
   await buys(bob, moai);
-  const works = env.MARKET.prepare;
-  env.MARKET.prepare = () => assert.fail('the database has a problem');
+  env.market.exec = () => assert.fail('the database has a problem');
   await assert.rejects(later(env, 6 * MINUTE));
-  env.MARKET.prepare = works;
+  delete env.market.exec;
   await env.board.alarm(); // Cloudflare tries that again by itself
   assert.deepEqual(states(hers), [['late', 'me']]);
 });

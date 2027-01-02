@@ -3,7 +3,7 @@
  * something. The table only has the SHA-256 of it. A key works until you log out, or until it wasn't used for 90 days.
  */
 export const DAY = 24 * 3600;
-const LASTS = 90 * DAY;
+const [LASTS, YEAR] = [90 * DAY, 365 * DAY];
 const KEY = /^Bearer ([0-9a-f]{64})$/;
 
 export const now = () => Math.floor(Date.now() / 1000);
@@ -27,13 +27,13 @@ export async function logIn(env, { id, username, name }) {
   return key;
 }
 
-/** Who asks: {id, since, collected}, or null when that key doesn't work. This is read for every question, so it has everything that is
- * in the same row and needed often. firstToday() gets the number of this person once a day. */
-export async function personOf(request, env, firstToday) {
+/** Who asks: {id, since, collected} and what is in the columns `more`, or null when that key doesn't work. So everything about them is read
+ * together. firstToday() gets the number of this person once a day. */
+export async function personOf(request, env, firstToday, more = []) {
   const key = shown(request);
   if (!key) return null;
   const hash = await hashed(key);
-  const ask = env.USERDATA.prepare('SELECT id, since, collected, used FROM logins JOIN people ON id = person WHERE key_hash = ?1');
+  const ask = env.USERDATA.prepare(`SELECT ${['id', 'since', 'collected', 'used', ...more]} FROM logins JOIN people ON id = person WHERE key_hash = ?1`);
   const { used, ...person } = (await ask.bind(hash).first()) ?? {};
   if (!used || used < now() - LASTS) return null;
   if (used < now() - DAY) {
@@ -50,4 +50,11 @@ export async function logOut(request, env) {
 
 export async function forgetOldLogins(env) {
   await env.USERDATA.prepare('DELETE FROM logins WHERE used < ?1').bind(now() - LASTS).run();
+}
+
+/** Who didn't collect anything for a year and isn't logged in anywhere anymore, is gone. So what they collected goes away. Their own computer
+ * still has that, and it's back as soon as they log in again. */
+export async function forgetOldThings(env) {
+  const who = 'collected < ?1 AND id NOT IN (SELECT person FROM logins)';
+  await env.USERDATA.prepare(`UPDATE people SET collected = NULL, mine = NULL WHERE ${who}`).bind(now() - YEAR).run();
 }

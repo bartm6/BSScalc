@@ -12,9 +12,6 @@ export const no = (status, error) => answer({ error }, status);
 
 export const isObject = (one) => one !== null && typeof one === 'object' && !Array.isArray(one);
 
-/** After something of your own the app asks with its key, although everybody can ask this. Then it gets a new answer. */
-export const lasts = (request, seconds) => (request.headers.has('Authorization') ? 0 : seconds);
-
 /** What the app sent, or null when that isn't something it would send. */
 export async function sent(request) {
   if (!(Number(request.headers.get('Content-Length')) <= MOST)) return null;
@@ -28,24 +25,11 @@ export async function sent(request) {
   }
 }
 
-/** Asks something of the switchboard (worker/switchboard.js). */
-export const switchboard = (env, path, more) => env.SWITCHBOARD.get(env.SWITCHBOARD.idFromName('everybody')).fetch(new Request(`https://switchboard${path}`, more));
+/** Goes to the switchboard (worker/switchboard.js). There is only one of it, and that has the Market. */
+export const switchboard = async (env, path, more) => env.SWITCHBOARD.get(env.SWITCHBOARD.idFromName('everybody')).fetch(new Request(`https://switchboard${path}`, more));
 
-/** Something changed in the trades of these people, or in the Market. Everybody who has HiveHub open hears what that is. The others get
- * it when they open it. For `more` see news() in the switchboard. */
-export async function tell(env, people = [], more = {}) {
-  try {
-    await switchboard(env, '/tell', { method: 'POST', body: JSON.stringify({ people, ...more }) });
-  } catch (problem) {
-    console.error(problem);
-  }
-}
-
-/** Asks a database a few things in one trip. Every question is the statement, and what to make of its rows. */
-export async function atOnce(db, questions) {
-  const answers = await db.batch(questions.map(([statement]) => statement));
-  return questions.map(([, read], i) => read(answers[i].results));
-}
+/** Asks the Market something. What it can tell and do is in `TELLS` and `DOES` in worker/switchboard.js. */
+export const askMarket = (env, what, letter = {}) => switchboard(env, `/${what}`, { method: 'POST', body: JSON.stringify(letter) });
 
 /** For a list that goes to the database as one value, in JSON. */
 export const IN = (value) => `IN (SELECT value FROM json_each(${value}))`;

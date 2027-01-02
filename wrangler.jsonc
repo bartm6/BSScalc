@@ -1,6 +1,6 @@
 {
   // The part of HiveHub that runs on Cloudflare: who you are, what you collected, and the Market. npm run deploy puts it there.
-  // The code is in worker/, and the tables of the databases are in migrations/.
+  // The code is in worker/, and the tables of its database are in migrations/. The tables of the Market are in worker/tables.js.
   "name": "hivehub",
   "main": "worker/index.js",
   "compatibility_date": "2026-10-06",
@@ -20,21 +20,17 @@
       "database_name": "hivehub-userdata",
       "database_id": "45fe095d-7608-4a62-a8d7-c03030373eb6",
       "migrations_dir": "migrations/userdata"
-    },
-    // What people offer in the Market
-    {
-      "binding": "MARKET",
-      "database_name": "hivehub-market",
-      "database_id": "e3168934-70dd-4e64-965b-a6999b7dcdaa",
-      "migrations_dir": "migrations/market"
     }
   ],
   // What is the same for everybody, such as the Market, stays at Cloudflare for some seconds (Workers Cache). So the databases
   // don't have to look it up for every player. Only the answers with a max-age: see answer() in worker/talk.js.
   "cache": { "enabled": true },
-  // The lines to everybody who has HiveHub open. Never change this migration, a new one comes below it.
+  // The Market, and the lines to everybody who has HiveHub open. Never change this migration, a new one comes below it.
   "durable_objects": { "bindings": [{ "name": "SWITCHBOARD", "class_name": "Switchboard" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Switchboard"] }],
+  // Both of those are in the Netherlands, because they were made from there. So the code runs close to them, also for somebody far away. Then
+  // only one trip is long: the one from that player to here.
+  "placement": { "region": "gcp:europe-west4" },
   // With this you can buy something from yourself, to try how that works. Take it out before everybody can use HiveHub.
   "vars": { "TESTING": "yes" },
   // How often somebody can do something in a minute. That is far more than the app does, but it stops floods. A namespace_id
@@ -44,6 +40,7 @@
     { "name": "MINE_RATE_LIMIT", "namespace_id": "2002", "simple": { "limit": 60, "period": 60 } },
     { "name": "MARKET_RATE_LIMIT", "namespace_id": "2003", "simple": { "limit": 120, "period": 60 } }
   ],
-  // Once a day it forgets the logins that nobody uses anymore, the offers of people who are gone, and old trades.
+  // Once a day it forgets the logins that nobody uses anymore, the offers of people who are gone, old trades, and what somebody collected who
+  // wasn't here for a year.
   "triggers": { "crons": ["23 4 * * *"] }
 }

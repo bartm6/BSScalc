@@ -227,6 +227,24 @@ test('a key works until it was not used for 90 days', async () => {
   assert.equal(env.USERDATA.rows('people').length, 1);
 });
 
+test('who was not here for a year', async () => {
+  const env = place();
+  const BOB = { sub: '99', name: 'Bob', preferred_username: 'bob' };
+  for (const key of [await logIn(env), await logIn(env, BOB)]) await ask(env, 'PUT /mine', { key, body: found(0) });
+  env.USERDATA.sqlite.exec(`DELETE FROM logins WHERE person = 99`); // he logged out, or didn't use it for 90 days
+  const has = async (days) => {
+    env.USERDATA.sqlite.exec(`UPDATE people SET collected = ${now() - days * DAY}`);
+    await once_a_day(env);
+    return Object.fromEntries(env.USERDATA.rows('people').map(({ name, collected, mine }) => [name, [collected, mine].filter(Boolean).length]));
+  };
+  assert.deepEqual(await has(364), { Bob: 2, Zoë: 2 });
+  assert.deepEqual(await has(366), { Bob: 0, Zoë: 2 }); // she is still there, she only didn't collect anything
+  const key = await logIn(env, BOB);
+  assert.deepEqual(await ask(env, 'GET /mine?after=5', { key }), [200, { collected: 0 }]); // then his app brings it again
+  const [status, { collected }] = await ask(env, 'PUT /mine', { key, body: found(5) });
+  assert.deepEqual([status, collected], [200, now() - 5]);
+});
+
 test('too often', async () => {
   const asked = [];
   const limiter = (success) => ({ limit: async ({ key }) => (asked.push(key), { success }) });
@@ -293,11 +311,14 @@ test('when Roblox or the database has a problem', async (t) => {
   assert.equal(roblox.asked.length, count); // somebody who makes up names doesn't make it ask Roblox every time
   env.USERDATA = { prepare: () => assert.fail('no database') };
   assert.equal((await ask(env, 'GET /mine', { key: 'f'.repeat(64) }))[0], 500);
+  env.market.sqlite.exec('INSERT INTO unlisted (person, thing, until) VALUES (1, 2, 3)');
+  await once_a_day(env);
+  assert.deepEqual(env.market.rows('unlisted'), []); // the Market doesn't need that one
 });
 
 test('the settings belong to the code', () => {
   const settings = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
-  assert.deepEqual(settings.d1_databases.map((one) => [one.binding, one.database_name]), [['USERDATA', 'hivehub-userdata'], ['MARKET', 'hivehub-market']]);
+  assert.deepEqual(settings.d1_databases.map((one) => [one.binding, one.database_name]), [['USERDATA', 'hivehub-userdata']]);
   assert.deepEqual(settings.ratelimits.map((one) => one.name), ['LOGIN_RATE_LIMIT', 'MINE_RATE_LIMIT', 'MARKET_RATE_LIMIT']);
   assert.deepEqual(settings.durable_objects.bindings, [{ name: 'SWITCHBOARD', class_name: 'Switchboard' }]);
   assert.deepEqual(settings.migrations[0], { tag: 'v1', new_sqlite_classes: ['Switchboard'] }); // Cloudflare took this one already

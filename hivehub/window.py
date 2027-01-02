@@ -555,6 +555,8 @@ class Window(QWidget):
             self._show_mine()
         self._save("mine", self.mine.text())
         self.shop.on_collected()
+        if self.mine.is_new_for(person.number):  # your account doesn't have it anymore, because you weren't here for a year
+            self._sync()
 
     def _on_not_synced(self) -> None:
         self._later.start(LATER)

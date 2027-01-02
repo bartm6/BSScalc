@@ -6,7 +6,7 @@ shows its card, with its hive bonus, bond and abilities. You can also change it:
 of a bee. **Undo** takes back the last 20 things that you changed, one by one. **Clear** empties the hive, and **Load hive**
 shows your own hive again. Collectables has all hive combos, stickers and beequips of the game, with a check on the stickers
 in your Sticker Stack. User has all your own beequips and your Sticker Book, and Market what everybody wants to sell and to buy.
-Character > Honey shows your total honey over time, and Character > Equipment the buffs that stay, what you wear, your vouchers, your
+Character > Honey shows your total honey over time, and Character > Equipment the buffs that stay, your vouchers, what you wear, your
 badges and all of your Character Stats. With **Log in** it knows who you are on Roblox. Then what you collected is also on your other
 computers, and you can sell it. User > Account shows your avatar and everything that you sold and bought.
 
@@ -36,7 +36,7 @@ keeps the same number. A test that goes wrong there gets one more try first, bec
 
 **Going back:** `npm run return 0.05` only changes this folder, so you can try it first. `npm run deploy`
 then publishes it as a new version. Changes that you didn't save are put aside with `git stash`. The part on Cloudflare stays the
-newest one, because the databases can't go back and it works with every version of the app.
+newest one, because its tables can't go back and it works with every version of the app. How a version is published stays the newest too.
 
 The branch [activity-log](https://github.com/bartm6/HiveHub/tree/activity-log/log) says what happened and when.
 
@@ -155,7 +155,7 @@ It's made so that you can't get around it, or use it against somebody else:
   on one day can't try it again until tomorrow.
 - A trade with the same person only ends a row once a month, because it can be your own second account.
 
-Somebody who shouldn't be locked can go on after this, in the console of hivehub-market in the dashboard of Cloudflare:
+Somebody who shouldn't be locked can go on after this, in the [Data Studio of the Market](#cloudflare) in the dashboard of Cloudflare:
 `UPDATE sellers SET locked = 0 WHERE username = 'their_username'`.
 
 For testing you can trade with yourself. That is `TESTING` in wrangler.jsonc and in hivehub/market.py. Then being locked only takes 15
@@ -165,18 +165,23 @@ aren't in the graphs anymore either. They did count for what things are worth, s
 
 ## Cloudflare
 
-The accounts and the Market are in two databases on Cloudflare (D1), and the code in worker/ is the only thing that can get to
-them. The app asks that code, and shows it the key that it got when you logged in. The settings are in wrangler.jsonc.
+The code in worker/ runs on Cloudflare. The app asks it everything, and shows it the key that it got when you logged in. Only that code can
+get to what is there. The settings are in wrangler.jsonc.
 
-| Database | What is in it |
+**The accounts** are in a database (D1), and **the Market** is in a Durable Object, the `Switchboard`. That is a small program that there is
+only one of, with a database inside. Everything that people do in the Market happens in there, one thing after the other, and each of those
+happens completely or not at all. So two people can never do something at the same moment that doesn't go together, and every click is one
+trip to there.
+
+| Where | What is in it |
 | --- | --- |
-| hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
-| hivehub-market | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changed`: the last changes of the offers, so that an app only gets what is different since the last time. `unlisted`: what somebody unlisted within 5 minutes after setting its price |
+| The database hivehub-userdata | `people`: the number and names of who logged in, and what they collected. `logins`: which keys work |
+| The Switchboard | `offers`: what people want to sell and to buy, and for how much. `sellers`: their number, names and rep, whether they are away, and until when they are locked. `trades`: who answered which of those, and every trade that is done. `faults`: by who a trade went wrong in the last month. `worth`: what every item is worth in Star Signs, from the trades. `changed`: the last changes of the offers, so that an app only gets what is different since the last time. `unlisted`: what somebody unlisted within 5 minutes after setting its price |
 
-Every HiveHub that is open has a line to the Durable Object `Switchboard`, and everything that is new comes over that one line at once:
-what happens with a trade or with your own listings, that there is a new version, and what changes in the Market as long as you have
-that open. So nobody has to ask again and again whether something is different. It also has the alarm for everything that has to be done
-in time. It sleeps when there is nothing to do, so it costs almost nothing.
+Every HiveHub that is open has a line to the Switchboard, and everything that is new comes over that one line at once: what happens with a
+trade or with your own listings, that there is a new version, and what changes in the Market as long as you have that open. So nobody has
+to ask again and again whether something is different. It also has the alarm for everything that has to be done in time. It sleeps when
+there is nothing to do, so it costs almost nothing.
 
 **The Market only comes to who has it open.** The first time that you open it, HiveHub gets everything, and that stays on your computer.
 Every time after that it says which version it has, and then it only gets what is different since then. As long as you have it open,
@@ -188,22 +193,30 @@ again, and who isn't logged in asks for the changes every minute, as long as the
 **What is there already isn't asked again.** Your own trades stay on your computer too. When HiveHub starts, it hears how many trades
 you did, and when the newest of what you collected is from. So it only asks for those when they're different from what is here.
 
-**The databases are asked as little as possible.** Everything that is needed for both people of a trade is read at once, in one trip.
-How many trips and questions every click takes is in tests/line.test.mjs, so it can't become more without somebody seeing that. And
-those don't grow when there are more trades and offers: only who gets the whole Market reads all of it.
+**Every click is two short trips**: one to the accounts, to see who you are and what you have, and one to the Switchboard. Both of those are
+in the Netherlands, and `placement` in wrangler.jsonc makes the code run close to them. So for somebody far away only one trip is long.
+What every click takes is in tests/line.test.mjs, so it can't become more without somebody seeing that. And it doesn't grow when there are
+more trades and offers: only who gets the whole Market reads all of it.
+
+**It forgets what nobody needs.** Once a day the keys go away that nobody used for 90 days, the offers of who wasn't here for two weeks, and
+trades that came to nothing. When somebody didn't collect anything for a year and isn't logged in anywhere anymore, what they collected goes
+away too. Their own computer still has that, and brings it back when they log in again.
 
 What is the same for everybody stays at Cloudflare for some seconds (Workers Cache, `cache` in wrangler.jsonc): the offers for 10
-seconds, and the graph of an item for a minute. So the databases don't have to do more when there are more players. After something
+seconds, and the graph of an item for a minute. So it doesn't have to do more when there are more players. After something
 of your own the app asks with its key, and then it always gets a new answer. With `"enabled": false` it's all new again.
 
 `npm run deploy` does all of this by itself, with your own login at Cloudflare. When your computer doesn't have that yet, a
-page opens in your browser. It writes the address of the code in hivehub/cloud.json, so that the app knows where it is.
+page opens in your browser. It writes the address of the code in hivehub/cloud.json, so that the app knows where it is. Then it looks
+whether the Market works there, and when it doesn't, nobody gets the new version.
 
-New tables or columns come in a new file in migrations/, such as `migrations/userdata/0002_name.sql`. Never change a file that
-was deployed already, because Cloudflare takes every file only once. The code always has to work with older versions of the app
-too, because not everybody updates at the same moment.
+New tables or columns for the accounts come in a new file, such as `migrations/userdata/0002_name.sql`, and for the Market in a new step in
+worker/tables.js. Never change one that was deployed already, because those are only done once. The code always has to work with older
+versions of the app too, because not everybody updates at the same moment.
 
-To see what is in there, open the database in the dashboard of Cloudflare. Mistakes are at Workers & Pages > hivehub > Logs.
+To see what is in there, open the dashboard of Cloudflare. The accounts are at Storage & databases > D1. The Market is at Durable Objects >
+hivehub_Switchboard > Data Studio, and there its name is `everybody`. Cloudflare also keeps how both of them were in the last 30 days, for
+when something went wrong. Mistakes are at Workers & Pages > hivehub > Logs.
 
 
 ## What is where
@@ -275,7 +288,7 @@ To see what is in there, open the database in the dashboard of Cloudflare. Mista
 | hivehub/update.py | Finds and installs a newer version |
 | hivehub/web.py | Asks something on the internet. Only update.py, roblox.py, cloud.py and servers.py do that, and line.py has a line of its own |
 | worker/ | The code that runs on Cloudflare: who you are, what is in your account, the Market and its rules, what items are worth, and new versions |
-| migrations/ | The tables of the databases |
+| migrations/ | The tables of the accounts. The ones of the Market are in worker/tables.js |
 | wrangler.jsonc | The settings for Cloudflare |
 | macros/ | The macro |
 | build/ | Makes HiveHub.exe |
@@ -404,9 +417,11 @@ keep what was there before.
 Everything for the tab Equipment comes in between, at moments that cost almost no time:
 
 - The Badge Menu is right after the Beequip Case. When Grid View is on, the macro turns that off, because only then it says everything
-  about a badge. In the end it's on again. It never clicks on anything else there.
+  about a badge. In the end it's on again. It never clicks on anything else there. The game puts a text in front of the badges where the
+  mouse is, so the mouse is only there to scroll. All your ranks together have to be as many as the game says at the top.
 - What you wear and your vouchers are the round icons at the right of the hotbar. Your hive has to be closed for the walk to the storage,
-  and then those are there. The mouse goes to each of them, and the game says what it is. The buffs that stay are always on the screen.
+  and then those are there. The mouse goes to each of them, and the game says what it is. The buffs that stay are in the top left corner,
+  and those come back a moment after your hive closes.
 - For the walk it needs your speed, and that is at the end of the settings tab. So it goes through all Character Stats on the way there.
 
 It reads those pictures while your character walks. What wasn't complete is done once more at the end. You can see the game through the

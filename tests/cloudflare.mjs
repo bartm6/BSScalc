@@ -11,6 +11,8 @@ export const now = () => Math.floor(Date.now() / 1000);
 let clock = Date.now(); // this one stands still, until a test says how much later it is. So it doesn't matter how fast a computer is
 Date.now = () => clock;
 
+const rowsOf = (sqlite, table) => sqlite.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row }));
+
 class Statement {
   constructor(db, words, statement, values = []) {
     Object.assign(this, { db, words, statement, values });
@@ -65,7 +67,27 @@ class Database {
     }
   }
   rows(table) {
-    return this.sqlite.prepare(`SELECT * FROM ${table}`).all().map((row) => ({ ...row }));
+    return rowsOf(this.sqlite, table);
+  }
+}
+
+/** The database inside the switchboard. It doesn't have to travel, so it answers at once. Like the real one it only takes as many values as
+ * there are places for, and it says nothing about how many rows changed. */
+class Inside {
+  sqlite = new DatabaseSync(':memory:');
+  asked = []; // everything that was asked
+  exec(words, ...values) {
+    const places = Math.max(0, ...Array.from(words.matchAll(/\?(\d+)/g), ([, number]) => Number(number)));
+    assert.equal(values.length, places, `values for ${words}`);
+    assert.ok(values.every((one) => one === null || ['number', 'string'].includes(typeof one)), `${values}`);
+    this.asked.push(words);
+    const several = /;\s*\S/.test(words); // only for the tables. After the last one there can't be anything else
+    assert.ok(!several || words.endsWith(';'), 'there is still something behind it');
+    const rows = several ? this.sqlite.exec(words) : this.sqlite.prepare(words).all(...values);
+    return { toArray: () => (rows ?? []).map((row) => ({ ...row })) };
+  }
+  rows(table) {
+    return rowsOf(this.sqlite, table);
   }
 }
 
@@ -124,12 +146,28 @@ globalThis.Response = class extends Answer {
     if (more?.status === 101) Object.assign(this, { webSocket: more.webSocket });
   }
 };
-/** The switchboard as it is at Cloudflare: there is one, and it knows its lines, what it wrote down and when its alarm goes. */
-class Lines {
+/** What the switchboard has at Cloudflare: its lines, its database, what it wrote down, and when its alarm goes. */
+export class Lines {
   all = [];
   written = new Map();
   alarm = null;
   storage = {
+    sql: new Inside(),
+    /** All of it, or nothing when something in it doesn't work. */
+    transactionSync: (what) => {
+      const { sqlite } = this.storage.sql;
+      sqlite.exec('SAVEPOINT before');
+      try {
+        const found = what();
+        assert.ok(!(found instanceof Promise), 'this can not wait for anything');
+        return found;
+      } catch (problem) {
+        sqlite.exec('ROLLBACK TO before');
+        throw problem;
+      } finally {
+        sqlite.exec('RELEASE before');
+      }
+    },
     get: async (name) => this.written.get(name),
     put: async (name, what) => void this.written.set(name, structuredClone(what)),
     setAlarm: async (at) => void (this.alarm = at),
@@ -150,11 +188,20 @@ class Lines {
   }
 }
 
+/** Everything that the Worker has there. For the tests there is also `board`, the switchboard itself, and `market`: its database. */
 export function place(more = {}) {
-  const env = { ROBLOX, RELEASES, USERDATA: new Database('userdata'), MARKET: new Database('market'), ...more };
-  const board = new Switchboard(new Lines(), env);
-  env.SWITCHBOARD = { idFromName: (name) => name, get: (name) => (assert.equal(name, 'everybody'), board) };
-  return Object.assign(env, { board });
+  const env = { ROBLOX, RELEASES, USERDATA: new Database('userdata'), ...more };
+  const lines = new Lines();
+  const board = new Switchboard(lines, env);
+  const fetch = async (request) => {
+    env.trips.push(new URL(request.url).pathname);
+    await env.travel();
+    const answer = await board.fetch(request);
+    await env.travel();
+    return answer;
+  };
+  env.SWITCHBOARD = { idFromName: (name) => name, get: (name) => (assert.equal(name, 'everybody'), { fetch }) };
+  return Object.assign(env, { board, market: lines.storage.sql, trips: [], travel: async () => {} }); // that takes no time at all here
 }
 /** So many seconds from now. In the meantime every app says ping, and the alarm goes when it has to. */
 export async function later(env, seconds) {

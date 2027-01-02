@@ -1245,6 +1245,20 @@ def button(x, y, w, h, words):
 def on_the_list():
     mouse(4 * s, 500 * s)  # the list only scrolls when the mouse is on it, and here are no stickers
 
+def beside_the_list():
+    # The same for the other lists. But in the Badge Menu the game says something about the badge below the mouse, in front of that one and
+    # the ones around it. So there the mouse is only on it to scroll.
+    if see_through == badge_rows:
+        off_the_hive()
+    else:
+        on_the_list()
+
+def turn(notches):
+    # turns the mouse wheel on the list
+    on_the_list()
+    scroll(notches)
+    beside_the_list()
+
 def book_is_open():
     return red_cross() and like(colour(look(6 * s, 176 * s, 3 * s, 3 * s), 7 * s, 177 * s), yellow_bar)
 
@@ -1356,13 +1370,13 @@ wheel = 0  # how many pixels a list goes down with one notch
 def to_the_top(sure=False):
     # Back up as far as it came down. With sure=True it goes on until the list really doesn't move anymore.
     global came_down
-    on_the_list()
+    beside_the_list()
     p = settled()
     notches = came_down + 2
     known = came_down > 0 and not sure
     came_down = 0
     for tries in range(20):
-        scroll(notches)
+        turn(notches)
         new = settled(p)
         if known or not_moved(p, new):
             return new
@@ -1374,7 +1388,7 @@ def go_through(job, second, is_end=None):
     # out how far one notch of the mouse wheel goes. The second time it first makes sure that it's at the top, and takes
     # smaller steps. When is_end() knows from a picture that it's the last one, it doesn't have to try whether there is more.
     global came_down, wheel
-    on_the_list()
+    beside_the_list()
     p = to_the_top(True) if second else settled()
     later(lambda p=p: job(p, 0))
     most = p.h * (0.3 if second else 0.6)  # how far it goes at once
@@ -1384,13 +1398,13 @@ def go_through(job, second, is_end=None):
         most = max(0.3 * p.h, p.h - see_through[2])
         notches = max(1, int(most / wheel)) if wheel else 1  # that one is the same in every list
     while ends < 2 and lost < 5:
-        scroll(-notches)
+        turn(-notches)
         came_down += notches
         new = settled(p)
         gone = went_down(p, new)
         if gone is None:  # too far to know what comes after what
             lost += 1
-            scroll(notches)
+            turn(notches)
             back = settled(new)
             above = went_down(back, p)
             if above is None:
@@ -1742,8 +1756,10 @@ def case_beequips():
 
 cream = [255, 244, 223]  # behind what it says about a badge
 lime = [110, 255, 96]  # behind what you have of it
-badge_rows = [297 * s, cream, 228 * s]  # for see_through. A badge is 107 high, and the next one starts 114 below it
-badges = []  # [how far it is from the top of the menu, name, rank, what it gives, how much of that, how far you are, and that from 0 to 1]
+badge_rows = [86 * s, cream, 228 * s]  # for see_through. A badge is 107 high, and the next one starts 114 below it. This is right before
+# its texts, so when something is in front of those, that badge isn't completely there
+badges = []  # [how far it is from the top of the menu, name, rank, what it gives, how much of that, how far you are, that from 0 to 1, and
+# whether it's sure about all of it]
 ranks = ["Junior", "Cadet", "Hotshot", "Ace", "Master", "Grandmaster"]  # the first one is for who doesn't have it yet
 badges_told = None  # "110 / 130 Badges" at the top of the menu is [110, 130]. Every badge has 5 ranks, and that counts all that you have
 badges_seen = False  # whether it went through all of the menu
@@ -1771,7 +1787,7 @@ def set_grid_view(wanted):
             to_the_top(True)
             continue
         click(15.7 * s, there[0], quick=quick and not tries)
-        on_the_list()
+        off_the_hive()
         start = clock()
         while clock() - start < 0.5:
             wait(0.03)
@@ -1783,7 +1799,7 @@ def set_grid_view(wanted):
 def open_badges():
     for tries in range(4):
         click(icons[3] * s, icons_y, quick=quick and not tries)
-        on_the_list()
+        off_the_hive()
         start = clock()
         while clock() - start < 0.6:
             if open_tab() == icons[3]:
@@ -1801,10 +1817,10 @@ def goal(text):
 
 def how_far(p, lines, done):
     # How far you are with a badge, from the lines on its bar. When that was found in two pieces, it reads it once more in one piece.
-    # `done` is how much of the bar is green, so that shows whether a number in it was misread.
+    # `done` is how much of the bar is green, so that shows whether a number in it was misread. Gives [that text, whether it's sure].
     pieces = [l for l in lines if l.x < 245 * s]
     if not pieces:
-        return ""
+        return ["", False]
     left, top = min(l.x for l in pieces), min(l.y for l in pieces)
     whole = part(p, left, top, max(l.x + l.w for l in pieces) - left, max(l.y + l.h for l in pieces) - top)
     best = ""
@@ -1818,20 +1834,23 @@ def how_far(p, lines, done):
         best = best or goal(text)
         full = how_full(goal(text))
         if done > 0.99 or full is not None and abs(full - done) < 0.06:
-            return goal(text) or best
-    return best
+            return [goal(text) or best, True]
+    return [best, False]
 
 def badges_on(p, far):
+    global badges
     # What a picture of that menu says about the badges that are completely on it. In a badge there are four lines: its name and your
-    # rank, what it gives, how much of that at every rank, and how far you are.
+    # rank, what it gives, how much of that at every rank, and how far you are. Your rank is also how many of those are green. When that
+    # isn't the same, something was in front of it, and then it can be better on the next picture.
     tops = [top for top, high in rows_in(p, badge_rows) if abs(high - 107 * s) < 4 * s]
-    tops = [top for top in tops if not any(abs(top + far - one[0]) < 20 * s for one in badges)]
+    tops = [top for top in tops if not any(abs(top + far - one[0]) < 20 * s and one[7] for one in badges)]
     if not tops:
         return
     lines = read(part(p, 84 * s, tops[0], 216 * s, tops[-1] + 107 * s - tops[0]))
     for top in tops:
         here = [[l.x, (l.y + l.h / 2 - top) / s, l.text] for l in lines if 0 < l.y + l.h / 2 - top < 107 * s]
         name = [text for x, y, text in sorted(here) if y < 29 and text not in ranks and match("[A-Za-z]{3}", text)]
+        says_rank = [ranks.index(text) for x, y, text in here if y < 29 and text in ranks]
         gives = [text.split(":")[-1] for x, y, text in here if has("Badge Bonus", text)]
         bar = [l for l in lines if 75 * s < l.y + l.h / 2 - top < 107 * s]
         rank, amount = 0, ""
@@ -1839,10 +1858,13 @@ def badges_on(p, far):
             box = part(p, (91 + 41 * i) * s, top + 50 * s, 37 * s, 17 * s)
             if share(box, lime) > 0.25:
                 rank, amount = i + 1, line(box, sure=True) or line(box)
+        done = share(part(p, 94 * s, top + 73.5 * s, 196 * s, 1), lime, 40)
+        told_goal, sure = how_far(p, bar, done)
+        sure = sure and gives != [] and says_rank == [rank]
         if name:
-            done = share(part(p, 94 * s, top + 73.5 * s, 196 * s, 1), lime, 40)
-            about = [spelled(tidy(gives[0])) if gives else "", amount, how_far(p, bar, done), round(done, 3)]
-            badges.append([top + far, spelled(tidy(name[0])), rank] + about)
+            about = [spelled(tidy(gives[0])) if gives else "", amount, told_goal, round(done, 3), sure]
+            others = [one for one in badges if abs(top + far - one[0]) > 20 * s]
+            badges = others + [[top + far, spelled(tidy(name[0])), rank or max(says_rank or [0])] + about]
 
 def last_badge(p, far):
     # whether the last one is on this picture. The first one starts 81.7 below the top of the menu
@@ -1852,11 +1874,19 @@ def last_badge(p, far):
 def badges_complete():
     # whether it has all of them, from the first one to the last one
     far = sorted([one[0] for one in badges])
-    return badges_seen and len(far) > 9 and far[0] < 270 * s and all(after - before < 120 * s for before, after in zip(far, far[1:]))
+    as_told = len(far) > 9 and (badges_told is None or 5 * len(far) == badges_told[1])
+    return badges_seen and as_told and far[0] < 270 * s and all(after - before < 120 * s for before, after in zip(far, far[1:]))
+
+def sure_badges():
+    return len([one for one in badges if one[7]])
+
+def right_ranks():
+    # whether all your ranks together are as many as the game says
+    return badges_told is None or sum([one[2] for one in badges]) == badges_told[0]
 
 def show_badges():
     if badges:
-        add(Badges=[one[1:] for one in sorted(badges)])
+        add(Badges=[one[1:7] for one in sorted(badges)])
 
 def collect_badges(second=False):
     # Goes through the whole Badge Menu. Reading it happens while the macro goes on.
@@ -1879,7 +1909,7 @@ def collect_badges(second=False):
         while not rows_in(the_list(), badge_rows) and clock() - ready < 1:
             wait(0.02)
         badges_seen = go_through(badges_on, second, last_badge)
-        scroll(came_down + 2)
+        turn(came_down + 2)
         came_down = 0
         if there[1]:
             settled()
@@ -1988,17 +2018,18 @@ def show_items():
 
 def look_at_buffs():
     # The buffs that stay are the first squares in the top left corner, always in the same order. You don't have to have all of them yet.
+    # When your hive was open just now, they aren't back right away. So this comes after the items, and later once more when it didn't see
+    # all three.
     global buffs_there
     found = []
     while len(found) < 3:
-        x = 38 * s * len(found)
-        p = look(x, 58 * s, 38 * s, 38 * s)
+        p = look(38 * s * len(found), 58 * s, 38 * s, 38 * s)
         name = buff(p)
         if not name or name in found:
             break
         found.append(name)
         later(lambda name=name, p=p: read_buff(name, part(p, p.x, p.y + 20 * s, p.w, 18 * s)))
-    buffs_there = len(found)
+    buffs_there = max(buffs_there, len(found))
 
 def find_worn():
     off_the_hive()  # when the mouse is on one of them, its text is in front of the others
@@ -2014,7 +2045,6 @@ def collect_items(second=False):
     # Everything that isn't known yet. The second time it waits longer.
     global worn
     start = clock()
-    look_at_buffs()
     if not worn:
         worn = find_worn()
     silent = 0
@@ -2025,6 +2055,7 @@ def collect_items(second=False):
             if there and not second:
                 later(lambda i=i, p=there: read_about(i, p))
     off_the_hive()
+    look_at_buffs()
     later(show_items)
     note(f"{len(worn)} icons of what you wear and vouchers, and {buffs_there} buffs, took {clock() - start:.1f} s")
 
@@ -2330,23 +2361,26 @@ def equipment_problems():
     global badges, badges_seen, stats, stats_seen
     everything_read()
     first = [badges, badges_seen, stats, stats_seen]
-    have = sum([one[2] for one in badges])
-    if not badges_complete() or badges_told and have != badges_told[0]:
+    sure = sure_badges()
+    if not badges_complete() or sure < len(badges) or not right_ranks():
         collect_badges(True)
     if len(says) < len(worn) or not worn or len(buffs) < buffs_there:
         collect_items(True)
+    elif buffs_there < 3:
+        look_at_buffs()
+        later(show_items)
     if not stats_complete():
         collect_stats(True)
         settings(False)
     everything_read()
-    if len(badges) < len(first[0]):  # the second time was worse
+    if sure_badges() < sure:  # the second time was worse
         badges, badges_seen = first[:2]
         show_badges()
     if len(stats) < len(first[2]):
         stats, stats_seen = first[2:]
         show_stats()
     found = []
-    if not badges_complete():
+    if not badges_complete() or not right_ranks():
         found.append("not all badges could be read" if badges else "your badges couldn't be read")
     if len(says) < len(worn):
         found.append("not all items could be read" if says else "your items couldn't be read")
@@ -2354,7 +2388,7 @@ def equipment_problems():
         found.append("not all buffs could be read")
     if not stats_complete():
         found.append("not all stats could be read" if stats else "your stats couldn't be read")
-    note(f"badges: {len(badges)} with {sum([one[2] for one in badges])} ranks, and the game says {badges_told}. Items: {len(says)} of {len(worn)}, buffs: {buffs}, stats: {len(stats)}, corners: {corners}")
+    note(f"badges: {len(badges)} with {sum([one[2] for one in badges])} ranks, sure about {sure_badges()}, and the game says {badges_told}. Items: {len(says)} of {len(worn)}, buffs: {buffs}, stats: {len(stats)}, corners: {corners}")
     return found
 
 def give_up(title, detail):
